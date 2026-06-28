@@ -1,0 +1,43 @@
+{
+  "v": "2.0",
+  "header": {
+    "v": "0.2",
+    "name": "Fixture Medium",
+    "gameVersion": "0.2.test",
+    "mass": 20500,
+    "creationDate": "1942.01.01",
+    "desc": "Synthetic test vehicle",
+    "cost": 21000
+  },
+  "blueprints": [
+    {"id": 1, "type": "chassis", "blueprint": {"v": "0.0", "length": 6000, "width": 3000, "groundClearance": 450}},
+    {"id": 2, "type": "structure", "blueprint": {"v": "0.1", "armourVolume": 1.2, "bodyMeshVuid": 0, "armourTechID": "rha"}},
+    {"id": 3, "type": "turretRing", "blueprint": {"v": "0.0", "ringHeight": 30, "ringDiameter": 1600, "ringThickness": 20}},
+    {"id": 4, "type": "structure", "blueprint": {"v": "0.1", "armourVolume": 0.4, "bodyMeshVuid": 1, "armourTechID": "rha"}},
+    {"id": 5, "type": "layingDrive", "blueprint": {"v": "1.0", "elevation": {"min": -8, "max": 20}, "azimuth": {"min": 0, "max": 0}}},
+    {"id": 6, "type": "cannon", "blueprint": {"v": "1.9", "name": "Fixture 75", "caliber": 75, "breechLength": 400, "segments": [{"segments": [{"l": 1000}, {"l": 2000}]}], "K": 2000, "PSI": 35000, "shellID": 7}},
+    {"id": 7, "type": "shellSlot", "blueprint": {"v": "0.0", "diameter": 75, "propellantLength": 400, "generatedProjectiles": [{"projectileTypeGuid": "fixture-ap", "functions": [{"id": "AP"}, {"id": "Propellant"}]}]}},
+    {"id": 8, "type": "crewSeat", "blueprint": {"v": "0.3", "occupied": true, "baseEfficiency": 1, "priority": 5, "operatedBehaviours": []}},
+    {"id": 9, "type": "engine", "blueprint": {"v": "0.4", "cylinders": 8, "cylinderDisplacement": 2.5, "idleRPM": 600, "targetMinRPM": 1500, "targetMaxRPM": 2500, "torqueCoeff": 0.8, "tech": 0.5}},
+    {"id": 10, "type": "transmission", "blueprint": {"v": "0.7", "meshType": "synchromesh", "finalDriveRatio": 8, "d": [4, 2, 1], "r": [4], "maxInputTorque": 1500}},
+    {"id": 11, "type": "track", "blueprint": {"v": "1.1", "separation": 2500, "length": 4500, "finalDriveRatio": 8, "brake": 100000, "frontalTransmission": true}},
+    {"id": 12, "type": "trackBelt", "blueprint": {"v": "1.1", "x": 400, "y": 80, "z": 250, "pitch": 150, "tension": 10000}},
+    {"id": 13, "type": "ammoRack", "blueprint": {"v": "1.2", "diameter": 75, "length": 600, "x": 500, "y": 500, "z": 800, "shellID": 7}},
+    {"id": 14, "type": "turret", "blueprint": {"v": "0.1", "minRot": -180, "maxRot": 180, "radial": false}}
+  ],
+  "objects": [
+    {"guid": "hull", "vuid": 0, "pvuid": -1, "flags": 2, "plateStructure": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,0], "rot": [0,0,0,0], "scale": [1,1,1]}, "structureBlueprintVuid": 2},
+    {"guid": "ring", "vuid": 10, "pvuid": 0, "flags": 3, "turretRing": 1, "transform": {"mirrorVuid": -1, "pos": [0,1,0], "rot": [0,0,0,0], "scale": [1,1,1]}, "ringBlueprintVuid": 3, "structureID": 11},
+    {"guid": "turret", "vuid": 11, "pvuid": 10, "flags": 3, "plateStructure": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,0], "rot": [0,0,0,0], "scale": [1,1,1]}, "structureBlueprintVuid": 4},
+    {"guid": "mantlet", "vuid": 12, "pvuid": 11, "flags": 3, "mantlet": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,1], "rot": [0,0,0,0], "scale": [1,1,1]}},
+    {"guid": "laying", "vuid": 13, "pvuid": 12, "flags": 3, "layingDrive": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,0], "rot": [0,0,0,0], "scale": [1,1,1]}, "layingDriveBlueprintVuid": 5},
+    {"guid": "trunnions", "vuid": 14, "pvuid": 12, "flags": 3, "trunnions": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,0], "rot": [0,0,0,0], "scale": [1,1,1]}},
+    {"guid": "cannon", "vuid": 15, "pvuid": 14, "flags": 2, "cannon": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,0], "rot": [0,0,0,0], "scale": [1,1,1]}, "cannonBlueprintVuid": 6},
+    {"guid": "crew", "vuid": 20, "pvuid": 10, "flags": 3, "crewSeat": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,0], "rot": [0,0,0,0], "scale": [1,1,1]}, "seatBlueprintVuid": 8},
+    {"guid": "rack", "vuid": 21, "pvuid": 11, "flags": 3, "ammoRack": 1, "transform": {"mirrorVuid": -1, "pos": [0,0,0], "rot": [0,0,0,0], "scale": [1,1,1]}, "ammoRackBlueprintVuid": 13}
+  ],
+  "meshes": [
+    {"vuid": 0, "type": "plateStructureMesh", "meshData": {"mesh": {"vertices": [-1,0,-3, 1,0,-3, 1,1,3, -1,1,3], "edges": [], "edgeFlags": [], "faces": [{"v": [0,1,2,3], "t": [40,40,30,30]}]}}},
+    {"vuid": 1, "type": "plateStructureMesh", "meshData": {"mesh": {"vertices": [-0.8,0,-1, 0.8,0,-1, 0.8,0.8,1, -0.8,0.8,1], "edges": [], "edgeFlags": [], "faces": [{"v": [0,1,2,3], "t": [50,50,40,40]}]}}}
+  ]
+}

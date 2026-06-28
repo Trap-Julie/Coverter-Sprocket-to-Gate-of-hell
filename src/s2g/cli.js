@@ -1,0 +1,438 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { analyzeBlueprint } = require('./sprocket');
+const { summarizeDiagnostics } = require('./domain/diagnostics');
+const { serializeVehicleIR } = require('./reports/json-report');
+const { renderMarkdownReport } = require('./reports/markdown-report');
+const { renderGunMatchReport } = require('./reports/gun-match-report');
+const { loadOrBuildReferenceIndex } = require('./goh/reference-index');
+const { matchVehicleGuns } = require('./balance/gun-matcher');
+const { writeGltf } = require('./geometry/gltf-exporter');
+const { calibrateHumanScale } = require('./geometry/human-scale');
+const { generateMeshSpike, validateMeshSpike } = require('./goh/mesh-spike');
+const { generateVehicleVisual, validateVehicleVisual } = require('./goh/vehicle-visual');
+const {
+  generateProxyMod,
+  validateProxyModDirectory,
+  installProxyMod
+} = require('./goh/proxy-generator');
+
+function printUsage() {
+  process.stdout.write([
+    'Sprocket to Gates of Hell Converter — jalon 5 (mesh Sprocket EPLY)',
+    '',
+    'Usage:',
+    '  node src/s2g/cli.js inspect <vehicle.blueprint> [--output <directory>]',
+    '  node src/s2g/cli.js validate-source <vehicle.blueprint> [--json]',
+    '  node src/s2g/cli.js index-goh <goh-install> [--output <index.json>]',
+    '  node src/s2g/cli.js match-gun <vehicle.blueprint> --goh <goh-install> [--output <directory>] [--limit <n>]',
+    '  node src/s2g/cli.js export-gltf <vehicle.blueprint> [--output <directory>]',
+    '  node src/s2g/cli.js calibrate-scale <sprocket-install> --goh <goh-install>',
+    '  node src/s2g/cli.js generate-mesh-spike <mod-directory>',
+    '  node src/s2g/cli.js validate-mesh-spike <mod-directory>',
+    '  node src/s2g/cli.js generate-vehicle-visual <vehicle.blueprint> [--output <mod-directory>] [--hull-height <metres>] [--sprocket-running-gear --sprocket <sprocket-install>] [--vanilla-running-gear <profile>] [--goh <goh-install>]',
+    '  node src/s2g/cli.js validate-vehicle-visual <mod-directory>',
+    '  node src/s2g/cli.js generate-proxy <vehicle.blueprint> --goh <goh-install> [--output <mod-directory>]',
+    '  node src/s2g/cli.js validate-proxy <mod-directory> --goh <goh-install>',
+    '  node src/s2g/cli.js install-proxy <mod-directory> --goh <goh-install> [--dry-run]',
+    '',
+    'Commands:',
+    '  inspect          Generate vehicle.json and analysis.md.',
+    '  validate-source  Validate and summarize a Sprocket blueprint.',
+    '  index-goh        Index installed GoH gun and shell definitions.',
+    '  match-gun        Compare Sprocket guns with installed GoH references.',
+    '  export-gltf      Export plate structures and pivot hierarchy as glTF 2.0.',
+    '  calibrate-scale  Measure the Sprocket crewman / GoH soldier scale ratio.',
+    '  generate-mesh-spike  Add a minimal direct-EPLY test entity to a managed proxy mod.',
+    '  validate-mesh-spike  Validate the generated EPLY test entity.',
+    '  generate-vehicle-visual  Generate a static native-GEM visual from Sprocket geometry.',
+    '  validate-vehicle-visual  Validate the static Sprocket visual entity.',
+    '  generate-proxy   Generate a non-installed GoH proxy mod in staging.',
+    '  validate-proxy   Run static validation on a generated proxy mod.',
+    '  install-proxy    Explicitly copy a validated proxy into GoH/mods.',
+    ''
+  ].join('\n'));
+}
+
+function parseArguments(argv) {
+  const positional = [];
+  const options = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (argument === '--output') {
+      if (index + 1 >= argv.length) throw new Error('--output requires a directory.');
+      options.output = argv[index + 1];
+      index += 1;
+    } else if (argument === '--goh') {
+      if (index + 1 >= argv.length) throw new Error('--goh requires the Gates of Hell install path.');
+      options.goh = argv[index + 1];
+      index += 1;
+    } else if (argument === '--sprocket') {
+      if (index + 1 >= argv.length) throw new Error('--sprocket requires the Sprocket install path.');
+      options.sprocket = argv[index + 1];
+      index += 1;
+    } else if (argument === '--limit') {
+      if (index + 1 >= argv.length) throw new Error('--limit requires a number.');
+      const limit = Number(argv[index + 1]);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+        throw new Error('--limit must be an integer between 1 and 20.');
+      }
+      options.limit = limit;
+      index += 1;
+    } else if (argument === '--hull-height') {
+      if (index + 1 >= argv.length) throw new Error('--hull-height requires a value in metres.');
+      const hullHeight = Number(argv[index + 1]);
+      if (!Number.isFinite(hullHeight) || hullHeight < 0.5 || hullHeight > 10) {
+        throw new Error('--hull-height must be between 0.5 and 10 metres.');
+      }
+      options.hullHeight = hullHeight;
+      index += 1;
+    } else if (argument === '--vanilla-running-gear') {
+      if (index + 1 >= argv.length) throw new Error('--vanilla-running-gear requires a profile name.');
+      options.vanillaRunningGear = argv[index + 1];
+      index += 1;
+    } else if (argument === '--json') {
+      options.json = true;
+    } else if (argument === '--experimental-procedural-parts') {
+      options.experimentalProceduralParts = true;
+    } else if (argument === '--sprocket-running-gear') {
+      options.sprocketRunningGear = true;
+    } else if (argument === '--dry-run') {
+      options.dryRun = true;
+    } else if (argument === '--help' || argument === '-h') {
+      options.help = true;
+    } else if (argument.startsWith('--')) {
+      throw new Error(`Unknown option: ${argument}`);
+    } else {
+      positional.push(argument);
+    }
+  }
+  return { positional, options };
+}
+
+function slugify(value) {
+  const normalized = String(value)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toLowerCase();
+  return normalized || 'vehicle';
+}
+
+function inspect(source, options) {
+  const ir = analyzeBlueprint(source);
+  const outputDirectory = path.resolve(options.output || path.join('out', slugify(ir.identity.name)));
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  const jsonPath = path.join(outputDirectory, 'vehicle.json');
+  const markdownPath = path.join(outputDirectory, 'analysis.md');
+  fs.writeFileSync(jsonPath, serializeVehicleIR(ir), 'utf8');
+  fs.writeFileSync(markdownPath, renderMarkdownReport(ir), 'utf8');
+
+  const summary = summarizeDiagnostics(ir.diagnostics);
+  process.stdout.write([
+    `Véhicule : ${ir.identity.name}`,
+    `Classe estimée : ${ir.classification.type}`,
+    `Confiance : ${(ir.confidence.overall * 100).toFixed(1)} %`,
+    `Diagnostics : ${summary.error} erreur(s), ${summary.warning} avertissement(s), ${summary.info} information(s)`,
+    `JSON : ${jsonPath}`,
+    `Rapport : ${markdownPath}`,
+    ''
+  ].join('\n'));
+  if (summary.error > 0) process.exitCode = 2;
+  return ir;
+}
+
+function validateSource(source, options) {
+  const ir = analyzeBlueprint(source);
+  const summary = summarizeDiagnostics(ir.diagnostics);
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify({
+      source: ir.source,
+      summary,
+      diagnostics: ir.diagnostics
+    }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${ir.identity.name}: ${summary.error} erreur(s), ${summary.warning} avertissement(s), ${summary.info} information(s)\n`);
+    for (const item of ir.diagnostics) {
+      process.stdout.write(`[${item.severity.toUpperCase()}] ${item.code}: ${item.message}\n`);
+    }
+  }
+  if (summary.error > 0) process.exitCode = 2;
+  return ir;
+}
+
+function indexGoh(gohInstall, options) {
+  const indexPath = path.resolve(options.output || path.join('out', 'cache', 'goh-reference-index.json'));
+  const result = loadOrBuildReferenceIndex(gohInstall, indexPath);
+  process.stdout.write([
+    `Index GoH : ${result.index.statistics.gunCount} canon(s), ${result.index.statistics.shellCount} obus.`,
+    `Échecs de parsing : ${result.index.statistics.parseFailureCount}`,
+    `Cache : ${result.cacheHit ? 'réutilisé' : 'reconstruit'}`,
+    `Fichier : ${result.cachePath}`,
+    ''
+  ].join('\n'));
+  if (result.index.statistics.parseFailureCount > 0) process.exitCode = 2;
+  return result;
+}
+
+function matchGunCommand(source, options) {
+  if (!options.goh) {
+    const error = new Error('match-gun requires --goh <goh-install>.');
+    error.code = 'GOH_INSTALL_REQUIRED';
+    throw error;
+  }
+  const ir = analyzeBlueprint(source);
+  const outputDirectory = path.resolve(options.output || path.join('out', slugify(ir.identity.name)));
+  const cachePath = path.resolve(path.join('out', 'cache', 'goh-reference-index.json'));
+  const reference = loadOrBuildReferenceIndex(options.goh, cachePath);
+  const report = matchVehicleGuns(ir, reference.index, options.limit || 5);
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  const jsonPath = path.join(outputDirectory, 'gun-matches.json');
+  const markdownPath = path.join(outputDirectory, 'gun-matches.md');
+  fs.writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(markdownPath, renderGunMatchReport(report), 'utf8');
+
+  process.stdout.write(`Véhicule : ${ir.identity.name}\n`);
+  for (const weapon of report.weapons) {
+    const best = weapon.matches[0];
+    process.stdout.write(best
+      ? `${weapon.weapon.name} -> ${best.gunId} (${(best.score * 100).toFixed(1)} %)\n`
+      : `${weapon.weapon.name} -> aucune référence\n`);
+  }
+  process.stdout.write(`Index : ${reference.cacheHit ? 'cache réutilisé' : 'cache reconstruit'}\n`);
+  process.stdout.write(`JSON : ${jsonPath}\nRapport : ${markdownPath}\n`);
+  return report;
+}
+
+function exportGltfCommand(source, options) {
+  const ir = analyzeBlueprint(source);
+  const outputDirectory = path.resolve(options.output || path.join('out', slugify(ir.identity.name), 'geometry'));
+  const outputPath = path.join(outputDirectory, `${slugify(ir.identity.name)}.gltf`);
+  const result = writeGltf(ir, outputPath);
+  const validation = result.report.validation;
+  process.stdout.write([
+    `Véhicule : ${ir.identity.name}`,
+    `glTF : ${result.outputPath}`,
+    `Rapport : ${result.reportPath}`,
+    `Géométrie : ${validation.statistics.vertexCount} sommets, ${validation.statistics.triangleCount} triangles`,
+    `Validation : ${validation.valid ? 'valide' : 'invalide'}`,
+    ...validation.warnings.map((message) => `AVERTISSEMENT : ${message}`),
+    ''
+  ].join('\n'));
+  if (!validation.valid) process.exitCode = 2;
+  return result;
+}
+
+function calibrateScaleCommand(sprocketInstall, options) {
+  requireGohOption(options, 'calibrate-scale');
+  const result = calibrateHumanScale(sprocketInstall, options.goh);
+  process.stdout.write([
+    `Crewman Sprocket : ${result.sprocket.mesh}, ${result.sprocket.height.toFixed(6)} unite(s)`,
+    `Soldat GoH : ${result.goh.height.toFixed(6)} unite(s)`,
+    `Rapport brut : ${result.rawScale.toFixed(6)}`,
+    `Echelle GEM appliquee : ${result.appliedScale}`,
+    `Ecart d'arrondi : ${result.differenceFromAppliedPercent.toFixed(4)} %`,
+    ''
+  ].join('\n'));
+  return result;
+}
+
+function generateMeshSpikeCommand(modRoot) {
+  const result = generateMeshSpike(modRoot);
+  process.stdout.write([
+    `Spike EPLY : ${result.paths.entityDirectory}`,
+    `Entité : ${result.entityId}`,
+    `Géométrie : ${result.mesh.vertexCount} sommets, ${result.mesh.triangleCount} triangles`,
+    `Bounds GEM : ${result.mesh.bounds.min.join(', ')} -> ${result.mesh.bounds.max.join(', ')}`,
+    `Validation : ${result.valid ? 'valide' : 'invalide'}`,
+    ...result.errors.map((message) => `ERREUR : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.valid) process.exitCode = 2;
+  return result;
+}
+
+function validateMeshSpikeCommand(modRoot) {
+  const result = validateMeshSpike(modRoot);
+  process.stdout.write([
+    `Entité : ${result.entityId}`,
+    `Validation EPLY : ${result.valid ? 'valide' : 'invalide'}`,
+    ...result.errors.map((message) => `ERREUR : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.valid) process.exitCode = 2;
+  return result;
+}
+
+function generateVehicleVisualCommand(source, options) {
+  const ir = analyzeBlueprint(source);
+  const modRoot = path.resolve(options.output || path.join('out', 'mods', 'sprocket_to_goh'));
+  const result = generateVehicleVisual(ir, modRoot, {
+    targetHullHeightM: options.hullHeight,
+    includeProceduralParts: options.experimentalProceduralParts,
+    includeSprocketRunningGear: options.sprocketRunningGear,
+    sprocketInstall: options.sprocket,
+    vanillaRunningGearProfile: options.vanillaRunningGear,
+    gohInstall: options.goh
+  });
+  process.stdout.write([
+    `Visuel GEM : ${result.paths.entityDirectory}`,
+    `Entité : ${result.entityId}`,
+    `Géométrie : ${result.geometry.vertexCount} sommets, ${result.geometry.triangleCount} triangles`,
+    `Structures : ${result.geometry.structureCount}/${result.geometry.sourceStructureCount}`,
+    `Echelle GEM : ${result.geometry.scale.toFixed(6)}`,
+    `Hauteur de caisse : ${result.geometry.resultingHullHeightM.toFixed(3)} m`,
+    `Faces ignorées : ${result.geometry.skippedFaces}`,
+    `Bounds GEM : ${result.geometry.bounds.min.join(', ')} -> ${result.geometry.bounds.max.join(', ')}`,
+    `Validation : ${result.valid ? 'valide' : 'invalide'}`,
+    ...result.errors.map((message) => `ERREUR : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.valid) process.exitCode = 2;
+  return result;
+}
+
+function validateVehicleVisualCommand(modRoot) {
+  const result = validateVehicleVisual(modRoot);
+  process.stdout.write([
+    `Entité : ${result.entityId || 'inconnue'}`,
+    `Validation visuelle : ${result.valid ? 'valide' : 'invalide'}`,
+    ...result.errors.map((message) => `ERREUR : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.valid) process.exitCode = 2;
+  return result;
+}
+
+function requireGohOption(options, command) {
+  if (!options.goh) {
+    const error = new Error(`${command} requires --goh <goh-install>.`);
+    error.code = 'GOH_INSTALL_REQUIRED';
+    throw error;
+  }
+}
+
+function generateProxyCommand(source, options) {
+  requireGohOption(options, 'generate-proxy');
+  const ir = analyzeBlueprint(source);
+  const cachePath = path.resolve(path.join('out', 'cache', 'goh-reference-index.json'));
+  const reference = loadOrBuildReferenceIndex(options.goh, cachePath);
+  const matches = matchVehicleGuns(ir, reference.index, options.limit || 5);
+  const modRoot = path.resolve(options.output || path.join('out', 'mods', 'sprocket_to_goh'));
+  const result = generateProxyMod(ir, matches, reference.index, options.goh, modRoot);
+  process.stdout.write([
+    `Mod proxy : ${result.modRoot}`,
+    `Entité : ${result.manifest.entityId}`,
+    `Profil : ${result.manifest.proxy.profileId}`,
+    `Canon : ${result.manifest.proxy.matchedGunId}`,
+    `Validation statique : ${result.validation.valid ? 'valide' : 'invalide'}`,
+    ...result.validation.errors.map((message) => `ERREUR : ${message}`),
+    ...result.validation.warnings.map((message) => `AVERTISSEMENT : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.validation.valid) process.exitCode = 2;
+  return result;
+}
+
+function validateProxyCommand(modRoot, options) {
+  requireGohOption(options, 'validate-proxy');
+  const cachePath = path.resolve(path.join('out', 'cache', 'goh-reference-index.json'));
+  const reference = loadOrBuildReferenceIndex(options.goh, cachePath);
+  const validation = validateProxyModDirectory(modRoot, options.goh, reference.index);
+  process.stdout.write([
+    `Validation statique : ${validation.valid ? 'valide' : 'invalide'}`,
+    ...validation.errors.map((message) => `ERREUR : ${message}`),
+    ...validation.warnings.map((message) => `AVERTISSEMENT : ${message}`),
+    ''
+  ].join('\n'));
+  if (!validation.valid) process.exitCode = 2;
+  return validation;
+}
+
+function installProxyCommand(modRoot, options) {
+  requireGohOption(options, 'install-proxy');
+  const cachePath = path.resolve(path.join('out', 'cache', 'goh-reference-index.json'));
+  const reference = loadOrBuildReferenceIndex(options.goh, cachePath);
+  const result = installProxyMod(modRoot, options.goh, reference.index, { dryRun: options.dryRun });
+  process.stdout.write([
+    `${result.dryRun ? 'Simulation' : 'Installation'} du proxy validée.`,
+    `Source : ${result.source}`,
+    `Cible : ${result.target}`,
+    ''
+  ].join('\n'));
+  return result;
+}
+
+function main(argv = process.argv.slice(2)) {
+  let parsed;
+  try {
+    parsed = parseArguments(argv);
+  } catch (error) {
+    process.stderr.write(`Erreur : ${error.message}\n`);
+    printUsage();
+    process.exitCode = 1;
+    return;
+  }
+
+  const [command, source, ...extra] = parsed.positional;
+  if (parsed.options.help || !command) {
+    printUsage();
+    return;
+  }
+  if (!source || extra.length > 0) {
+    process.stderr.write('Erreur : un seul fichier blueprint est requis.\n');
+    printUsage();
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
+    if (command === 'inspect') inspect(source, parsed.options);
+    else if (command === 'validate-source') validateSource(source, parsed.options);
+    else if (command === 'index-goh') indexGoh(source, parsed.options);
+    else if (command === 'match-gun') matchGunCommand(source, parsed.options);
+    else if (command === 'export-gltf') exportGltfCommand(source, parsed.options);
+    else if (command === 'calibrate-scale') calibrateScaleCommand(source, parsed.options);
+    else if (command === 'generate-mesh-spike') generateMeshSpikeCommand(source);
+    else if (command === 'validate-mesh-spike') validateMeshSpikeCommand(source);
+    else if (command === 'generate-vehicle-visual') generateVehicleVisualCommand(source, parsed.options);
+    else if (command === 'validate-vehicle-visual') validateVehicleVisualCommand(source);
+    else if (command === 'generate-proxy') generateProxyCommand(source, parsed.options);
+    else if (command === 'validate-proxy') validateProxyCommand(source, parsed.options);
+    else if (command === 'install-proxy') installProxyCommand(source, parsed.options);
+    else {
+      process.stderr.write(`Erreur : commande inconnue ${command}.\n`);
+      printUsage();
+      process.exitCode = 1;
+    }
+  } catch (error) {
+    process.stderr.write(`Erreur ${error.code || 'UNEXPECTED'} : ${error.message}\n`);
+    if (process.env.S2G_DEBUG) process.stderr.write(`${error.stack}\n`);
+    process.exitCode = 1;
+  }
+}
+
+if (require.main === module) main();
+
+module.exports = {
+  inspect,
+  validateSource,
+  indexGoh,
+  matchGunCommand,
+  exportGltfCommand,
+  calibrateScaleCommand,
+  generateMeshSpikeCommand,
+  validateMeshSpikeCommand,
+  generateVehicleVisualCommand,
+  validateVehicleVisualCommand,
+  generateProxyCommand,
+  validateProxyCommand,
+  installProxyCommand,
+  main,
+  parseArguments,
+  slugify
+};

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.s2g/schemas/gun-match.schema.json",
+  "title": "Sprocket to Gates of Hell gun matches",
+  "type": "object",
+  "required": ["schemaVersion", "vehicle", "referenceSource", "weapons"],
+  "properties": {
+    "schemaVersion": { "const": "0.1.0" },
+    "vehicle": { "type": "object" },
+    "referenceSource": { "type": "object" },
+    "weapons": { "type": "array" }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.s2g/schemas/goh-reference-index.schema.json",
+  "title": "Installed Gates of Hell reference index",
+  "type": "object",
+  "required": ["schemaVersion", "source", "statistics", "guns", "shells", "parseFailures"],
+  "properties": {
+    "schemaVersion": { "const": "0.2.0" },
+    "source": {
+      "type": "object",
+      "required": ["path", "size", "mtimeMs", "sha256"]
+    },
+    "statistics": {
+      "type": "object",
+      "required": ["gunCount", "shellCount", "parseFailureCount"]
+    },
+    "guns": { "type": "array" },
+    "shells": { "type": "array" },
+    "parseFailures": { "type": "array" }
+  }
+}
+

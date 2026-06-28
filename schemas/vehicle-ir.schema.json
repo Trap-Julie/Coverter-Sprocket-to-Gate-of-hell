@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.s2g/schemas/vehicle-ir.schema.json",
+  "title": "Sprocket to Gates of Hell Vehicle IR",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "source",
+    "identity",
+    "physical",
+    "scene",
+    "structures",
+    "weapons",
+    "ammunition",
+    "crew",
+    "mobility",
+    "classification",
+    "confidence",
+    "diagnostics"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "0.2.0" },
+    "source": {
+      "type": "object",
+      "required": ["path", "formatVersion"],
+      "properties": {
+        "path": { "type": "string" },
+        "formatVersion": { "type": ["string", "null"] },
+        "blueprintVersion": { "type": ["string", "null"] },
+        "gameVersion": { "type": ["string", "null"] }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "creationDate": { "type": ["string", "null"] }
+      }
+    },
+    "physical": { "type": "object" },
+    "scene": {
+      "type": "object",
+      "required": ["coordinateSystem", "nodes"],
+      "properties": {
+        "coordinateSystem": { "type": "object" },
+        "nodes": { "type": "array" }
+      }
+    },
+    "structures": { "type": "array" },
+    "weapons": { "type": "array" },
+    "ammunition": { "type": "object" },
+    "crew": { "type": "object" },
+    "mobility": { "type": "object" },
+    "economy": { "type": "object" },
+    "classification": { "type": "object" },
+    "statistics": { "type": "object" },
+    "provenance": { "type": "object" },
+    "confidence": { "type": "object" },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["severity", "code", "message"],
+        "properties": {
+          "severity": { "enum": ["info", "warning", "error"] },
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}
