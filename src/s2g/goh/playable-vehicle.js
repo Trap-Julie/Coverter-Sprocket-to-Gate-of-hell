@@ -84,12 +84,47 @@ function armorVolume(name, profile) {
 `;
 }
 
-function playableExtension(ir, profile) {
+function exactArmorVolume(name, thicknessMm) {
+  return `{volume "${name}"
+  {thickness ${Number(thicknessMm).toFixed(3)}}
+}
+`;
+}
+
+function playableExtension(ir, profile, visual = null) {
   const hull = armorProfile(ir, 'hull');
   const turret = armorProfile(ir, 'turret');
   const mantlet = armorProfile(ir, 'gun_mount');
+  const exactVolumes = (visual && visual.physicalVolumes || []).filter((volume) =>
+    volume.shape === 'polyhedron' && Number.isFinite(Number(volume.thicknessMm))
+  );
+  if (exactVolumes.length) {
+    return {
+      text: `; Generated Sprocket armor bridge. Closed per-plate polyhedra with exact grouped thickness.
+("${profile.tier}")
+("tracks" repair(30) thickness(20))
+("gun" repair(30) thickness(25))
+
+${exactVolumes.map((volume) => exactArmorVolume(volume.name, volume.thicknessMm)).join('\n')}`,
+      armor: {
+        method: 'closed per-plate polyhedra grouped by role and exact mean face thickness',
+        hull,
+        turret,
+        mantlet,
+        volumeCount: exactVolumes.length,
+        faceCount: exactVolumes.reduce((sum, volume) => sum + Number(volume.faceCount || 0), 0),
+        volumes: exactVolumes.map((volume) => ({
+          name: volume.name,
+          role: volume.role,
+          thicknessMm: volume.thicknessMm,
+          faceCount: volume.faceCount,
+          fileName: volume.fileName
+        }))
+      }
+    };
+  }
   return {
-    text: `; Generated Sprocket armor bridge. Coarse bounds, real source thickness statistics.
+    text: `; Generated Sprocket armor bridge. Exact structure polyhedra, directional source thickness statistics.
 ("${profile.tier}")
 ("tracks" repair(30) thickness(20))
 ("gun" repair(30) thickness(25))
@@ -98,7 +133,7 @@ ${armorVolume('s2g_hull', hull)}
 ${armorVolume('s2g_turret', turret)}
 ${armorVolume('s2g_mantlet', mantlet)}
 `,
-    armor: { hull, turret, mantlet }
+    armor: { method: 'directional fallback bounds', hull, turret, mantlet, volumeCount: 3, volumes: [] }
   };
 }
 
@@ -220,11 +255,16 @@ function validatePlayableVehicle(modRoot) {
       '{bone "foresight1"', '{bone "emit1"', '{bone "emit2"',
       '{bone "trackl"', '{bone "trackr"', '{bone revolute "wheell1"', '{bone revolute "wheelr1"',
       'id=trackleft;', 'id=trackright;',
-      '{volume "ram"', '{volume "s2g_hull"', '{volume "s2g_turret"',
-      '{volume "s2g_mantlet"', '{volume "trackleft"', '{volume "trackright"',
+      '{volume "ram"',
+      '{volume "trackleft"', '{volume "trackright"',
       '{volume "barrel1"', '{volume "breech"'
     ]) {
       if (!visualModel.includes(token)) errors.push(`Playable visual model lacks ${token}.`);
+    }
+    if (!manifest.armor || !Array.isArray(manifest.armor.volumes) || !manifest.armor.volumes.length) {
+      for (const token of ['{volume "s2g_hull"', '{volume "s2g_turret"', '{volume "s2g_mantlet"']) {
+        if (!visualModel.includes(token)) errors.push(`Playable fallback model lacks ${token}.`);
+      }
     }
   }
   if (fs.existsSync(paths.defPath)) {
@@ -233,6 +273,9 @@ function validatePlayableVehicle(modRoot) {
   }
   if (!manifest.visual.runningGearAnimation || manifest.visual.runningGearAnimation.wheelBones !== 'revolute') {
     errors.push('Playable manifest lacks revolute Sprocket wheel animation metadata.');
+  }
+  if (!manifest.visual.runningGearAnimation || manifest.visual.runningGearAnimation.trackMeshSkinning !== true) {
+    errors.push('Playable manifest lacks vanilla-compatible EPLY track skinning metadata.');
   }
   const suspension = manifest.visual.runningGearSuspension;
   if (!suspension || suspension.enabled !== true || !Array.isArray(suspension.groups) || !suspension.groups.length) {
@@ -247,9 +290,21 @@ function validatePlayableVehicle(modRoot) {
       }
     }
   }
-  warnings.push('Armor uses conservative bounding volumes; per-face polyhedra remain a later milestone.');
-  warnings.push('Roadwheels use generated prismatic bogies and GoH revolute track drivers; rigid track-link meshes do not yet use vanilla SKIN deformation.');
-  warnings.push('Runtime spawn, crew boarding, driving and firing still require GEM Editor validation.');
+  if (manifest.armor && Array.isArray(manifest.armor.volumes) && manifest.armor.volumes.length) {
+    for (const volume of manifest.armor.volumes) {
+      if (!visualModel.includes(`{volume "${volume.name}"`)) {
+        errors.push(`Playable visual model lacks exact armor volume ${volume.name}.`);
+      }
+      if (fs.existsSync(paths.extPath)) {
+        const extension = fs.readFileSync(paths.extPath, 'utf8');
+        if (!extension.includes(`{volume "${volume.name}"`)) {
+          errors.push(`Playable extension lacks exact armor thickness for ${volume.name}.`);
+        }
+      }
+    }
+  }
+  warnings.push('Armor uses closed Sprocket plate prisms grouped only when role and face thickness are identical.');
+  warnings.push('Runtime track deformation on the generated EPLY SKIN still requires GEM Editor validation.');
   return { valid: errors.length === 0, errors, warnings, manifest, paths };
 }
 
@@ -267,14 +322,14 @@ function generatePlayableVehicle(ir, modRoot) {
   if (!proxy.matchedGunId) throw new Error('Playable generation requires a matched GoH gun reference.');
   const context = { entityId: paths.entityId, profile: paths.profile, visual, proxy };
   const definition = playableDefinition(ir, context);
-  const extension = playableExtension(ir, paths.profile);
+  const extension = playableExtension(ir, paths.profile, visual);
   fs.mkdirSync(paths.entityDirectory, { recursive: true });
   fs.mkdirSync(path.dirname(paths.localizationPath), { recursive: true });
   fs.writeFileSync(paths.defPath, definition.text, 'utf8');
   fs.writeFileSync(paths.extPath, extension.text, 'utf8');
   fs.writeFileSync(paths.localizationPath, localizationPot(paths.entityId, ir.identity.name), 'utf8');
   const manifest = {
-    schemaVersion: '0.2.0',
+    schemaVersion: '0.4.0',
     generatedAt: new Date().toISOString(),
     entityId: paths.entityId,
     vehicle: {

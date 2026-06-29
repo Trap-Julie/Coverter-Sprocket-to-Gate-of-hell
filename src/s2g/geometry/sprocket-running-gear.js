@@ -248,6 +248,7 @@ function transformedTrackLink(source, placement, scales, gemScale, material) {
     }),
     indices: [...source.indices]
   };
+  mesh.trackPointM = [...point];
   ensureGemWinding(mesh);
   return mesh;
 }
@@ -260,14 +261,105 @@ function mergeMeshes(meshes, material, zOffset = 0) {
     for (const vertex of mesh.vertices) vertices.push({
       position: [vertex.position[0], vertex.position[1], vertex.position[2] + zOffset],
       normal: [...vertex.normal],
-      uv: [...vertex.uv]
+      uv: [...vertex.uv],
+      ...(vertex.skinWeight === undefined ? {} : {
+        skinWeight: vertex.skinWeight,
+        boneIndices: [...vertex.boneIndices]
+      })
     });
     for (const index of mesh.indices) indices.push(base + index);
   }
   return { vertices, indices, material };
 }
 
-function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material) {
+function trackSkinGroups(roadwheelGroups) {
+  return roadwheelGroups.map((group, index) => {
+    const centers = group.map((wheel) => Number(wheel.sourcePosition[2]));
+    const heights = group.map((wheel) => Number(wheel.sourcePosition[1]));
+    const radiusM = Math.max(...group.map((wheel) => Number(wheel.diameterM) / 2));
+    return {
+      index,
+      centerXM: centers.reduce((sum, value) => sum + value, 0) / centers.length,
+      centerZM: heights.reduce((sum, value) => sum + value, 0) / heights.length,
+      minXM: Math.min(...centers) - radiusM * 0.35,
+      maxXM: Math.max(...centers) + radiusM * 0.35,
+      radiusM
+    };
+  });
+}
+
+function trackSkinInfluence(pointM, groups, pitchM) {
+  const body = { skinWeight: 1, boneIndices: [1, 0, 0, 0], kind: 'body', groupIndex: null };
+  if (!groups.length) return body;
+  const [x, z] = pointM.map(Number);
+  const candidates = groups.map((group) => ({
+    group,
+    outsideDistanceM: x < group.minXM ? group.minXM - x : x > group.maxXM ? x - group.maxXM : 0
+  }));
+  candidates.sort((left, right) => left.outsideDistanceM - right.outsideDistanceM ||
+    Math.abs(x - left.group.centerXM) - Math.abs(x - right.group.centerXM));
+  const { group, outsideDistanceM } = candidates[0];
+  // Vanilla GoH tracks bind the upper run and the sprocket/idler arcs to body.
+  // Only the lower contact patches under the roadwheels follow prismatic bones.
+  if (z > group.centerZM - group.radiusM * 0.2) return body;
+  const fadeWidthM = Math.max(Number(pitchM) * 1.5, group.radiusM * 0.3);
+  if (outsideDistanceM >= fadeWidthM) return body;
+  const weight = outsideDistanceM <= 1e-9 ? 1 : 1 - outsideDistanceM / fadeWidthM;
+  const boneIndex = group.index + 2;
+  if (weight >= 0.999) {
+    return { skinWeight: 1, boneIndices: [boneIndex, 0, 0, 0], kind: 'suspension', groupIndex: group.index };
+  }
+  return {
+    skinWeight: weight,
+    boneIndices: [boneIndex, 1, 0, 0],
+    kind: 'blend',
+    groupIndex: group.index
+  };
+}
+
+function normalizedCross(left, right) {
+  return normalize([
+    left[1] * right[2] - left[2] * right[1],
+    left[2] * right[0] - left[0] * right[2],
+    left[0] * right[1] - left[1] * right[0]
+  ]);
+}
+
+function addMeshTangents(mesh) {
+  const sums = Array.from({ length: mesh.vertices.length }, () => [0, 0, 0]);
+  for (let index = 0; index < mesh.indices.length; index += 3) {
+    const triangle = mesh.indices.slice(index, index + 3);
+    const [a, b, c] = triangle.map((vertexIndex) => mesh.vertices[vertexIndex]);
+    const edge1 = b.position.map((value, axis) => value - a.position[axis]);
+    const edge2 = c.position.map((value, axis) => value - a.position[axis]);
+    const du1 = b.uv[0] - a.uv[0];
+    const dv1 = b.uv[1] - a.uv[1];
+    const du2 = c.uv[0] - a.uv[0];
+    const dv2 = c.uv[1] - a.uv[1];
+    const denominator = du1 * dv2 - du2 * dv1;
+    if (Math.abs(denominator) < 1e-12) continue;
+    const scale = 1 / denominator;
+    const tangent = edge1.map((value, axis) => (value * dv2 - edge2[axis] * dv1) * scale);
+    for (const vertexIndex of triangle) {
+      sums[vertexIndex] = sums[vertexIndex].map((value, axis) => value + tangent[axis]);
+    }
+  }
+  mesh.vertices.forEach((vertex, index) => {
+    const normal = normalize(vertex.normal);
+    const dot = sums[index].reduce((sum, value, axis) => sum + value * normal[axis], 0);
+    const projected = sums[index].map((value, axis) => value - normal[axis] * dot);
+    let tangent;
+    if (Math.hypot(...projected) < 1e-8) {
+      tangent = normalizedCross(Math.abs(normal[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0], normal);
+    } else {
+      tangent = normalize(projected);
+    }
+    vertex.tangent = [...tangent, 1];
+  });
+  return mesh;
+}
+
+function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material, roadwheelGroups = []) {
   const scales = {
     width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
     thickness: Number(belt.heightM) / (Number(partInfo.thickness) / 1000),
@@ -283,10 +375,26 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material)
   );
   const minimumZ = Math.min(...links.flatMap((mesh) => mesh.vertices.map((vertex) => vertex.position[2])));
   const groundOffsetGem = -minimumZ;
+  const skinGroups = trackSkinGroups(roadwheelGroups);
+  const skinStatistics = { bodyLinks: 0, suspensionLinks: 0, blendedLinks: 0 };
+  for (const link of links) {
+    const influence = trackSkinInfluence(link.trackPointM, skinGroups, appliedPitchM);
+    if (influence.kind === 'body') skinStatistics.bodyLinks += 1;
+    else if (influence.kind === 'suspension') skinStatistics.suspensionLinks += 1;
+    else skinStatistics.blendedLinks += 1;
+    for (const vertex of link.vertices) {
+      vertex.skinWeight = influence.skinWeight;
+      vertex.boneIndices = [...influence.boneIndices];
+    }
+  }
   const maxLinksPerMesh = Math.max(1, Math.floor(65000 / source.vertices.length));
   const chunks = [];
   for (let start = 0; start < links.length; start += maxLinksPerMesh) {
-    chunks.push(mergeMeshes(links.slice(start, start + maxLinksPerMesh), material, groundOffsetGem));
+    chunks.push(addMeshTangents(mergeMeshes(
+      links.slice(start, start + maxLinksPerMesh),
+      material,
+      groundOffsetGem
+    )));
   }
   return {
     chunks,
@@ -297,7 +405,9 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material)
     perimeterM: metrics.perimeter,
     scales,
     circles,
-    pathPointCount: pathPoints.length
+    pathPointCount: pathPoints.length,
+    skinGroups,
+    skinStatistics
   };
 }
 
@@ -343,6 +453,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const instances = automaticWheelInstances(ir);
   if (!instances.length) throw new Error('Sprocket blueprint has no convertible running gear.');
   const leftInstances = instances.filter((wheel) => wheel.side === 'left');
+  const suspensionGroups = groupRoadwheelsForSuspension(instances);
   const circles = circlesFromWheelInstances(leftInstances);
   const lateralPlacement = resolveLateralPlacement(
     ir,
@@ -445,15 +556,31 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const { part: beltPart, info: beltInfo } = requirePart(registry, belt.segmentPartGuid, 'trackBeltSegment');
   const extractedBelt = extractAddressableMesh(sprocketInstall, beltInfo.meshGuid, cacheDirectory, { catalog });
   const beltSource = parseObjFile(extractedBelt.objPath, trackMaterialName);
-  const tracks = trackMeshesFromObj(beltSource, belt, beltInfo, circles, gemScale, trackMaterialName);
+  const tracks = trackMeshesFromObj(
+    beltSource,
+    belt,
+    beltInfo,
+    circles,
+    gemScale,
+    trackMaterialName,
+    suspensionGroups.left
+  );
   const trackLocalBounds = calculateBounds(tracks.chunks.flatMap((mesh) =>
     mesh.vertices.map((vertex) => vertex.position)
   ));
-  const trackFiles = tracks.chunks.map((mesh, index) => {
-    const fileName = `s2g_track_${index}.ply`;
-    fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
-    return fileName;
-  });
+  const trackFiles = { left: [], right: [] };
+  for (const sideName of ['left', 'right']) {
+    const sideCode = sideName === 'left' ? 'l' : 'r';
+    const bones = [
+      'body',
+      ...suspensionGroups[sideName].map((_group, index) => `suspension_${sideCode}${index + 1}`)
+    ];
+    tracks.chunks.forEach((mesh, index) => {
+      const fileName = `s2g_track_${sideName}_${index}.ply`;
+      fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply({ ...mesh, skin: { bones } }));
+      trackFiles[sideName].push(fileName);
+    });
+  }
   fs.writeFileSync(path.join(entityDirectory, wheelMaterialName), wheelMaterial(), 'utf8');
   fs.writeFileSync(path.join(entityDirectory, trackMaterialName), trackMaterial(), 'utf8');
 
@@ -462,7 +589,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     const sideName = Number(side.transform.positionM[0]) < 0 ? 'left' : 'right';
     const lateral = (sideName === 'left' ? -1 : 1) * lateralPlacement.trackCenterM * gemScale;
     const canonicalName = sideName === 'left' ? 'trackl' : 'trackr';
-    trackFiles.forEach((fileName, index) => blocks.push([
+    trackFiles[sideName].forEach((fileName, index) => blocks.push([
       `{bone "${canonicalName}${index ? `_${index}` : ''}"`,
       `  {parameters "id=track${sideName};"}`,
       `  {Position 0 ${lateral} 0}`,
@@ -517,7 +644,6 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     if (mount) blocks.push(mount);
     blocks.push(wheelBlock(wheel, position).block);
   }
-  const suspensionGroups = groupRoadwheelsForSuspension(instances);
   for (const side of ['left', 'right']) {
     for (const [groupIndex, group] of suspensionGroups[side].entries()) {
       const positions = group.map(wheelPosition);
@@ -566,14 +692,15 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     ), '}'].join('\n'),
     hullLiftGem,
     references: [
-      ...trackFiles,
+      ...trackFiles.left,
+      ...trackFiles.right,
       ...Object.values(wheelAssets).map((asset) => asset.fileName),
       ...Object.values(mountAssets).flatMap((sides) => Object.values(sides).map((asset) => asset.fileName)),
       wheelMaterialName,
       trackMaterialName
     ],
     profile: {
-      id: 'sprocketnative3',
+      id: 'sprocketnative4',
       automaticPlacement: true,
       sourceGeometry: 'Sprocket Addressables LOD0',
       gemScale,
@@ -592,7 +719,13 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           left: Array.from({ length: wheelCounters.left }, (_unused, index) => `wheell${index + 1}`),
           right: Array.from({ length: wheelCounters.right }, (_unused, index) => `wheelr${index + 1}`)
         },
-        trackMeshSkinning: false
+        trackMeshSkinning: true,
+        skinLayout: 'GoH EPLY SKIN: body plus nearest prismatic suspension, two-bone body blend',
+        skinBones: {
+          left: ['body', ...suspensionGroups.left.map((_group, index) => `suspension_l${index + 1}`)],
+          right: ['body', ...suspensionGroups.right.map((_group, index) => `suspension_r${index + 1}`)]
+        },
+        skinStatistics: tracks.skinStatistics
       },
       suspension: {
         enabled: true,
@@ -610,9 +743,12 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         perimeterM: tracks.perimeterM,
         requestedPitchM: tracks.requestedPitchM,
         appliedPitchM: tracks.appliedPitchM,
-        chunkCount: trackFiles.length,
+        chunkCountPerSide: tracks.chunks.length,
+        files: trackFiles,
         localBounds: trackLocalBounds,
-        scales: tracks.scales
+        scales: tracks.scales,
+        skinGroups: tracks.skinGroups,
+        skinStatistics: tracks.skinStatistics
       },
       extraction
     }
@@ -630,6 +766,9 @@ module.exports = {
   wheelMountSourceAxisScale,
   alignAxleRodInward,
   trackMeshesFromObj,
+  trackSkinGroups,
+  trackSkinInfluence,
+  addMeshTangents,
   resolveLateralPlacement,
   buildSprocketRunningGearAssets
 };

@@ -5,7 +5,11 @@ const { calculateBounds } = require('../sprocket/geometry');
 const EPLY_MESH_FLAGS = 0x112;
 const EPLY_MATERIAL_FLAGS = 0x404;
 const EPLY_VERTEX_STRIDE = 32;
+const EPLY_SKINNED_MESH_FLAGS = 0x1118;
+const EPLY_SKINNED_MATERIAL_FLAGS = 0xf15;
+const EPLY_SKINNED_VERTEX_STRIDE = 56;
 const EPLY_VERTEX_FLAGS = 7;
+const EPLY_SKINNED_COLOR = [0xe6, 0xe6, 0xe6, 0x19];
 
 function tag(value) {
   return Buffer.from(value, 'ascii');
@@ -27,6 +31,24 @@ function float32(values) {
   const buffer = Buffer.alloc(values.length * 4);
   values.forEach((value, index) => buffer.writeFloatLE(Number(value), index * 4));
   return buffer;
+}
+
+function validateSkin(mesh) {
+  if (!mesh.skin) return null;
+  const bones = mesh.skin.bones;
+  if (!Array.isArray(bones) || !bones.length || bones.length > 254) {
+    throw new Error('EPLY skin requires 1..254 bones.');
+  }
+  const seen = new Set();
+  for (const bone of bones) {
+    const name = String(bone);
+    if (!/^[\x20-\x7e]+$/.test(name) || Buffer.byteLength(name, 'ascii') > 255) {
+      throw new Error('EPLY skin bone names must be printable ASCII and at most 255 bytes.');
+    }
+    if (seen.has(name)) throw new Error(`Duplicate EPLY skin bone: ${name}`);
+    seen.add(name);
+  }
+  return { bones: bones.map(String) };
 }
 
 function validateMesh(mesh) {
@@ -58,36 +80,81 @@ function validateMesh(mesh) {
   if (!/^[\x20-\x7e]+$/.test(material) || Buffer.byteLength(material, 'ascii') > 255) {
     throw new Error('EPLY material name must be printable ASCII and at most 255 bytes.');
   }
-  return material;
+  const skin = validateSkin(mesh);
+  if (skin) {
+    for (const [index, vertex] of mesh.vertices.entries()) {
+      const weight = Number(vertex.skinWeight);
+      const boneIndices = vertex.boneIndices;
+      if (!Number.isFinite(weight) || weight < 0 || weight > 1) {
+        throw new Error(`Invalid EPLY skin weight at vertex ${index}.`);
+      }
+      if (!Array.isArray(boneIndices) || boneIndices.length !== 4 || boneIndices.some((boneIndex) =>
+        !Number.isInteger(boneIndex) || boneIndex < 0 || boneIndex > skin.bones.length
+      )) {
+        throw new Error(`Invalid EPLY skin bone indices at vertex ${index}.`);
+      }
+      if (boneIndices[0] === 0 || (weight < 1 && boneIndices[1] === 0)) {
+        throw new Error(`Incomplete EPLY skin influences at vertex ${index}.`);
+      }
+      if (vertex.tangent !== undefined && (!Array.isArray(vertex.tangent) || vertex.tangent.length !== 4 ||
+          vertex.tangent.some((value) => !Number.isFinite(Number(value))))) {
+        throw new Error(`Invalid EPLY tangent at vertex ${index}.`);
+      }
+    }
+  }
+  return { material, skin };
 }
 
 function encodeEply(mesh) {
-  const material = validateMesh(mesh);
+  const { material, skin } = validateMesh(mesh);
   const positions = mesh.vertices.map((vertex) => vertex.position.map(Number));
   const bounds = calculateBounds(positions);
   const materialBytes = Buffer.from(material, 'ascii');
   const vertexBytes = [];
   for (const vertex of mesh.vertices) {
-    vertexBytes.push(float32([
-      ...vertex.position,
-      ...vertex.normal,
-      ...vertex.uv
-    ]));
+    if (skin) {
+      vertexBytes.push(Buffer.concat([
+        float32(vertex.position),
+        float32([vertex.skinWeight]),
+        Buffer.from(vertex.boneIndices),
+        float32(vertex.normal),
+        float32(vertex.uv),
+        float32(vertex.tangent || [1, 0, 0, 1])
+      ]));
+    } else {
+      vertexBytes.push(float32([
+        ...vertex.position,
+        ...vertex.normal,
+        ...vertex.uv
+      ]));
+    }
   }
+  const skinSection = skin ? [
+    tag('SKIN'),
+    uint32(skin.bones.length),
+    ...skin.bones.flatMap((bone) => {
+      const bytes = Buffer.from(bone, 'ascii');
+      return [Buffer.from([bytes.length]), bytes];
+    })
+  ] : [];
+  const palette = skin ? Array.from({ length: skin.bones.length + 1 }, (_unused, index) => index) : null;
   return Buffer.concat([
     tag('EPLY'),
     tag('BNDS'),
     float32([...bounds.min, ...bounds.max]),
+    ...skinSection,
     tag('MESH'),
-    uint32(EPLY_MESH_FLAGS),
+    uint32(skin ? EPLY_SKINNED_MESH_FLAGS : EPLY_MESH_FLAGS),
     uint32(0),
     uint32(mesh.indices.length / 3),
-    uint32(EPLY_MATERIAL_FLAGS),
+    uint32(skin ? EPLY_SKINNED_MATERIAL_FLAGS : EPLY_MATERIAL_FLAGS),
+    ...(skin ? [Buffer.from(EPLY_SKINNED_COLOR)] : []),
     Buffer.from([materialBytes.length]),
     materialBytes,
+    ...(skin ? [Buffer.from([palette.length]), Buffer.from(palette)] : []),
     tag('VERT'),
     uint32(mesh.vertices.length),
-    uint16(EPLY_VERTEX_STRIDE),
+    uint16(skin ? EPLY_SKINNED_VERTEX_STRIDE : EPLY_VERTEX_STRIDE),
     uint16(EPLY_VERTEX_FLAGS),
     ...vertexBytes,
     tag('INDX'),
@@ -157,6 +224,15 @@ function parseEply(buffer) {
     min: [reader.float32(), reader.float32(), reader.float32()],
     max: [reader.float32(), reader.float32(), reader.float32()]
   };
+  let skin = null;
+  if (buffer.toString('ascii', reader.offset, reader.offset + 4) === 'SKIN') {
+    reader.tag('SKIN');
+    const boneCount = reader.uint32();
+    if (!boneCount || boneCount > 254) throw new Error(`Unsupported EPLY skin bone count ${boneCount}.`);
+    const bones = [];
+    for (let index = 0; index < boneCount; index += 1) bones.push(reader.ascii(reader.uint8()));
+    skin = { bones };
+  }
   const materials = [];
   while (buffer.toString('ascii', reader.offset, reader.offset + 4) === 'MESH') {
     reader.tag('MESH');
@@ -165,7 +241,7 @@ function parseEply(buffer) {
     const triangleCount = reader.uint32();
     const materialFlags = reader.uint32();
     let color = null;
-    if (materialFlags === 0x704) {
+    if (materialFlags === 0x704 || materialFlags === EPLY_SKINNED_MATERIAL_FLAGS) {
       reader.require(4);
       color = [...buffer.subarray(reader.offset, reader.offset + 4)];
       reader.offset += 4;
@@ -173,7 +249,14 @@ function parseEply(buffer) {
       throw new Error(`Unsupported EPLY material flags 0x${materialFlags.toString(16)}.`);
     }
     const name = reader.ascii(reader.uint8());
-    materials.push({ flags, firstTriangle, triangleCount, materialFlags, color, name });
+    let palette = null;
+    if (materialFlags === EPLY_SKINNED_MATERIAL_FLAGS) {
+      const paletteCount = reader.uint8();
+      reader.require(paletteCount);
+      palette = [...buffer.subarray(reader.offset, reader.offset + paletteCount)];
+      reader.offset += paletteCount;
+    }
+    materials.push({ flags, firstTriangle, triangleCount, materialFlags, color, name, palette });
   }
   reader.tag('VERT');
   const vertexCount = reader.uint32();
@@ -184,23 +267,51 @@ function parseEply(buffer) {
   for (let index = 0; index < vertexCount; index += 1) {
     const start = reader.offset;
     const position = [reader.float32(), reader.float32(), reader.float32()];
-    const normal = vertexStride >= 24
-      ? [reader.float32(), reader.float32(), reader.float32()]
-      : null;
-    const uv = vertexStride >= 32 ? [reader.float32(), reader.float32()] : null;
+    let skinWeight = null;
+    let boneIndices = null;
+    let normal;
+    let uv;
+    let tangent = null;
+    if (skin) {
+      if (vertexStride < EPLY_SKINNED_VERTEX_STRIDE) {
+        throw new Error(`Unsupported skinned EPLY vertex stride ${vertexStride}.`);
+      }
+      skinWeight = reader.float32();
+      reader.require(4);
+      boneIndices = [...buffer.subarray(reader.offset, reader.offset + 4)];
+      reader.offset += 4;
+      normal = [reader.float32(), reader.float32(), reader.float32()];
+      uv = [reader.float32(), reader.float32()];
+      tangent = [reader.float32(), reader.float32(), reader.float32(), reader.float32()];
+    } else {
+      normal = vertexStride >= 24
+        ? [reader.float32(), reader.float32(), reader.float32()]
+        : null;
+      uv = vertexStride >= 32 ? [reader.float32(), reader.float32()] : null;
+    }
     reader.offset = start + vertexStride;
     reader.require(0);
-    vertices.push({ position, normal, uv });
+    vertices.push({ position, normal, uv, skinWeight, boneIndices, tangent });
   }
   reader.tag('INDX');
   const indexCount = reader.uint32();
   const indices = [];
   for (let index = 0; index < indexCount; index += 1) indices.push(reader.uint16());
+  if (skin) {
+    for (const [index, vertex] of vertices.entries()) {
+      if (!Number.isFinite(vertex.skinWeight) || vertex.skinWeight < 0 || vertex.skinWeight > 1 ||
+          vertex.boneIndices[0] === 0 || vertex.boneIndices.some((boneIndex) => boneIndex > skin.bones.length) ||
+          (vertex.skinWeight < 1 && vertex.boneIndices[1] === 0)) {
+        throw new Error(`Invalid skinned EPLY influence at vertex ${index}.`);
+      }
+    }
+  }
   if (reader.offset !== buffer.length) {
     throw new Error(`Unexpected ${buffer.length - reader.offset} trailing EPLY byte(s).`);
   }
   return {
     bounds,
+    skin,
     materials,
     vertexCount,
     vertexStride,
@@ -247,6 +358,9 @@ module.exports = {
   EPLY_MESH_FLAGS,
   EPLY_MATERIAL_FLAGS,
   EPLY_VERTEX_STRIDE,
+  EPLY_SKINNED_MESH_FLAGS,
+  EPLY_SKINNED_MATERIAL_FLAGS,
+  EPLY_SKINNED_VERTEX_STRIDE,
   encodeEply,
   parseEply,
   cubeMesh

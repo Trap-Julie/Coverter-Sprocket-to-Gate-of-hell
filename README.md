@@ -148,7 +148,7 @@ position et sa rotation restent hiérarchiques, mais ses dimensions Sprocket ne
 sont plus divisées par deux. Elle recouvre donc correctement l'ouverture autour
 du tube.
 
-Le profil `sprocketnative14` conserve exactement la pose validée tout en séparant
+Le profil `sprocketnative21` conserve exactement la pose validée tout en séparant
 les 1 312 sommets de plaques entre `body.ply`, `turret.ply` et
 `gun_mount.ply`. Le pivot de tourelle vient du `turretRing`; le pivot
 d'élévation vient des `trunnions`, avec les limites Sprocket `-13° / +21,3°`.
@@ -157,15 +157,19 @@ Le canon et le mantelet suivent désormais le même bone `gun_rot`.
 `generate-playable` produit une entité séparée
 `s2g_av_3_f_1939_native_playable`. Elle raccorde le rig natif au `75mm_m3`
 sélectionné par le matching, crée cinq places d'équipage, applique la masse et
-la puissance du proxy équilibré, et génère des volumes provisoires de caisse,
-tourelle, mantelet, chenilles, tube et culasse. Le proxy Sherman et le visuel de
+la puissance du proxy équilibré, et génère des volumes de caisse, tourelle,
+mantelet, chenilles, tube et culasse. Les 351 faces blindées deviennent 30
+polyèdres EVLM fermés, regroupés uniquement par rôle et épaisseur identique
+(`5` à `80 mm`). Le proxy Sherman et le visuel de
 contrôle restent disponibles comme solutions de repli.
 
 Les 20 roues utilisent maintenant des bones GoH `revolute`, l'axe transversal
 standard et leur rayon Sprocket. Les chenilles sont exposées sous `trackl` et
 `trackr` avec les drivers `trackleft`/`trackright` et un matériau de chenille
-GoH. Les 77 maillons restent un mesh rigide sans section `SKIN`; leur déformation
-sur suspension sera traitée séparément.
+GoH. Les fichiers gauche et droit possèdent maintenant une section binaire
+`SKIN` vanilla : `body` et quatre bones de suspension par côté. Les maillons du
+brin supérieur restent liés à la caisse ; les maillons bas proches des bogies
+suivent leur suspension avec une transition pondérée vers `body`.
 Les roues suivent aussi la convention de nommage obligatoire observée dans les
 modèles vanilla : `wheell1…wheell10` et `wheelr1…wheelr10`.
 Les huit roues porteuses de chaque côté sont réparties automatiquement en quatre
@@ -184,6 +188,20 @@ exportés à leur taille de gabarit.
 Après redimensionnement, chaque axe est recalé par ses bounds : son extrémité
 extérieure s'arrête au centre de la roue et toute sa longueur pointe vers le
 châssis, sans tige dépassant à l'extérieur de la chenille.
+
+Le même pipeline exporte maintenant les pièces externes placées dans le
+blueprint. Pour l'AV-3 : 88 instances, 94 sous-meshes et 35 types de pièces,
+répartis entre `body`, `turret` et `gun` afin de suivre le rig. Huit sous-meshes
+internes supplémentaires sont également exportés et attachés au bone correct :
+direction, trois réservoirs, anneau de tourelle, mécanisme de pointage, tourillons
+et culasse. Ils restent naturellement masqués par le blindage fermé mais sont
+visibles dans les ouvertures et pourront piloter les futurs modules de dégâts.
+Les réservoirs cylindriques posés sur une face utilisent l'ordre Euler Unity
+`Z→X→Y` : le baril extérieur de l'AV-3 est horizontal et son point bas reste sur
+la surface de placement, au lieu de traverser le pont à la verticale.
+Les OBJ d'accessoires conservent leurs axes Unity/Sprocket directs ; les flags de
+miroir du blueprint pilotent la réflexion locale. Les garde-boue AV-3 mesurent
+ainsi `1,00 × 0,511 m` et s'étendent symétriquement de chaque côté du châssis.
 
 Le format pris en charge est actuellement le blueprint racine Sprocket `2.x`.
 Les fichiers source et les dossiers des jeux restent en lecture seule.

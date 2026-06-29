@@ -405,9 +405,11 @@ dommages localisés cohérents.
 **État :** en cours. La séparation caisse/tourelle/mantelet, les deux bones
 revolute et les limites d'élévation Sprocket sont générés. Une première entité
 `s2g_av_3_f_1939_native_playable` raccorde le `75mm_m3`, cinq équipiers, la
-mobilité équilibrée et huit volumes physiques automatiques. Les volumes sont
-encore des boîtes/cylindres conservateurs ; les polyèdres par plaque et
-l'animation SKIN des chenilles restent à produire. Les 20 roues sont déjà des
+mobilité équilibrée et des volumes physiques automatiques. Les 351 faces
+blindées produisent maintenant 30 polyèdres EVLM fermés regroupés par rôle et
+épaisseur exacte ; aucune face n'est ignorée. L'animation des chenilles utilise maintenant un EPLY `SKIN` au layout
+vanilla, avec `body` et quatre suspensions par côté ; sa validation visuelle en
+mouvement reste à effectuer. Les 20 roues sont déjà des
 bones `revolute` avec axes et rayons Sprocket, et les chenilles utilisent les
 drivers `trackleft`/`trackright`. Les 16 roues porteuses sont maintenant placées
 par paires sous huit bones `prizmatic` générés depuis les groupes Sprocket, avec
@@ -416,7 +418,12 @@ réponse issue de l'amortisseur et une pose statique strictement inchangée.
 Les neuf sous-meshes exportables de `leafSpringSuspension` ainsi que les supports
 de barbotin/tendeur sont désormais résolus automatiquement depuis leurs
 `meshGuid`. L'extension du même pipeline à toutes les pièces décoratives placées
-sur la caisse constitue la suite de ce jalon.
+sur le véhicule est active : 88 instances, 94 sous-meshes et 35 types de pièces
+externes sont répartis automatiquement entre caisse, tourelle et canon. Les
+composants internes possédant un mesh sont maintenant couverts eux aussi : huit
+sous-meshes (direction, réservoirs, anneau, pointage, tourillons et culasse)
+suivent leur bone. Les éléments sans mesh direct restent disponibles dans l'IR
+pour la génération des futurs modules de dégâts.
 
 ### Jalon 7 — Conversion gameplay complète
 

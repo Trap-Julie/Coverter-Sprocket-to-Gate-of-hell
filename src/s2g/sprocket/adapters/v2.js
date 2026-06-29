@@ -65,6 +65,7 @@ const SCENE_TAGS = [
 ];
 
 function extractScene(document) {
+  const metadataKeys = new Set(['guid', 'vuid', 'pvuid', 'flags', 'transform']);
   return {
     coordinateSystem: {
       unit: 'meter',
@@ -74,10 +75,12 @@ function extractScene(document) {
     nodes: (document.objects || []).map((object) => ({
       objectVuid: asInteger(object.vuid),
       parentVuid: asInteger(object.pvuid),
+      sourceFlags: asInteger(object.flags),
       guid: object.guid || null,
       tags: SCENE_TAGS.filter((tag) =>
         Object.prototype.hasOwnProperty.call(object, tag)
       ),
+      componentKeys: Object.keys(object).filter((key) => !metadataKeys.has(key)),
       transform: normalizeTransform(object.transform)
     }))
   };

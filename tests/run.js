@@ -13,10 +13,16 @@ const { PakArchive } = require('../src/s2g/goh/pak-reader');
 const { parseSdl, groups, groupName, namedArguments } = require('../src/s2g/goh/sdl-parser');
 const { parseGunDefinition } = require('../src/s2g/goh/reference-index');
 const { matchGun } = require('../src/s2g/balance/gun-matcher');
-const { eulerDegreesToQuaternion } = require('../src/s2g/geometry/coordinate-system');
+const {
+  eulerDegreesToQuaternion,
+  eulerDegreesToUnityQuaternion,
+  rotateVectorByQuaternion
+} = require('../src/s2g/geometry/coordinate-system');
 const { triangulateFaces, vertexNormals, buildGltf } = require('../src/s2g/geometry/gltf-exporter');
 const { calculateWorldBounds } = require('../src/s2g/validation/geometry');
 const { cubeMesh, encodeEply, parseEply } = require('../src/s2g/goh/eply');
+const { encodeVolume, parseVolume, volumeEdgeTopology, sideFromNormal } = require('../src/s2g/goh/volume');
+const { buildFacePrism } = require('../src/s2g/geometry/sprocket-armor-volumes');
 const { generateMeshSpike, validateMeshSpike } = require('../src/s2g/goh/mesh-spike');
 const { sprocketToGem, buildGemVehicleMesh } = require('../src/s2g/geometry/gem-mesh');
 const { decodeLz4Block } = require('../src/s2g/sprocket/unityfs');
@@ -35,6 +41,8 @@ const {
   resolveLateralPlacement,
   wheelMeshFromObj,
   groupRoadwheelsForSuspension,
+  trackSkinGroups,
+  trackSkinInfluence,
   sprocketSuspensionProfile,
   wheelMountSourceAxisScale,
   alignAxleRodInward
@@ -50,6 +58,12 @@ const {
   collectPartModels,
   transformPartModelMesh
 } = require('../src/s2g/geometry/sprocket-part-models');
+const {
+  accessoryRigRole,
+  accessoryExportCategory,
+  isExternalAccessoryNode,
+  transformPlacedPartModelMesh
+} = require('../src/s2g/geometry/sprocket-accessories');
 const {
   extractBraceBlock,
   absoluteVolumeViews,
@@ -244,6 +258,9 @@ test('exports plate structures and pivot hierarchy as embedded glTF', () => {
   const quarterTurn = eulerDegreesToQuaternion([90, 0, 0, 0]);
   assert.ok(Math.abs(quarterTurn[0] - Math.SQRT1_2) < 1e-9);
   assert.ok(Math.abs(quarterTurn[3] - Math.SQRT1_2) < 1e-9);
+  const tankAxis = rotateVectorByQuaternion([1, 0, 0], eulerDegreesToUnityQuaternion([270, 270, 0, 90]));
+  assert.ok(Math.abs(tankAxis[1]) < 1e-9);
+  assert.ok(Math.abs(Math.abs(tankAxis[2]) - 1) < 1e-9);
   const normals = vertexNormals([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [0, 1, 2]);
   assert.deepStrictEqual(normals, [[0, 0, 1], [0, 0, 1], [0, 0, 1]]);
 });
@@ -261,6 +278,51 @@ test('encodes the installed EPLY vertex and index layout', () => {
   assert.deepStrictEqual(parsed.indices.slice(0, 6), [2, 1, 0, 0, 3, 2]);
   assert.deepStrictEqual(parsed.bounds.min, [-10, -10, 0]);
   assert.deepStrictEqual(parsed.bounds.max, [10, 10, 20]);
+});
+
+test('round-trips the vanilla GoH EPLY skin and two-bone influence layout', () => {
+  const mesh = cubeMesh();
+  mesh.skin = { bones: ['body', 'suspension_l1'] };
+  mesh.vertices = mesh.vertices.map((vertex, index) => ({
+    ...vertex,
+    skinWeight: index % 2 ? 0.75 : 1,
+    boneIndices: index % 2 ? [2, 1, 0, 0] : [1, 0, 0, 0],
+    tangent: [1, 0, 0, 1]
+  }));
+  const buffer = encodeEply(mesh);
+  const parsed = parseEply(buffer);
+  assert.strictEqual(buffer.toString('ascii', 32, 36), 'SKIN');
+  assert.deepStrictEqual(parsed.skin.bones, ['body', 'suspension_l1']);
+  assert.strictEqual(parsed.vertexStride, 56);
+  assert.strictEqual(parsed.materials[0].flags, 0x1118);
+  assert.strictEqual(parsed.materials[0].materialFlags, 0xf15);
+  assert.deepStrictEqual(parsed.materials[0].palette, [0, 1, 2]);
+  assert.strictEqual(parsed.vertices[1].skinWeight, 0.75);
+  assert.deepStrictEqual(parsed.vertices[1].boneIndices, [2, 1, 0, 0]);
+  assert.deepStrictEqual(parsed.vertices[1].tangent, [1, 0, 0, 1]);
+});
+
+test('round-trips a vanilla-compatible EVLM armor polyhedron', () => {
+  const mesh = cubeMesh();
+  const parsed = parseVolume(encodeVolume(mesh));
+  assert.strictEqual(parsed.vertexCount, 24);
+  assert.strictEqual(parsed.indexCount, 36);
+  assert.strictEqual(parsed.sideCount, 12);
+  assert.deepStrictEqual([...new Set(parsed.sides)].sort(), [1, 2, 3, 4, 5, 6]);
+  assert.strictEqual(sideFromNormal([0, 0, 1]), 2);
+  assert.strictEqual(sideFromNormal([-1, 0, 0]), 4);
+});
+
+test('extrudes a Sprocket armor face into a closed plate prism', () => {
+  const prism = buildFacePrism(
+    [[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]],
+    [0, 1, 0],
+    0.5
+  );
+  const parsed = parseVolume(encodeVolume(prism));
+  assert.strictEqual(parsed.vertexCount, 8);
+  assert.strictEqual(parsed.indexCount / 3, 12);
+  assert.strictEqual(volumeEdgeTopology(parsed.indices).closed, true);
 });
 
 test('derives the GEM scale from Sprocket and GoH human bounds', () => {
@@ -420,6 +482,65 @@ test('collects and transforms nested Sprocket part model components', () => {
   assert.deepStrictEqual(offsetMesh.vertices[0].position, [10, 17, 10]);
 });
 
+test('classifies placed Sprocket accessories by rig ancestry', () => {
+  const nodes = [
+    { objectVuid: 1, parentVuid: -1, tags: ['turretRing'], componentKeys: [] },
+    { objectVuid: 2, parentVuid: 1, tags: [], componentKeys: ['model'] },
+    { objectVuid: 3, parentVuid: 2, tags: ['trunnions'], componentKeys: ['trunnions'] },
+    { objectVuid: 4, parentVuid: 3, tags: [], componentKeys: ['model'] }
+  ];
+  const byId = new Map(nodes.map((node) => [node.objectVuid, node]));
+  assert.strictEqual(accessoryRigRole(nodes[1], byId), 'turret');
+  assert.strictEqual(accessoryRigRole(nodes[3], byId), 'gun');
+  assert.strictEqual(isExternalAccessoryNode({ componentKeys: ['model'] }), true);
+  assert.strictEqual(isExternalAccessoryNode({ componentKeys: ['engine', 'model'] }), false);
+  assert.strictEqual(accessoryExportCategory({ componentKeys: ['fuelTank', 'model'] }), 'internal');
+  assert.strictEqual(accessoryExportCategory({ componentKeys: ['wheelMount', 'model'] }), 'already_converted_or_unrendered');
+  assert.strictEqual(accessoryExportCategory({ componentKeys: ['model'] }), 'external');
+});
+
+test('places Sprocket accessory meshes through the vehicle scene transform', () => {
+  const source = {
+    vertices: [
+      { position: [1, 2, 3], normal: [0, 1, 0], uv: [0, 0] },
+      { position: [0, 2, 3], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [0, 2, 2], normal: [0, 1, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const node = {
+    objectVuid: 5,
+    parentVuid: -1,
+    transform: {
+      positionM: [1, 2, 3],
+      rotationRaw: [0, 0, 0, 0],
+      scale: [1, 1, 1]
+    }
+  };
+  const mesh = transformPlacedPartModelMesh(source, { transformChain: [] }, node, new Map([[5, node]]), {
+    gemScale: 10,
+    role: 'body',
+    rig: {},
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(mesh.vertices[0].position, [60, 20, 40]);
+  const mirroredNode = {
+    ...node,
+    sourceFlags: 6,
+    transform: { ...node.transform, mirrorVuid: 6 }
+  };
+  const mirroredMesh = transformPlacedPartModelMesh(source, {
+    transformChain: [],
+    flipping: true
+  }, mirroredNode, new Map([[5, mirroredNode]]), {
+    gemScale: 10,
+    role: 'body',
+    rig: {},
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(mirroredMesh.vertices[0].position, [60, 0, 40]);
+});
+
 test('derives automatic wheel positions and track bounds from the Sprocket IR', () => {
   const runningGear = {
     trackSides: [
@@ -494,6 +615,22 @@ test('maps Sprocket suspension settings to bounded GoH prismatic motion', () => 
   assert.ok(Math.abs(profile.limitsM[1] - expectedTravel) < 1e-12);
   assert.strictEqual(profile.responseSpeed, 0.15);
   assert.strictEqual(profile.upTravelLimitRaw, 1000);
+});
+
+test('skins only lower track links to the nearest Sprocket suspension group', () => {
+  const wheel = (x) => ({ sourcePosition: [0, 0.3, x], diameterM: 0.6 });
+  const groups = trackSkinGroups([
+    [wheel(-1.2), wheel(-0.8)],
+    [wheel(0.8), wheel(1.2)]
+  ]);
+  const lower = trackSkinInfluence([-1, -0.02], groups, 0.1);
+  const upper = trackSkinInfluence([-1, 0.7], groups, 0.1);
+  const blend = trackSkinInfluence([-1.2 - 0.3 * 0.35 - 0.045, -0.02], groups, 0.1);
+  assert.deepStrictEqual(lower.boneIndices, [2, 0, 0, 0]);
+  assert.deepStrictEqual(upper.boneIndices, [1, 0, 0, 0]);
+  assert.strictEqual(blend.boneIndices[0], 2);
+  assert.strictEqual(blend.boneIndices[1], 1);
+  assert.ok(blend.skinWeight > 0 && blend.skinWeight < 1);
 });
 
 test('scales generic Sprocket axle rods to the authored roadwheel dimensions', () => {
@@ -738,7 +875,12 @@ test('generates a statically valid native playable bridge', () => {
     sprocketRunningGear: {
       animation: {
         wheelBones: 'revolute',
-        trackDriverIds: ['trackleft', 'trackright']
+        trackDriverIds: ['trackleft', 'trackright'],
+        trackMeshSkinning: true,
+        skinBones: {
+          left: ['body', 'suspension_l1'],
+          right: ['body', 'suspension_r1']
+        }
       },
       suspension: {
         enabled: true,

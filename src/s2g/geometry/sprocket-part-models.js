@@ -27,6 +27,8 @@ function modelComponents(components) {
       fileId: component.fileID || null,
       type: component.type || null,
       meshGuid: String(component.info.meshGuid),
+      scaling: Boolean(component.info.scaling),
+      flipping: Boolean(component.info.flipping),
       materialGuids: [
         ...(Array.isArray(component.info.materialGuids) ? component.info.materialGuids : []),
         ...(component.info.materialGuid ? [component.info.materialGuid] : [])
@@ -160,6 +162,8 @@ module.exports = {
   collectPartModels,
   objToUnity,
   unityToGem,
+  applyChain,
+  transformDirection,
   transformPartModelMesh,
   mergePartModelMeshes
 };

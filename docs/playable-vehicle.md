@@ -13,7 +13,7 @@ node src/s2g/cli.js validate-playable "out\mods\sprocket_to_goh"
 ```
 
 L'entité générée est `s2g_av_3_f_1939_native_playable`. Elle référence le
-modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative14rg` par le VFS du mod.
+modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative21rg` par le VFS du mod.
 
 ## Éléments raccordés
 
@@ -30,10 +30,15 @@ modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative14rg` par le VFS du mod.
 - quatre bogies de suspension par côté selon `perGroup=2`, course verticale
   `±49,81 mm` calculée depuis le bras `50 mm` et l'angle cible `-5°` Sprocket ;
 - géométrie Sprocket des supports, bras, bogies et axes de suspension ;
+- 88 accessoires externes Sprocket répartis sur la caisse, la tourelle et le
+  canon selon leur hiérarchie source ;
+- huit sous-meshes internes Sprocket : direction, trois réservoirs, anneau de
+  tourelle, mécanisme de pointage, tourillons et culasse ;
 
-Le blindage provisoire utilise les statistiques des plaques Sprocket mais des
-formes englobantes simples. Il permet le test d'intégration ; il ne remplace pas
-encore les futurs volumes polyédriques par plaque.
+Le blindage utilise 30 polyèdres EVLM fermés issus des 351 faces Sprocket. Une
+face est extrudée selon son épaisseur, puis regroupée uniquement avec les faces
+du même rôle et de la même épaisseur. Le fichier `.ext` applique directement les
+valeurs obtenues, de `5` à `80 mm` sur l'AV-3.
 
 ## Porte de validation dans GEM Editor
 
@@ -48,6 +53,8 @@ encore les futurs volumes polyédriques par plaque.
 9. rouler lentement sur un terrain irrégulier et vérifier le déplacement vertical
    des quatre bogies de chaque côté sans perte de rotation des roues.
 
-Les roues utilisent maintenant les drivers rotatifs GoH et les roues porteuses
-sont enfants de suspensions prismatiques générées. Les maillons sont liés aux
-drivers gauche/droit mais restent un mesh rigide sans skinning de suspension.
+Les roues utilisent les drivers rotatifs GoH et les roues porteuses sont enfants
+de suspensions prismatiques générées. Les maillons utilisent maintenant le
+layout `SKIN` vanilla : les portions basses suivent les quatre bogies de leur
+côté et les autres portions restent liées à `body`. La déformation doit encore
+être observée en mouvement dans GEM Editor.

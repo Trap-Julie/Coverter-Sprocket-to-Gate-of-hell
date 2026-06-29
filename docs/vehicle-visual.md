@@ -110,7 +110,7 @@ du châssis.
 
 ## Train natif extrait de Sprocket
 
-Le profil de production actuel est `sprocketnative3` :
+Le profil de production actuel est `sprocketnative4` :
 
 ```powershell
 --sprocket-running-gear `
@@ -136,7 +136,7 @@ chenille de `0,376 m` et une garde au sol de caisse de `0,211 m`. Le placement
 anti-collision mesure le demi-châssis (`0,831 m`) et déplace automatiquement les
 centres à `±1,039 m`, avec `2 cm` entre le flanc et le bord intérieur.
 L'entité anti-cache est
-`s2g_av_3_f_1939_visual_scale25_sprocketnative14rg`.
+`s2g_av_3_f_1939_visual_scale25_sprocketnative21rg`.
 
 Le canon de 75 mm est maintenant un EPLY distinct construit depuis les quatre
 segments et leurs épaisseurs Sprocket. Il est référencé par le bone revolute
@@ -149,7 +149,7 @@ conservant sa position et sa rotation. Sur l'AV-3, son enveloppe source passe de
 
 ## Rig primaire automatique
 
-Le profil `sprocketnative14` sépare les plaques sans modifier leur topologie :
+Le profil `sprocketnative21` sépare les plaques sans modifier leur topologie :
 
 - `body.ply` : 450 sommets, 216 triangles ;
 - `turret.ply` : 542 sommets, 234 triangles ;
@@ -162,19 +162,28 @@ dans le même repère local. La reconstruction de la pose statique diffère du
 mesh combiné de moins de `0,000004` unité GEM, uniquement à cause du stockage
 float32 des EPLY.
 
+Les volumes blindés ne sont plus des boîtes englobantes. Chaque face Sprocket
+est extrudée vers l'intérieur selon son épaisseur physique, puis regroupée avec
+les faces du même rôle et de la même épaisseur moyenne. L'AV-3 produit 30 EVLM
+fermés pour 351 faces, de `5` à `80 mm`, sans face ignorée. Le validateur refuse
+toute arête ouverte ou non-manifold avant installation.
+
 ## Limites
 
-Le train automatique possède les drivers de mobilité, la rotation des roues et
-une suspension verticale minimale. Les maillons ne se déforment toutefois pas
-encore autour des roues : leur mesh reste rigide tant que la section binaire
-`SKIN` compatible GoH n'est pas générée.
+Le train automatique possède les drivers de mobilité, la rotation des roues,
+une suspension verticale et une section binaire `SKIN` compatible GoH. Les
+fichiers gauche/droit sont distincts afin de référencer respectivement
+`suspension_l1…l4` et `suspension_r1…r4`.
 
 Les 20 roues sont converties dans un repère local qui mappe l'axe Z du bone
 `revolute` vers l'axe transversal Y du véhicule. Leur rayon vient directement
 du diamètre Sprocket. La reconstruction de la pose précédente donne une erreur
 nulle. Les meshes de chenille utilisent les noms `trackl`/`trackr`, les IDs
-`trackleft`/`trackright` et un matériau GoH dédié. Ils ne possèdent pas encore
-la section binaire `SKIN` utilisée par les chenilles vanilla pour la déformation.
+`trackleft`/`trackright` et un matériau GoH dédié. Leur layout skinné reprend le
+format vanilla : stride de 56 octets, palette 1-based, un poids explicite pour
+le premier os et un poids implicite `1 - poids` pour le second. Le brin supérieur
+et les arcs barbotin/tendeur restent sur `body`; les zones basses suivent le
+bogie le plus proche avec une transition pondérée vers la caisse.
 Les roues sont nommées `wheell1…wheell10` et `wheelr1…wheelr10`, car le test
 runtime a montré que les IDs seuls faisaient défiler la texture de chenille mais
 ne pilotaient pas les bones sous des noms personnalisés.
@@ -197,3 +206,26 @@ par le diamètre/largeur de la roue (`34,56 mm` sur l'AV-3).
 Leur placement latéral est ensuite calculé sur les bounds transformés : intervalle
 local gauche `[0 ; +0,20 m]`, intervalle droit `[-0,20 m ; 0]`. Les axes sont
 donc entièrement orientés vers le châssis.
+
+## Accessoires placés
+
+Le convertisseur résout aussi les GUID des objets externes, leurs composants
+`meshGuid`, leurs hiérarchies internes et leurs transforms dans la scène. L'AV-3
+produit 88 instances et 94 sous-meshes issus de 35 types de pièces : trappes,
+optiques, échappements, outils, caisses, sacs, câbles, garde-boue, panneaux et
+équipements de tourelle. Trois EPLY sont générés pour que les accessoires suivent
+respectivement la caisse, la tourelle ou l'élévation du canon. Huit modèles
+internes exportables sont placés dans trois EPLY supplémentaires attachés aux
+mêmes bones : direction et trois réservoirs sur `body`, anneau sur `turret`,
+mécanisme de pointage, tourillons et culasse sur `gun_rot`. Les quatre supports
+de roues restants sont délégués au pipeline du train de roulement. La couverture
+est donc de 96 nœuds directement exportés et 4 délégués, sans échec de mesh.
+Le réservoir cylindrique `barrelFuelTank` utilise l'ordre Euler Unity `Z→X→Y`
+requis par son placement `forwardFaceNormal`. Son axe long est horizontal
+(`0,484 m`) et son point bas correspond à la surface enregistrée dans le
+blueprint ; cette correction reste limitée à cette classe de pièce.
+Les modèles placés utilisent leurs axes OBJ directs, sans la permutation réservée
+aux roues. Quand une pièce autorise `flipping`, le bit miroir Sprocket réfléchit
+son axe X local. Les garde-boue centraux sont donc orientés dans la longueur et
+occupent les intervalles latéraux `[-1,342 ; -0,830] m` et
+`[+0,830 ; +1,342] m`.
