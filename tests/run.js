@@ -21,7 +21,13 @@ const {
 const { triangulateFaces, vertexNormals, buildGltf } = require('../src/s2g/geometry/gltf-exporter');
 const { calculateWorldBounds } = require('../src/s2g/validation/geometry');
 const { cubeMesh, encodeEply, parseEply } = require('../src/s2g/goh/eply');
-const { encodeVolume, parseVolume, volumeEdgeTopology, sideFromNormal } = require('../src/s2g/goh/volume');
+const {
+  encodeVolume,
+  parseVolume,
+  volumeEdgeTopology,
+  volumeConnectedComponents,
+  sideFromNormal
+} = require('../src/s2g/goh/volume');
 const { buildFacePrism } = require('../src/s2g/geometry/sprocket-armor-volumes');
 const { generateMeshSpike, validateMeshSpike } = require('../src/s2g/goh/mesh-spike');
 const { sprocketToGem, buildGemVehicleMesh } = require('../src/s2g/geometry/gem-mesh');
@@ -72,7 +78,11 @@ const {
   sprocketTrackEnvelope
 } = require('../src/s2g/goh/vanilla-running-gear');
 const { patchProxyDefinition, requireModFolderName } = require('../src/s2g/goh/proxy-generator');
-const { generatePlayableVehicle, validatePlayableVehicle } = require('../src/s2g/goh/playable-vehicle');
+const {
+  generatePlayableVehicle,
+  validatePlayableVehicle,
+  generateShermanDamageInterface
+} = require('../src/s2g/goh/playable-vehicle');
 
 const root = path.resolve(__dirname, '..');
 const fixture = path.join(__dirname, 'fixtures', 'minimal-v2.blueprint');
@@ -196,6 +206,23 @@ test('reads a stored ZIP/PAK entry without extraction', () => {
   } finally {
     archive.close();
   }
+});
+
+test('copies a vanilla Sherman damage panel for the generated playable entity', () => {
+  const goh = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-goh-ui-'));
+  const mod = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-mod-ui-'));
+  const archivePath = path.join(goh, 'resource', 'interface', 'scene.pak');
+  fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+  writeStoredZip(
+    archivePath,
+    'scene/vehicle_view/m4a2_75_early_rus/body.tga',
+    'fixture-sherman-icon'
+  );
+  const result = generateShermanDamageInterface(mod, 'fixture_playable', goh);
+  assert.strictEqual(result.sourceEntity, 'm4a2_75_early_rus');
+  assert.strictEqual(result.targetEntity, 'fixture_playable');
+  assert.strictEqual(result.files.length, 1);
+  assert.ok(fs.existsSync(path.join(mod, ...result.files[0].split('/'))));
 });
 
 test('parses GoH SDL named arguments', () => {
@@ -323,6 +350,7 @@ test('extrudes a Sprocket armor face into a closed plate prism', () => {
   assert.strictEqual(parsed.vertexCount, 8);
   assert.strictEqual(parsed.indexCount / 3, 12);
   assert.strictEqual(volumeEdgeTopology(parsed.indices).closed, true);
+  assert.strictEqual(volumeConnectedComponents(parsed.indices), 1);
 });
 
 test('derives the GEM scale from Sprocket and GoH human bounds', () => {
@@ -832,6 +860,7 @@ test('generates a statically valid native playable bridge', () => {
   {bone "body"
     {bone revolute "turret"
       {bone revolute "gun_rot"
+        {parameters "id=mantlet;"}
         {bone "gun" {bone "foresight1"}}
       }
     }
@@ -850,9 +879,9 @@ test('generates a statically valid native playable bridge', () => {
   }
 }
 {volume "ram" {box 1 1 1} {bone "body"}}
-{volume "s2g_hull" {box 1 1 1} {bone "body"}}
-{volume "s2g_turret" {box 1 1 1} {bone "turret"}}
-{volume "s2g_mantlet" {box 1 1 1} {bone "gun_rot"}}
+{volume "body_s2g" {box 1 1 1} {bone "body"}}
+{volume "turret_s2g" {box 1 1 1} {bone "turret"}}
+{volume "mantlet_s2g" {box 1 1 1} {bone "gun_rot"}}
 {volume "trackleft" {box 1 1 1} {bone "body"}}
 {volume "trackright" {box 1 1 1} {bone "body"}}
 {volume "barrel1" {cylinder 1 1} {bone "gun"}}
@@ -869,7 +898,7 @@ test('generates a statically valid native playable bridge', () => {
       }
     },
     physicalVolumes: [
-      'ram', 's2g_hull', 's2g_turret', 's2g_mantlet',
+      'ram', 'body_s2g', 'turret_s2g', 'mantlet_s2g',
       'trackleft', 'trackright', 'barrel1', 'breech'
     ].map((name) => ({ name })),
     sprocketRunningGear: {

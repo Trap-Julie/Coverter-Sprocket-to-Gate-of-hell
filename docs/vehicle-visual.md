@@ -136,7 +136,7 @@ chenille de `0,376 m` et une garde au sol de caisse de `0,211 m`. Le placement
 anti-collision mesure le demi-châssis (`0,831 m`) et déplace automatiquement les
 centres à `±1,039 m`, avec `2 cm` entre le flanc et le bord intérieur.
 L'entité anti-cache est
-`s2g_av_3_f_1939_visual_scale25_sprocketnative21rg`.
+`s2g_av_3_f_1939_visual_scale25_sprocketnative23rg`.
 
 Le canon de 75 mm est maintenant un EPLY distinct construit depuis les quatre
 segments et leurs épaisseurs Sprocket. Il est référencé par le bone revolute
@@ -149,7 +149,7 @@ conservant sa position et sa rotation. Sur l'AV-3, son enveloppe source passe de
 
 ## Rig primaire automatique
 
-Le profil `sprocketnative21` sépare les plaques sans modifier leur topologie :
+Le profil `sprocketnative23` sépare les plaques sans modifier leur topologie :
 
 - `body.ply` : 450 sommets, 216 triangles ;
 - `turret.ply` : 542 sommets, 234 triangles ;
@@ -157,16 +157,19 @@ Le profil `sprocketnative21` sépare les plaques sans modifier leur topologie :
 
 Le bone revolute `turret` utilise l'origine du `turretRing` Sprocket. Le bone
 revolute `gun_rot` est son enfant, utilise l'origine des `trunnions`, et reçoit
-les limites d'élévation `-13° / +21,3°`. Le mantelet et le canon sont convertis
-dans le même repère local. La reconstruction de la pose statique diffère du
+les limites d'élévation `-13° / +21,3°`. `gun_rot` est le composant destructible
+`mantlet`; le canon reste son enfant identifié séparément comme `gun`. Les deux
+sont convertis dans le même repère local. La reconstruction de la pose statique diffère du
 mesh combiné de moins de `0,000004` unité GEM, uniquement à cause du stockage
 float32 des EPLY.
 
 Les volumes blindés ne sont plus des boîtes englobantes. Chaque face Sprocket
-est extrudée vers l'intérieur selon son épaisseur physique, puis regroupée avec
-les faces du même rôle et de la même épaisseur moyenne. L'AV-3 produit 30 EVLM
-fermés pour 351 faces, de `5` à `80 mm`, sans face ignorée. Le validateur refuse
+est extrudée vers l'intérieur selon son épaisseur physique. L'AV-3 produit 351
+EVLM fermés et indépendants pour 351 faces, de `5` à `80 mm`, sans face ignorée. Le validateur refuse
 toute arête ouverte ou non-manifold avant installation.
+Les noms des volumes commencent par `body`, `turret` ou `mantlet` et chaque
+volume est attaché à l'os destructible homonyme afin d'activer le routage des
+dégâts natif de GoH.
 
 ## Limites
 

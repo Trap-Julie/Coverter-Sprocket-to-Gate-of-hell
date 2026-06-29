@@ -180,4 +180,37 @@ function volumeEdgeTopology(indices) {
   };
 }
 
-module.exports = { encodeVolume, parseVolume, volumeEdgeTopology, sideFromNormal };
+function volumeConnectedComponents(indices) {
+  const adjacency = new Map();
+  for (let index = 0; index < indices.length; index += 3) {
+    const triangle = indices.slice(index, index + 3);
+    for (const vertex of triangle) {
+      if (!adjacency.has(vertex)) adjacency.set(vertex, new Set());
+      for (const other of triangle) if (other !== vertex) adjacency.get(vertex).add(other);
+    }
+  }
+  let count = 0;
+  const visited = new Set();
+  for (const vertex of adjacency.keys()) {
+    if (visited.has(vertex)) continue;
+    count += 1;
+    const pending = [vertex];
+    while (pending.length) {
+      const current = pending.pop();
+      if (visited.has(current)) continue;
+      visited.add(current);
+      for (const neighbor of adjacency.get(current) || []) {
+        if (!visited.has(neighbor)) pending.push(neighbor);
+      }
+    }
+  }
+  return count;
+}
+
+module.exports = {
+  encodeVolume,
+  parseVolume,
+  volumeEdgeTopology,
+  volumeConnectedComponents,
+  sideFromNormal
+};

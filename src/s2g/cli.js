@@ -36,7 +36,7 @@ function printUsage() {
     '  node src/s2g/cli.js validate-mesh-spike <mod-directory>',
     '  node src/s2g/cli.js generate-vehicle-visual <vehicle.blueprint> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--sprocket-running-gear --sprocket <sprocket-install>] [--vanilla-running-gear <profile>] [--goh <goh-install>]',
     '  node src/s2g/cli.js validate-vehicle-visual <mod-directory>',
-    '  node src/s2g/cli.js generate-playable <vehicle.blueprint> [--output <mod-directory>]',
+    '  node src/s2g/cli.js generate-playable <vehicle.blueprint> [--output <mod-directory>] [--goh <goh-install>]',
     '  node src/s2g/cli.js validate-playable <mod-directory>',
     '  node src/s2g/cli.js generate-proxy <vehicle.blueprint> --goh <goh-install> [--output <mod-directory>]',
     '  node src/s2g/cli.js validate-proxy <mod-directory> --goh <goh-install>',
@@ -325,7 +325,7 @@ function validateVehicleVisualCommand(modRoot) {
 function generatePlayableCommand(source, options) {
   const ir = analyzeBlueprint(source);
   const modRoot = path.resolve(options.output || path.join('out', 'mods', 'sprocket_to_goh'));
-  const result = generatePlayableVehicle(ir, modRoot);
+  const result = generatePlayableVehicle(ir, modRoot, { gohInstall: options.goh });
   process.stdout.write([
     `Entité jouable : ${result.manifest.entityId}`,
     `Modèle natif : ${result.manifest.visual.entityId}`,

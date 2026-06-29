@@ -4,9 +4,15 @@ const fs = require('fs');
 const path = require('path');
 const { parseSdl } = require('./sdl-parser');
 const { encodeEply, parseEply } = require('./eply');
-const { encodeVolume, parseVolume, volumeEdgeTopology } = require('./volume');
+const {
+  encodeVolume,
+  parseVolume,
+  volumeEdgeTopology,
+  volumeConnectedComponents
+} = require('./volume');
 const { entitySlug } = require('./proxy-generator');
-const { buildGemVehicleMesh } = require('../geometry/gem-mesh');
+const { buildGemVehicleMesh, sprocketToGem } = require('../geometry/gem-mesh');
+const { applyWorldTransform } = require('../geometry/coordinate-system');
 const { appendProceduralParts } = require('../geometry/procedural-parts');
 const { APPLIED_HUMAN_SCALE, defaultHumanCalibration } = require('../geometry/human-scale');
 const {
@@ -139,9 +145,9 @@ function polyhedronVolume(name, bone, fileName) {
 function writeRiggedArmorVolumes(riggedGeometry, entityDirectory) {
   if (!riggedGeometry) return {};
   const definitions = {
-    hull: { fileName: 's2g_hull.vol', volumeName: 's2g_hull' },
-    turret: { fileName: 's2g_turret.vol', volumeName: 's2g_turret' },
-    gun_mount: { fileName: 's2g_mantlet.vol', volumeName: 's2g_mantlet' }
+    hull: { fileName: 'body_s2g.vol', volumeName: 'body_s2g', bone: 'body' },
+    turret: { fileName: 'turret_s2g.vol', volumeName: 'turret_s2g', bone: 'turret' },
+    gun_mount: { fileName: 'mantlet_s2g.vol', volumeName: 'mantlet_s2g', bone: 'gun_rot' }
   };
   const result = {};
   for (const part of riggedGeometry.parts) {
@@ -150,7 +156,7 @@ function writeRiggedArmorVolumes(riggedGeometry, entityDirectory) {
     fs.writeFileSync(path.join(entityDirectory, definition.fileName), encodeVolume(part.mesh));
     result[part.id] = {
       ...definition,
-      bone: part.bone,
+      bone: definition.bone,
       vertexCount: part.mesh.vertices.length,
       triangleCount: part.mesh.indices.length / 3,
       bounds: part.mesh.statistics.bounds
@@ -159,7 +165,13 @@ function writeRiggedArmorVolumes(riggedGeometry, entityDirectory) {
   return result;
 }
 
-function riggedVolumeFragment(riggedGeometry, runningGear, sprocketWeapons, armorPolyhedra = {}) {
+function riggedVolumeFragment(
+  riggedGeometry,
+  runningGear,
+  sprocketWeapons,
+  armorPolyhedra = {},
+  damageModules = null
+) {
   if (!riggedGeometry) return { fragment: '', volumes: [] };
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
   const definitions = [];
@@ -190,18 +202,15 @@ function riggedVolumeFragment(riggedGeometry, runningGear, sprocketWeapons, armo
   const hull = parts.get('hull');
   const turret = parts.get('turret');
   const gunMount = parts.get('gun_mount');
-  if (hull) {
-    addBox('ram', 's2g_hull_visual', hull.mesh.statistics.bounds, 'collision');
-  }
   if (armorPolyhedra && Array.isArray(armorPolyhedra.volumes) && armorPolyhedra.volumes.length) {
     for (const volume of armorPolyhedra.volumes) {
       definitions.push(polyhedronVolume(volume.name, volume.bone, volume.fileName));
       volumes.push({ ...volume });
     }
   } else {
-    if (hull) addArmor('hull', 's2g_hull', 's2g_hull_visual', hull.mesh.statistics.bounds, 'armor_hull');
-    if (turret) addArmor('turret', 's2g_turret', 'turret', turret.mesh.statistics.bounds, 'armor_turret');
-    if (gunMount) addArmor('gun_mount', 's2g_mantlet', 'gun_rot', gunMount.mesh.statistics.bounds, 'armor_mantlet');
+    if (hull) addArmor('hull', 'body_s2g', 'body', hull.mesh.statistics.bounds, 'armor_hull');
+    if (turret) addArmor('turret', 'turret_s2g', 'turret', turret.mesh.statistics.bounds, 'armor_turret');
+    if (gunMount) addArmor('gun_mount', 'mantlet_s2g', 'gun_rot', gunMount.mesh.statistics.bounds, 'armor_mantlet');
   }
 
   const track = runningGear && runningGear.profile && runningGear.profile.track;
@@ -215,6 +224,15 @@ function riggedVolumeFragment(riggedGeometry, runningGear, sprocketWeapons, armo
       bounds.size = bounds.max.map((value, axis) => value - bounds.min[axis]);
       addBox(`track${side}`, 's2g_sprocket_running_gear', bounds, `track_${side}`);
     }
+  }
+
+  for (const module of damageModules && damageModules.modules || []) {
+    const half = module.sizeGem.map((value) => Number(value) / 2);
+    addBox(module.name, module.bone, {
+      min: half.map((value) => -value),
+      max: [...half],
+      size: [...module.sizeGem]
+    }, `internal_${module.component}`);
   }
 
   if (sprocketWeapons) {
@@ -277,6 +295,117 @@ function crewEntryFragment(mesh, runningGear) {
   };
 }
 
+function combinedBounds(models) {
+  const bounds = (models || []).map((model) => model && model.bounds).filter(Boolean);
+  if (!bounds.length) return null;
+  const min = [0, 1, 2].map((axis) => Math.min(...bounds.map((entry) => Number(entry.min[axis]))));
+  const max = [0, 1, 2].map((axis) => Math.max(...bounds.map((entry) => Number(entry.max[axis]))));
+  return { min, max, size: max.map((value, axis) => value - min[axis]) };
+}
+
+function clampModuleCenter(center, size, bounds) {
+  return center.map((value, axis) => {
+    const half = Number(size[axis]) / 2;
+    const min = Number(bounds.min[axis]) + half;
+    const max = Number(bounds.max[axis]) - half;
+    if (min > max) return (Number(bounds.min[axis]) + Number(bounds.max[axis])) / 2;
+    return Math.max(min, Math.min(max, Number(value)));
+  });
+}
+
+function buildDamageModules(ir, mesh, riggedGeometry, sprocketAccessories, hullLiftGem = 0) {
+  if (!riggedGeometry) return null;
+  const hull = riggedGeometry.parts.find((part) => part.id === 'hull');
+  if (!hull) return null;
+  const lift = Number(hullLiftGem) || 0;
+  const hullBounds = {
+    min: [...hull.mesh.statistics.bounds.min],
+    max: [...hull.mesh.statistics.bounds.max],
+    size: [...hull.mesh.statistics.bounds.size]
+  };
+  hullBounds.min[2] += lift;
+  hullBounds.max[2] += lift;
+  const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
+  const nodeCenter = (node) => {
+    const center = sprocketToGem(
+      applyWorldTransform([0, 0, 0], node.objectVuid, nodesById),
+      mesh.statistics.scale
+    );
+    center[2] += lift;
+    return center;
+  };
+  const modules = [];
+  const addNodeModule = (name, component, node, factors, minimum) => {
+    if (!node) return;
+    const sizeGem = hullBounds.size.map((value, axis) =>
+      Math.max(Number(minimum[axis]), Number(value) * Number(factors[axis]))
+    );
+    const positionGem = clampModuleCenter(nodeCenter(node), sizeGem, hullBounds);
+    modules.push({ name, bone: name, component, positionGem, sizeGem, sourceObjectVuid: node.objectVuid });
+  };
+  addNodeModule(
+    'engine',
+    'engine',
+    ir.scene.nodes.find((node) => (node.componentKeys || []).includes('engine')),
+    [0.28, 0.62, 0.45],
+    [18, 16, 12]
+  );
+  addNodeModule(
+    'transmission',
+    'transmission',
+    ir.scene.nodes.find((node) => (node.componentKeys || []).includes('transmission')),
+    [0.18, 0.72, 0.30],
+    [14, 18, 8]
+  );
+
+  let ammoIndex = 0;
+  for (const node of ir.scene.nodes.filter((candidate) => (candidate.tags || []).includes('ammoRack'))) {
+    ammoIndex += 1;
+    const sizeGem = [12, 10, 10];
+    modules.push({
+      name: `ammo${ammoIndex}`,
+      bone: `ammo${ammoIndex}`,
+      component: 'ammo',
+      positionGem: clampModuleCenter(nodeCenter(node), sizeGem, hullBounds),
+      sizeGem,
+      sourceObjectVuid: node.objectVuid
+    });
+  }
+
+  let fuelIndex = 0;
+  const fuelInstances = sprocketAccessories && sprocketAccessories.profile &&
+    sprocketAccessories.profile.internal &&
+    sprocketAccessories.profile.internal.instances.filter((instance) => /fueltank/i.test(instance.partName || '')) || [];
+  for (const instance of fuelInstances) {
+    const bounds = combinedBounds(instance.models);
+    if (!bounds) continue;
+    fuelIndex += 1;
+    const sizeGem = bounds.size.map((value) => Math.max(2, Number(value)));
+    const center = bounds.min.map((value, axis) => (Number(value) + Number(bounds.max[axis])) / 2);
+    center[2] += lift;
+    modules.push({
+      name: `fuel${fuelIndex}`,
+      bone: `fuel${fuelIndex}`,
+      component: 'fuel',
+      positionGem: clampModuleCenter(center, sizeGem, hullBounds),
+      sizeGem,
+      sourceObjectVuid: instance.objectVuid
+    });
+  }
+
+  const fragment = modules.map((module) => [
+    `{bone "${module.bone}"`,
+    module.component === 'engine' ? '  {parameters "id=engine;"}' : null,
+    `  {Position ${module.positionGem.join(' ')}}`,
+    '}'
+  ].filter(Boolean).join('\n')).join('\n');
+  return {
+    method: 'Sprocket powertrain nodes, ammo-rack nodes and authored internal fuel-tank bounds',
+    modules,
+    fragment
+  };
+}
+
 function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccessories = null) {
   if (!rig || !riggedGeometry) return '';
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
@@ -293,8 +422,9 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
     '      }',
     '    }'
   ].join('\n') : '';
+  const mantletView = gunMount ? `    {VolumeView "${gunMount.fileName}"}` : '';
   const gunVolumes = [
-    gunMount && `    {VolumeView "${gunMount.fileName}"}`,
+    mantletView,
     sprocketAccessories && sprocketAccessories.assets.gun &&
       `    {VolumeView "${sprocketAccessories.assets.gun.fileName}"}`,
     sprocketAccessories && sprocketAccessories.internalAssets.gun &&
@@ -326,7 +456,7 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
     turretAccessories,
     turretInternals,
     '  {bone revolute "gun_rot"',
-    '    {parameters "id=gun;"}',
+    '    {parameters "id=mantlet;"}',
     `    {limits ${rig.elevationDeg.min} ${rig.elevationDeg.max}}`,
     '    {speed 0.008}',
     '    {matrix34',
@@ -399,6 +529,19 @@ function validateVehicleVisual(modRoot) {
       errors.push(`Internal Sprocket asset is not attached to the visual rig: ${asset.fileName}.`);
     }
   }
+  for (const module of manifest.damageModules && manifest.damageModules.modules || []) {
+    if (!modelSource.includes(`{bone "${module.bone}"`)) {
+      errors.push(`Internal damage module lacks bone ${module.bone}.`);
+    }
+    if (!modelSource.includes(`{volume "${module.name}"`)) {
+      errors.push(`Internal damage module lacks volume ${module.name}.`);
+    }
+    if (!(manifest.physicalVolumes || []).some((volume) =>
+      volume.name === module.name && volume.bone === module.bone
+    )) {
+      errors.push(`Internal damage module ${module.name} is absent from physical-volume metadata.`);
+    }
+  }
   let mesh = null;
   for (const filePath of referencedPaths.filter((candidate) => candidate.endsWith('.ply'))) {
     if (!fs.existsSync(filePath)) continue;
@@ -420,8 +563,24 @@ function validateVehicleVisual(modRoot) {
       if (!topology.closed) {
         errors.push(`Armor polyhedron is not closed in ${volume.fileName}: ${JSON.stringify(topology)}.`);
       }
+      const connectedComponentCount = volumeConnectedComponents(parsed.indices);
+      if (connectedComponentCount !== 1) {
+        errors.push(`Armor polyhedron must contain one connected collision solid in ${volume.fileName}, found ${connectedComponentCount}.`);
+      }
       if (!modelSource.includes(`{polyhedron "${volume.fileName}"}`)) {
         errors.push(`Armor polyhedron is not attached to the visual model: ${volume.fileName}.`);
+      }
+      const damageRoutes = {
+        armor_hull: { prefix: 'body', bone: 'body' },
+        armor_turret: { prefix: 'turret', bone: 'turret' },
+        armor_mantlet: { prefix: 'mantlet', bone: 'gun_rot' }
+      };
+      const route = damageRoutes[volume.role];
+      if (route && !volume.name.startsWith(route.prefix)) {
+        errors.push(`Armor volume ${volume.name} is not routed to native ${route.prefix} durability.`);
+      }
+      if (route && volume.bone !== route.bone) {
+        errors.push(`Armor volume ${volume.name} is attached to ${volume.bone}, expected ${route.bone}.`);
       }
     } catch (error) {
       errors.push(`Invalid armor polyhedron ${filePath}: ${error.message}`);
@@ -542,7 +701,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     vehicleIr.identity.name,
     targetHullHeightM,
     includeProceduralParts,
-    includeSprocketRunningGear ? 'sprocketnative21' : vanillaRunningGearProfile,
+    includeSprocketRunningGear ? 'sprocketnative23' : vanillaRunningGearProfile,
     explicitScale
   );
   const paths = visualPaths(modRoot, entityId);
@@ -603,14 +762,29 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   const armorPolyhedra = riggedGeometry
     ? buildSprocketArmorVolumes(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
-      rig: primaryRig
+      rig: primaryRig,
+      hullLiftGem: runningGear ? runningGear.hullLiftGem : 0
     })
     : null;
-  const physicalVolumes = riggedVolumeFragment(riggedGeometry, runningGear, sprocketWeapons, armorPolyhedra);
+  const damageModules = buildDamageModules(
+    vehicleIr,
+    mesh,
+    riggedGeometry,
+    sprocketAccessories,
+    runningGear ? runningGear.hullLiftGem : 0
+  );
+  const physicalVolumes = riggedVolumeFragment(
+    riggedGeometry,
+    runningGear,
+    sprocketWeapons,
+    armorPolyhedra,
+    damageModules
+  );
   const crewEntries = primaryRig ? crewEntryFragment(mesh, runningGear) : null;
   const additionalBones = [
     runningGear && runningGear.fragment,
     sprocketWeapons && sprocketWeapons.fragment,
+    damageModules && damageModules.fragment,
     crewEntries && crewEntries.fragment
   ].filter(Boolean).join('\n');
   fs.writeFileSync(paths.defPath, visualDefinition(entityId, primaryRig), 'utf8');
@@ -629,7 +803,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   }
   fs.writeFileSync(paths.materialPath, visualMaterial(), 'utf8');
   const manifest = {
-    schemaVersion: '0.15.0',
+    schemaVersion: '0.17.0',
     generatedAt: new Date().toISOString(),
     entityId,
     vehicle: {
@@ -671,6 +845,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     } : null,
     physicalVolumes: physicalVolumes.volumes,
     sprocketArmor: armorPolyhedra,
+    damageModules,
     crewEntryPoints: crewEntries && crewEntries.points,
     experimentalProceduralParts: includeProceduralParts,
     vanillaRunningGear: vanillaRunningGear ? {
@@ -700,7 +875,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       'Track links are distributed automatically around the convex wheel envelope.',
       'Hull, turret and gun mount are separated and attached to Sprocket-derived pivots.',
       'Internal renderable parts are attached to matching rig bones and naturally occluded by armor.',
-      'Per-plate armor and internal damage modules remain to be generated.'
+      'Per-plate armor is routed to independent native body, turret and mantlet durability components.'
     ] : vanillaRunningGear ? [
       vanillaRunningGear.profile.automaticPlacement
         ? 'Sprocket positions and dimensions drive automatically scaled vanilla running-gear meshes.'

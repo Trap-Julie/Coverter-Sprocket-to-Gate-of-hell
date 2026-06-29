@@ -67,7 +67,8 @@ node src/s2g/cli.js validate-vehicle-visual "out\mods\sprocket_to_goh"
 
 node src/s2g/cli.js generate-playable `
   "E:\Documents\My Games\Sprocket\Factions\Avilone\Blueprints\Vehicles\Autosave.blueprint" `
-  --output "out\mods\sprocket_to_goh"
+  --output "out\mods\sprocket_to_goh" `
+  --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell"
 
 node src/s2g/cli.js validate-playable "out\mods\sprocket_to_goh"
 
@@ -148,19 +149,23 @@ position et sa rotation restent hiérarchiques, mais ses dimensions Sprocket ne
 sont plus divisées par deux. Elle recouvre donc correctement l'ouverture autour
 du tube.
 
-Le profil `sprocketnative21` conserve exactement la pose validée tout en séparant
+Le profil `sprocketnative23` conserve exactement la pose validée tout en séparant
 les 1 312 sommets de plaques entre `body.ply`, `turret.ply` et
 `gun_mount.ply`. Le pivot de tourelle vient du `turretRing`; le pivot
 d'élévation vient des `trunnions`, avec les limites Sprocket `-13° / +21,3°`.
-Le canon et le mantelet suivent désormais le même bone `gun_rot`.
+Le mantelet et son pivot `gun_rot` forment le composant destructible `mantlet`,
+tandis que le tube reste le composant `gun`. Les volumes de blindage utilisent les préfixes natifs `body`, `turret`
+et `mantlet`, ce qui permet de neutraliser la tourelle sans assimiler ses dégâts
+à ceux du châssis.
 
 `generate-playable` produit une entité séparée
 `s2g_av_3_f_1939_native_playable`. Elle raccorde le rig natif au `75mm_m3`
 sélectionné par le matching, crée cinq places d'équipage, applique la masse et
 la puissance du proxy équilibré, et génère des volumes de caisse, tourelle,
-mantelet, chenilles, tube et culasse. Les 351 faces blindées deviennent 30
-polyèdres EVLM fermés, regroupés uniquement par rôle et épaisseur identique
-(`5` à `80 mm`). Le proxy Sherman et le visuel de
+mantelet, chenilles, tube et culasse. Les 351 faces blindées deviennent 351
+polyèdres EVLM fermés, convexes et indépendants (`5` à `80 mm`). Des volumes
+internes couvrent aussi le moteur, la transmission, les munitions et les
+réservoirs. Le proxy Sherman et le visuel de
 contrôle restent disponibles comme solutions de repli.
 
 Les 20 roues utilisent maintenant des bones GoH `revolute`, l'axe transversal

@@ -28,12 +28,13 @@ function toBasis(vector, axes) {
 function armorRole(structureRole) {
   if (structureRole === 'gun_mount') return { id: 'mantlet', bone: 'gun_rot' };
   if (structureRole === 'turret') return { id: 'turret', bone: 'turret' };
-  return { id: 'hull', bone: 's2g_hull_visual' };
+  return { id: 'hull', bone: 'body' };
 }
 
-function roleLocalPoint(point, role, rig) {
+function roleLocalPoint(point, role, rig, hullLiftGem = 0) {
   if (role.id === 'turret' && rig) return subtract(point, rig.turretPivotGem);
   if (role.id === 'mantlet' && rig) return toBasis(subtract(point, rig.gunPivotGem), rig.gunLocalAxes);
+  if (role.id === 'hull') return [point[0], point[1], Number(point[2]) + Number(hullLiftGem || 0)];
   return [...point];
 }
 
@@ -64,12 +65,6 @@ function buildFacePrism(points, normal, depthGem) {
   return { vertices, indices };
 }
 
-function appendMesh(target, source) {
-  const offset = target.vertices.length;
-  target.vertices.push(...source.vertices);
-  target.indices.push(...source.indices.map((index) => index + offset));
-}
-
 function thicknessMean(face) {
   const values = (face.thicknessMm || []).map(Number).filter(Number.isFinite);
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 10;
@@ -82,9 +77,11 @@ function thicknessLabel(value) {
 function buildSprocketArmorVolumes(ir, entityDirectory, options) {
   const gemScale = Number(options.gemScale);
   const rig = options.rig || null;
+  const hullLiftGem = Number(options.hullLiftGem) || 0;
   const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
-  const groups = new Map();
+  const plates = [];
   let skippedFaceCount = 0;
+  let sourceOrder = 0;
 
   for (const structure of ir.structures || []) {
     const sourceVertices = structure.mesh && structure.mesh.vertices || [];
@@ -116,52 +113,55 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
         normal = polygonNormal(points);
       }
       const thicknessMm = thicknessMean(face);
-      const key = `${role.id}:${thicknessMm.toFixed(3)}`;
-      if (!groups.has(key)) groups.set(key, {
+      const localPoints = points.map((point) => roleLocalPoint(point, role, rig, hullLiftGem));
+      const localNormal = roleLocalNormal(normal, role, rig);
+      plates.push({
         role: role.id,
         bone: role.bone,
         thicknessMm,
-        sourceFaces: [],
-        mesh: { vertices: [], indices: [] }
-      });
-      const group = groups.get(key);
-      const localPoints = points.map((point) => roleLocalPoint(point, role, rig));
-      const localNormal = roleLocalNormal(normal, role, rig);
-      appendMesh(group.mesh, buildFacePrism(
-        localPoints,
-        localNormal,
-        Math.max(0.05, thicknessMm / 1000 * gemScale)
-      ));
-      group.sourceFaces.push({
-        structureObjectVuid: structure.objectVuid,
-        sourceVertexCount: sourceIndices.length
+        sourceOrder: sourceOrder++,
+        sourceFaces: [{
+          structureObjectVuid: structure.objectVuid,
+          sourceVertexCount: sourceIndices.length
+        }],
+        mesh: buildFacePrism(
+          localPoints,
+          localNormal,
+          Math.max(0.05, thicknessMm / 1000 * gemScale)
+        )
       });
     }
   }
 
   fs.mkdirSync(entityDirectory, { recursive: true });
-  const volumes = [...groups.values()].sort((left, right) =>
-    left.role.localeCompare(right.role) || left.thicknessMm - right.thicknessMm
-  ).map((group) => {
-    const label = thicknessLabel(group.thicknessMm);
-    const name = `s2g_armor_${group.role}_${label}`;
+  const roleCounters = new Map();
+  const volumes = plates.sort((left, right) =>
+    left.role.localeCompare(right.role) || left.sourceOrder - right.sourceOrder
+  ).map((plate) => {
+    const label = thicknessLabel(plate.thicknessMm);
+    // GoH basic_armor routes damage by native volume-name prefixes.
+    const prefix = plate.role === 'hull' ? 'body' : plate.role;
+    const sequence = roleCounters.get(prefix) || 0;
+    roleCounters.set(prefix, sequence + 1);
+    const name = `${prefix}_s2g_${String(sequence + 1).padStart(3, '0')}_${label}`;
     const fileName = `${name}.vol`;
-    fs.writeFileSync(path.join(entityDirectory, fileName), encodeVolume(group.mesh));
+    fs.writeFileSync(path.join(entityDirectory, fileName), encodeVolume(plate.mesh));
     return {
       name,
       fileName,
-      bone: group.bone,
-      role: `armor_${group.role}`,
+      bone: plate.bone,
+      role: `armor_${plate.role}`,
       shape: 'polyhedron',
-      thicknessMm: group.thicknessMm,
-      faceCount: group.sourceFaces.length,
-      vertexCount: group.mesh.vertices.length,
-      triangleCount: group.mesh.indices.length / 3,
-      sourceStructureObjectVuids: [...new Set(group.sourceFaces.map((face) => face.structureObjectVuid))]
+      thicknessMm: plate.thicknessMm,
+      faceCount: 1,
+      connectedComponentCount: 1,
+      vertexCount: plate.mesh.vertices.length,
+      triangleCount: plate.mesh.indices.length / 3,
+      sourceStructureObjectVuids: [plate.sourceFaces[0].structureObjectVuid]
     };
   });
   return {
-    method: 'closed inward-extruded Sprocket plates grouped by role and mean face thickness',
+    method: 'one closed convex inward-extruded collision prism per Sprocket plate face',
     volumeCount: volumes.length,
     sourceFaceCount: volumes.reduce((sum, volume) => sum + volume.faceCount, 0),
     skippedFaceCount,

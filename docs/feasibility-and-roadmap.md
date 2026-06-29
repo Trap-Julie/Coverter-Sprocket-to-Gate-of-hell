@@ -406,8 +406,8 @@ dommages localisés cohérents.
 revolute et les limites d'élévation Sprocket sont générés. Une première entité
 `s2g_av_3_f_1939_native_playable` raccorde le `75mm_m3`, cinq équipiers, la
 mobilité équilibrée et des volumes physiques automatiques. Les 351 faces
-blindées produisent maintenant 30 polyèdres EVLM fermés regroupés par rôle et
-épaisseur exacte ; aucune face n'est ignorée. L'animation des chenilles utilise maintenant un EPLY `SKIN` au layout
+blindées produisent maintenant 351 polyèdres EVLM fermés, convexes et
+indépendants ; aucune face n'est ignorée. L'animation des chenilles utilise maintenant un EPLY `SKIN` au layout
 vanilla, avec `body` et quatre suspensions par côté ; sa validation visuelle en
 mouvement reste à effectuer. Les 20 roues sont déjà des
 bones `revolute` avec axes et rayons Sprocket, et les chenilles utilisent les
