@@ -18,6 +18,39 @@ function jsonFiles(directory) {
   return result;
 }
 
+function removeTrailingJsonCommas(source) {
+  const text = String(source);
+  let result = '';
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (inString) {
+      result += character;
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') {
+      inString = true;
+      result += character;
+      continue;
+    }
+    if (character === ',') {
+      let lookahead = index + 1;
+      while (lookahead < text.length && /\s/.test(text[lookahead])) lookahead += 1;
+      if (text[lookahead] === '}' || text[lookahead] === ']') continue;
+    }
+    result += character;
+  }
+  return result;
+}
+
+function parsePartJson(source) {
+  return JSON.parse(removeTrailingJsonCommas(source));
+}
+
 function loadPartRegistry(sprocketInstall) {
   const dataDirectory = sprocketDataDirectory(sprocketInstall);
   const partsDirectory = path.join(dataDirectory, 'StreamingAssets', 'Parts');
@@ -25,7 +58,7 @@ function loadPartRegistry(sprocketInstall) {
   for (const filePath of jsonFiles(partsDirectory)) {
     let document;
     try {
-      document = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      document = parsePartJson(fs.readFileSync(filePath, 'utf8'));
     } catch (_error) {
       continue;
     }
@@ -51,6 +84,8 @@ function requirePart(registry, guid, type) {
 
 module.exports = {
   sprocketDataDirectory,
+  removeTrailingJsonCommas,
+  parsePartJson,
   loadPartRegistry,
   partComponent,
   requirePart

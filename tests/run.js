@@ -29,8 +29,27 @@ const {
 const { generateVehicleVisual, validateVehicleVisual, visualModel } = require('../src/s2g/goh/vehicle-visual');
 const { expandedArrayPositions } = require('../src/s2g/geometry/procedural-parts');
 const { parseObj, ensureGemWinding } = require('../src/s2g/geometry/obj-mesh');
-const { supportTrackPath, closedPolylineMetrics } = require('../src/s2g/geometry/sprocket-running-gear');
+const {
+  supportTrackPath,
+  closedPolylineMetrics,
+  resolveLateralPlacement,
+  wheelMeshFromObj,
+  groupRoadwheelsForSuspension,
+  sprocketSuspensionProfile,
+  wheelMountSourceAxisScale,
+  alignAxleRodInward
+} = require('../src/s2g/geometry/sprocket-running-gear');
 const { readCatalogObject } = require('../src/s2g/sprocket/addressables-catalog');
+const { parsePartJson } = require('../src/s2g/sprocket/part-registry');
+const { buildSprocketWeaponAssets } = require('../src/s2g/geometry/sprocket-weapons');
+const {
+  resolvePrimaryTurretRig,
+  splitMeshForPrimaryRig
+} = require('../src/s2g/geometry/sprocket-rig');
+const {
+  collectPartModels,
+  transformPartModelMesh
+} = require('../src/s2g/geometry/sprocket-part-models');
 const {
   extractBraceBlock,
   absoluteVolumeViews,
@@ -39,6 +58,7 @@ const {
   sprocketTrackEnvelope
 } = require('../src/s2g/goh/vanilla-running-gear');
 const { patchProxyDefinition, requireModFolderName } = require('../src/s2g/goh/proxy-generator');
+const { generatePlayableVehicle, validatePlayableVehicle } = require('../src/s2g/goh/playable-vehicle');
 
 const root = path.resolve(__dirname, '..');
 const fixture = path.join(__dirname, 'fixtures', 'minimal-v2.blueprint');
@@ -284,6 +304,38 @@ test('maps Sprocket plate structures into a clockwise GEM EPLY mesh', () => {
   assert.ok(resized.statistics.scale > 20);
 });
 
+test('keeps authored gun-mount dimensions under a scaled mantlet parent', () => {
+  const ir = analyzeBlueprint(fixture);
+  ir.scene.nodes.find((node) => node.objectVuid === 10).transform.scale = [0.5, 0.5, 0.5];
+  ir.structures[1].role = 'gun_mount';
+  const mesh = buildGemVehicleMesh(ir);
+  const exported = mesh.structures[1];
+  const positions = mesh.vertices
+    .slice(exported.vertexStart, exported.vertexStart + exported.vertexCount)
+    .map((vertex) => vertex.position);
+  const widthGem = Math.max(...positions.map((point) => point[1])) -
+    Math.min(...positions.map((point) => point[1]));
+  assert.ok(Math.abs(widthGem - 32) < 1e-6);
+  assert.strictEqual(mesh.statistics.normalizedGunMountStructures, 1);
+  assert.deepStrictEqual(mesh.statistics.hierarchyScaleIgnoredRoles, ['gun_mount']);
+});
+
+test('splits turret geometry around Sprocket-derived rotation pivots', () => {
+  const ir = analyzeBlueprint(fixture);
+  const mesh = buildGemVehicleMesh(ir);
+  const rig = resolvePrimaryTurretRig(ir, mesh.statistics.scale);
+  const split = splitMeshForPrimaryRig(mesh, rig);
+  assert.deepStrictEqual(rig.turretPivotGem, [0, 0, 20]);
+  assert.deepStrictEqual(rig.gunPivotGem, [20, 0, 20]);
+  assert.deepStrictEqual(rig.gunPositionInTurretGem, [20, 0, 0]);
+  assert.deepStrictEqual(rig.elevationDeg, { min: -8, max: 20 });
+  assert.strictEqual(split.vertexCount, mesh.vertices.length);
+  assert.strictEqual(split.triangleCount, mesh.indices.length / 3);
+  assert.deepStrictEqual(split.parts.map((part) => part.id), ['hull', 'turret']);
+  assert.deepStrictEqual(split.parts[1].mesh.statistics.bounds.min, [-20, -16, 0]);
+  assert.deepStrictEqual(split.parts[1].mesh.statistics.bounds.max, [20, 16, 16]);
+});
+
 test('expands grouped Sprocket wheel arrays symmetrically', () => {
   const positions = expandedArrayPositions({
     transform: { positionM: [0, 0.025, -1.715] },
@@ -300,6 +352,10 @@ test('preserves Sprocket wheel dimensions and part GUIDs', () => {
     id: 900,
     type: 'trackWheel',
     blueprint: { wheelID: 'fixture-wheel-guid', diameter: 0.8, width: 0.13, perAxle: 1 }
+  }, {
+    id: 901,
+    type: 'trackWheelMount',
+    blueprint: { mountID: 'fixture-mount-guid', scale: 0.6, rearFacing: true }
   });
   document.objects.push({
     vuid: 9000,
@@ -316,11 +372,52 @@ test('preserves Sprocket wheel dimensions and part GUIDs', () => {
     pvuid: 9000,
     wheelMount: 9001,
     wheelBlueprintVuid: 900,
+    wheelMountBlueprintVuid: 901,
     transform: { pos: [-0.1, 0.45, -2.7], rot: [0, 0, 0, 0], scale: [1, 1, 1] }
   });
   const wheel = convertV2(document, fixture).mobility.runningGear.sprockets[0];
   assert.strictEqual(wheel.partGuid, 'fixture-wheel-guid');
   assert.strictEqual(wheel.diameterM, 0.8);
+  assert.strictEqual(wheel.mountPartGuid, 'fixture-mount-guid');
+  assert.strictEqual(wheel.mountScale, 0.6);
+  assert.strictEqual(wheel.mountRearFacing, true);
+});
+
+test('collects and transforms nested Sprocket part model components', () => {
+  const models = collectPartModels({
+    components: [{ fileID: 'rootModel', type: 'model', info: { meshGuid: 'mesh-root' } }],
+    transform: {
+      objects: [{
+        fileID: 'arm',
+        parentFileID: null,
+        localPosition: [0, 0, 1],
+        components: [{ fileID: 'armModel', type: 'model', info: { meshGuid: 'mesh-arm' } }]
+      }]
+    }
+  });
+  assert.deepStrictEqual(models.map((model) => model.meshGuid), ['mesh-root', 'mesh-arm']);
+  assert.strictEqual(models[1].transformChain.length, 1);
+  const source = {
+    vertices: [
+      { position: [1, 2, 3], normal: [0, 1, 0], uv: [0, 0] },
+      { position: [0, 2, 3], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [0, 2, 2], normal: [0, 1, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const mesh = transformPartModelMesh(source, models[1], {
+    gemScale: 10,
+    partScale: 0.5,
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(mesh.vertices[0].position, [10, 15, 10]);
+  const offsetMesh = transformPartModelMesh(source, models[1], {
+    gemScale: 10,
+    partScale: 0.5,
+    gemOffset: [0, 2, 0],
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(offsetMesh.vertices[0].position, [10, 17, 10]);
 });
 
 test('derives automatic wheel positions and track bounds from the Sprocket IR', () => {
@@ -353,11 +450,84 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   };
   const wheels = automaticWheelInstances(ir);
   const envelope = sprocketTrackEnvelope(ir);
+  const suspensionGroups = groupRoadwheelsForSuspension(wheels);
   assert.strictEqual(wheels.length, 20);
+  assert.deepStrictEqual(suspensionGroups.left.map((group) => group.length), [2, 2, 2, 2]);
+  assert.deepStrictEqual(suspensionGroups.right.map((group) => group.length), [2, 2, 2, 2]);
+  for (const groups of Object.values(suspensionGroups)) {
+    for (const group of groups) {
+      const positions = group.map((wheel) => wheel.sourcePosition);
+      const center = [0, 1, 2].map((axis) =>
+        positions.reduce((sum, position) => sum + position[axis], 0) / positions.length
+      );
+      positions.forEach((position) => {
+        const relative = position.map((value, axis) => value - center[axis]);
+        assert.deepStrictEqual(relative.map((value, axis) => value + center[axis]), position);
+      });
+    }
+  }
   assert.deepStrictEqual(wheels[0].sourcePosition, [-0.831, 0.45, -2.756]);
   assert.ok(Math.abs(envelope.lengthM - 6.166) < 1e-9);
   assert.ok(Math.abs(envelope.heightMin + 0.114) < 1e-9);
   assert.ok(Math.abs(envelope.heightMax - 0.893) < 1e-9);
+  const lateral = resolveLateralPlacement(ir, 0.831, 0.02);
+  assert.ok(Math.abs(lateral.trackCenterM - 1.039) < 1e-9);
+  assert.ok(Math.abs(lateral.outwardShiftM - 0.308) < 1e-9);
+});
+
+test('maps Sprocket suspension settings to bounded GoH prismatic motion', () => {
+  const profile = sprocketSuspensionProfile({
+    mobility: {
+      suspension: {
+        sourceVersion: '0.6',
+        targetAngleDeg: -5,
+        upTravelLimitRaw: 1000,
+        damperRaw: 10000,
+        armLengthRaw: 50
+      }
+    }
+  });
+  const expectedTravel = 0.05 * Math.cos(5 * Math.PI / 180);
+  assert.strictEqual(profile.source, 'Sprocket suspension component');
+  assert.strictEqual(profile.sourceVersion, '0.6');
+  assert.ok(Math.abs(profile.limitsM[0] + expectedTravel) < 1e-12);
+  assert.ok(Math.abs(profile.limitsM[1] - expectedTravel) < 1e-12);
+  assert.strictEqual(profile.responseSpeed, 0.15);
+  assert.strictEqual(profile.upTravelLimitRaw, 1000);
+});
+
+test('scales generic Sprocket axle rods to the authored roadwheel dimensions', () => {
+  const dynamic = wheelMountSourceAxisScale({
+    drivenBy: [{ type: 'axleRod', info: { modelLength: 1000, modelRadius: 100 } }]
+  }, {
+    size: [1, 0.2, 0.2]
+  }, {
+    mountScale: 0.6,
+    widthM: 0.2,
+    diameterM: 0.192
+  });
+  const finalSize = [1, 0.2, 0.2].map((size, axis) => size * dynamic.scale[axis] * 0.6);
+  assert.strictEqual(dynamic.role, 'scaled_axle_rod');
+  assert.ok(Math.abs(finalSize[0] - 0.2) < 1e-12);
+  assert.ok(Math.abs(finalSize[1] - 0.03456) < 1e-12);
+  assert.ok(Math.abs(finalSize[2] - 0.03456) < 1e-12);
+});
+
+test('aligns Sprocket axle rods entirely inward from the wheel center', () => {
+  const mesh = (minimum, maximum) => ({
+    vertices: [
+      { position: [0, minimum, 0] },
+      { position: [0, maximum, 0] }
+    ]
+  });
+  const left = mesh(-10, -5);
+  const right = mesh(5, 10);
+  const leftResult = alignAxleRodInward(left, 'left');
+  const rightResult = alignAxleRodInward(right, 'right');
+  assert.deepStrictEqual(leftResult.bounds.min, [0, 0, 0]);
+  assert.deepStrictEqual(leftResult.bounds.max, [0, 5, 0]);
+  assert.deepStrictEqual(rightResult.bounds.min, [0, -5, 0]);
+  assert.deepStrictEqual(rightResult.bounds.max, [0, 0, 0]);
 });
 
 test('parses AssetStudio OBJ decimal commas and enforces GEM winding', () => {
@@ -386,6 +556,28 @@ test('builds a closed taut-track envelope around wheel circles', () => {
   assert.ok(Math.min(...points.map((point) => point[1])) <= -0.19);
 });
 
+test('maps wheel meshes into the GoH revolute-bone frame without changing their pose', () => {
+  const source = {
+    vertices: [
+      { position: [1, 2, -0.5], normal: [1, 0, 0], uv: [0, 0] },
+      { position: [0, 1, 0.5], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [-1, 0, -0.5], normal: [0, 0, 1], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const result = wheelMeshFromObj(
+    source,
+    { kind: 'roadwheel', diameterM: 1, widthM: 1 },
+    { diameter: 1000, width: 1000 },
+    20,
+    'wheel.mtl'
+  );
+  const local = result.mesh.vertices[0].position;
+  assert.deepStrictEqual(local, [20, -40, -10]);
+  const reconstructedBody = [local[0], local[2], -local[1]];
+  assert.deepStrictEqual(reconstructedBody, [20, -10, 40]);
+});
+
 test('decodes optimized Addressables ASCII catalog keys', () => {
   const text = Buffer.from('fixture-guid', 'ascii');
   const buffer = Buffer.alloc(5 + text.length);
@@ -395,13 +587,36 @@ test('decodes optimized Addressables ASCII catalog keys', () => {
   assert.strictEqual(readCatalogObject(buffer, 0), 'fixture-guid');
 });
 
+test('parses official Sprocket part JSON with trailing commas', () => {
+  const parsed = parsePartJson('{"components":[{"meshGuid":"abc",},],"name":"a,b",}');
+  assert.strictEqual(parsed.name, 'a,b');
+  assert.strictEqual(parsed.components[0].meshGuid, 'abc');
+});
+
 test('lifts only the generated hull visual above the running gear', () => {
   const model = visualModel('{bone "track" {VolumeView "/entity/test/track.ply"}}', 7);
   const ast = parseSdl(model);
   assert.ok(ast);
   assert.ok(model.includes('{bone "s2g_hull_visual"'));
+  assert.ok(model.includes('{parameters "id=body;"}'));
   assert.ok(model.includes('{Position 0 0 7}'));
   assert.ok(model.indexOf('{bone "track"') > model.indexOf('{bone "s2g_hull_visual"'));
+});
+
+test('generates Sprocket cannon segments as a separate GEM asset', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-cannon-'));
+  const result = buildSprocketWeaponAssets(analyzeBlueprint(fixture), directory, {
+    gemScale: 20,
+    hullLiftGem: 9
+  });
+  const cannon = parseEply(fs.readFileSync(path.join(directory, 's2g_cannons.ply')));
+  assert.ok(result.profile.separatedGunBone);
+  assert.strictEqual(result.profile.hierarchyScaleIgnored, true);
+  assert.strictEqual(result.profile.hullLiftGem, 9);
+  assert.ok(result.profile.muzzlePositionGem[0] > 0);
+  assert.ok(cannon.vertexCount > 0);
+  assert.ok(cannon.indexCount > 0);
+  parseSdl(`{skeleton ${result.fragment}}`);
 });
 
 test('extracts and rewrites vanilla running-gear SDL blocks', () => {
@@ -422,6 +637,15 @@ test('generates a valid static GEM visual from a vehicle IR', () => {
   assert.strictEqual(validated.mesh.vertexCount, 8);
   assert.strictEqual(validated.mesh.triangleCount, 4);
   assert.ok(validated.entityId.endsWith('_visual_hs20_clean'));
+  assert.strictEqual(validated.manifest.riggedVisual.topologyPreserved, true);
+  assert.deepStrictEqual(
+    validated.manifest.riggedVisual.parts.map((part) => part.fileName),
+    ['body.ply', 'turret.ply']
+  );
+  assert.ok(fs.existsSync(path.join(validated.paths.entityDirectory, 'turret.ply')));
+  const model = fs.readFileSync(validated.paths.mdlPath, 'utf8');
+  assert.ok(model.includes('{bone revolute "turret"'));
+  assert.ok(model.includes('{bone revolute "gun_rot"'));
   assert.strictEqual(validated.manifest.scaleCalibration.appliedScale, 20);
   assert.strictEqual(validated.manifest.experimentalProceduralParts, false);
   assert.strictEqual(validated.manifest.geometry.procedural, undefined);
@@ -439,6 +663,16 @@ test('generates a cache-busted visual with a requested hull height', () => {
   assert.strictEqual(generated.manifest.scaleCalibration.vehicleOverride.targetHullHeightM, 2);
 });
 
+test('generates a cache-busted visual with an explicit GEM scale', () => {
+  const modRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-visual-scale-'));
+  fs.writeFileSync(path.join(modRoot, 's2g-proxy-manifest.json'), '{}\n', 'utf8');
+  const generated = generateVehicleVisual(analyzeBlueprint(fixture), modRoot, { scale: 25 });
+  assert.strictEqual(generated.valid, true);
+  assert.ok(generated.entityId.endsWith('_visual_scale25_clean'));
+  assert.strictEqual(generated.geometry.scale, 25);
+  assert.strictEqual(generated.manifest.scaleCalibration.vehicleOverride.requestedScale, 25);
+});
+
 test('keeps rejected procedural parts behind an explicit experimental option', () => {
   const modRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-visual-experimental-'));
   fs.writeFileSync(path.join(modRoot, 's2g-proxy-manifest.json'), '{}\n', 'utf8');
@@ -450,6 +684,88 @@ test('keeps rejected procedural parts behind an explicit experimental option', (
   assert.strictEqual(generated.mesh.vertexCount, 152);
   assert.strictEqual(generated.manifest.experimentalProceduralParts, true);
   assert.strictEqual(generated.manifest.geometry.procedural.cannons.segments, 2);
+});
+
+test('generates a statically valid native playable bridge', () => {
+  const modRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-playable-'));
+  const visualId = 'fixture_native_visual';
+  const visualDirectory = path.join(modRoot, 'resource', 'entity', '-vehicle', 's2g', 'development', visualId);
+  fs.mkdirSync(visualDirectory, { recursive: true });
+  const model = `{skeleton
+  {bone "body"
+    {bone revolute "turret"
+      {bone revolute "gun_rot"
+        {bone "gun" {bone "foresight1"}}
+      }
+    }
+    {bone "emit1"}
+    {bone "emit2"}
+    {bone "trackl" {parameters "id=trackleft;"}}
+    {bone "trackr" {parameters "id=trackright;"}}
+    {bone revolute "wheell1" {parameters "id=trackleft;radius=0.2;"}}
+    {bone revolute "wheelr1" {parameters "id=trackright;radius=0.2;"}}
+    {bone prizmatic "suspension_l1"
+      {bone revolute "wheell2" {parameters "id=trackleft;radius=0.2;"}}
+    }
+    {bone prizmatic "suspension_r1"
+      {bone revolute "wheelr2" {parameters "id=trackright;radius=0.2;"}}
+    }
+  }
+}
+{volume "ram" {box 1 1 1} {bone "body"}}
+{volume "s2g_hull" {box 1 1 1} {bone "body"}}
+{volume "s2g_turret" {box 1 1 1} {bone "turret"}}
+{volume "s2g_mantlet" {box 1 1 1} {bone "gun_rot"}}
+{volume "trackleft" {box 1 1 1} {bone "body"}}
+{volume "trackright" {box 1 1 1} {bone "body"}}
+{volume "barrel1" {cylinder 1 1} {bone "gun"}}
+{volume "breech" {box 1 1 1} {bone "gun"}}
+`;
+  fs.writeFileSync(path.join(visualDirectory, `${visualId}.mdl`), model, 'utf8');
+  fs.writeFileSync(path.join(modRoot, 's2g-vehicle-visual.json'), JSON.stringify({
+    entityId: visualId,
+    riggedVisual: {
+      primaryRig: {
+        profile: 'TURRET_MAIN',
+        elevationDeg: { min: -8, max: 20 },
+        traverseDeg: { min: -180, max: 180 }
+      }
+    },
+    physicalVolumes: [
+      'ram', 's2g_hull', 's2g_turret', 's2g_mantlet',
+      'trackleft', 'trackright', 'barrel1', 'breech'
+    ].map((name) => ({ name })),
+    sprocketRunningGear: {
+      animation: {
+        wheelBones: 'revolute',
+        trackDriverIds: ['trackleft', 'trackright']
+      },
+      suspension: {
+        enabled: true,
+        type: 'prizmatic',
+        groupCount: 2,
+        groups: [
+          { name: 'suspension_l1', wheelBones: ['wheell2'] },
+          { name: 'suspension_r1', wheelBones: ['wheelr2'] }
+        ]
+      }
+    }
+  }), 'utf8');
+  fs.writeFileSync(path.join(modRoot, 's2g-proxy-manifest.json'), JSON.stringify({
+    proxy: {
+      matchedGunId: '75mm_m3',
+      proxyPowerHp: 275,
+      fallbackMethod: 'fixture'
+    }
+  }), 'utf8');
+  const generated = generatePlayableVehicle(analyzeBlueprint(fixture), modRoot);
+  const validated = validatePlayableVehicle(modRoot);
+  assert.strictEqual(generated.valid, true);
+  assert.strictEqual(validated.valid, true);
+  assert.strictEqual(validated.manifest.weapon.gunId, '75mm_m3');
+  assert.strictEqual(validated.manifest.crew.count, 1);
+  assert.strictEqual(validated.manifest.visual.runningGearSuspension.groupCount, 2);
+  assert.ok(fs.readFileSync(validated.paths.defPath, 'utf8').includes('{weapon "75mm_m3" filled}'));
 });
 
 test('CLI inspect writes JSON and Markdown reports', () => {

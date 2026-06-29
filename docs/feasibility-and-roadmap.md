@@ -253,10 +253,9 @@ environ 5 cm par unité GEM. Le remappage d'axes est
 Sprocket `(largeur, hauteur, longueur)` vers GEM
 `(longueur, largeur, hauteur)`.
 
-Une surcharge explicite `--hull-height` permet un réglage propre à un
-blueprint. Pour l'AV-3, la caisse source de `1,207035 m` est portée à `2,00 m`,
-ce qui donne un facteur effectif `33,139051` sans modifier l'échelle par défaut
-des autres véhicules.
+Une surcharge explicite `--hull-height` ou `--scale` permet un réglage propre à
+un blueprint. Le premier essai AV-3 à `33,139051` était trop grand face au
+Sherman et au soldat ; le profil courant utilise donc `--scale 25`.
 
 ### Pipeline 3D
 
@@ -358,7 +357,20 @@ complète déformée ne peut pas respecter le tracé source. `sprocketnative` r�
 désormais les GUID des pièces dans les Parts et le catalogue Addressables,
 extrait les meshes LOD0 réellement choisis dans Sprocket, puis reconstruit la
 chenille maillon par maillon. L'AV-3 produit 20 roues et 77 maillons B1 par côté ;
-les rouleaux absents ne sont plus ajoutés.
+les rouleaux absents ne sont plus ajoutés. Le profil `sprocketnative3` ajoute une
+contrainte latérale calculée depuis le demi-châssis et la demi-largeur de chenille,
+avec `2 cm` de jeu. Le canon de 75 mm est également généré dans un EPLY distinct
+depuis ses quatre segments sous un bone `gun_rot` statique. Ses dimensions
+ignorent le scale de hiérarchie du mantlet, qui réduisait le tube de moitié.
+Le profil visuel `sprocketnative4` normalise également les axes de la structure
+blindée `gun_mount` : son origine et sa rotation restent identiques, mais le
+scale parent `0,5` ne réduit plus ses dimensions et ne laisse plus d'ouverture
+autour du canon.
+Le profil `sprocketnative8` poursuit le jalon de rig : les structures sont
+séparées en `body.ply`, `turret.ply` et `gun_mount.ply` sans perte de topologie.
+Les bones revolute `turret` et `gun_rot` utilisent respectivement les origines
+du `turretRing` et des `trunnions`; le canon et le mantelet partagent le pivot
+d'élévation et les limites `-13° / +21,3°` du blueprint.
 
 ### Jalon 5 — Spike mesh GEM
 
@@ -370,13 +382,13 @@ les rouleaux absents ne sont plus ajoutés.
 **Porte de validation :** mesh visible, orienté, texturé et sans crash dans GEM
 Editor. Aucun développement de rig complet avant cette réussite.
 
-**État :** l'encodeur reproduit la structure `EPLY` observée sur le cube test
+**État :** terminé. L'encodeur reproduit la structure `EPLY` observée sur le cube test
 vanilla : `BNDS`, `MESH`, sommets de stride 32 et indices 16 bits. L'entité
 `s2g_mesh_spike` contient un cube de 1 m, 24 sommets et 12 triangles avec un
 matériau vanilla. Le spawn éditeur est validé, y compris le winding horaire des
-faces. Le visuel AV-3 natif est généré : 6 structures, canon en quatre
-tronçons, 28 roues, deux chenilles simplifiées, 3 808 sommets et 2 114
-triangles. La caisse est calibrée à 2 m et le point bas est recalé à `z = 0`.
+faces. Le visuel AV-3 natif est généré : 6 structures, canon en quatre tronçons,
+20 roues et 77 vrais maillons B1 par côté. Le profil courant applique l'échelle
+`25` et recale le point bas à `z = 0`.
 
 ### Jalon 6 — Rig et volumes
 
@@ -389,6 +401,22 @@ triangles. La caisse est calibrée à 2 m et le point bas est recalé à `z = 0`
 
 **Porte de validation :** visée sur 360° ou arc limité conforme, collisions et
 dommages localisés cohérents.
+
+**État :** en cours. La séparation caisse/tourelle/mantelet, les deux bones
+revolute et les limites d'élévation Sprocket sont générés. Une première entité
+`s2g_av_3_f_1939_native_playable` raccorde le `75mm_m3`, cinq équipiers, la
+mobilité équilibrée et huit volumes physiques automatiques. Les volumes sont
+encore des boîtes/cylindres conservateurs ; les polyèdres par plaque et
+l'animation SKIN des chenilles restent à produire. Les 20 roues sont déjà des
+bones `revolute` avec axes et rayons Sprocket, et les chenilles utilisent les
+drivers `trackleft`/`trackright`. Les 16 roues porteuses sont maintenant placées
+par paires sous huit bones `prizmatic` générés depuis les groupes Sprocket, avec
+une course issue du bras et de l'angle Sprocket (`±49,81 mm` sur l'AV-3), une
+réponse issue de l'amortisseur et une pose statique strictement inchangée.
+Les neuf sous-meshes exportables de `leafSpringSuspension` ainsi que les supports
+de barbotin/tendeur sont désormais résolus automatiquement depuis leurs
+`meshGuid`. L'extension du même pipeline à toutes les pièces décoratives placées
+sur la caisse constitue la suite de ce jalon.
 
 ### Jalon 7 — Conversion gameplay complète
 
@@ -426,6 +454,6 @@ moyennes et lourdes.
 ## 9. Prochaine action recommandée
 
 Redémarrer GEM Editor et spawner
-`s2g_av_3_f_1939_visual_hull200cm_sprocketnativerg`. Vérifier visuellement le contact
-au sol, la garde de caisse, les 20 roues et les deux déports latéraux avant de
-passer au rig mobile.
+`s2g_av_3_f_1939_native_playable`. Vérifier dans cet ordre : spawn sans erreur,
+embarquement des cinq équipiers, conduite, rotation de tourelle, élévation et
+tir. Consulter immédiatement `game.log` si l'un de ces contrôles échoue.

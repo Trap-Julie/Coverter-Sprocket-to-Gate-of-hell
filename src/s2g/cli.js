@@ -14,6 +14,7 @@ const { writeGltf } = require('./geometry/gltf-exporter');
 const { calibrateHumanScale } = require('./geometry/human-scale');
 const { generateMeshSpike, validateMeshSpike } = require('./goh/mesh-spike');
 const { generateVehicleVisual, validateVehicleVisual } = require('./goh/vehicle-visual');
+const { generatePlayableVehicle, validatePlayableVehicle } = require('./goh/playable-vehicle');
 const {
   generateProxyMod,
   validateProxyModDirectory,
@@ -33,8 +34,10 @@ function printUsage() {
     '  node src/s2g/cli.js calibrate-scale <sprocket-install> --goh <goh-install>',
     '  node src/s2g/cli.js generate-mesh-spike <mod-directory>',
     '  node src/s2g/cli.js validate-mesh-spike <mod-directory>',
-    '  node src/s2g/cli.js generate-vehicle-visual <vehicle.blueprint> [--output <mod-directory>] [--hull-height <metres>] [--sprocket-running-gear --sprocket <sprocket-install>] [--vanilla-running-gear <profile>] [--goh <goh-install>]',
+    '  node src/s2g/cli.js generate-vehicle-visual <vehicle.blueprint> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--sprocket-running-gear --sprocket <sprocket-install>] [--vanilla-running-gear <profile>] [--goh <goh-install>]',
     '  node src/s2g/cli.js validate-vehicle-visual <mod-directory>',
+    '  node src/s2g/cli.js generate-playable <vehicle.blueprint> [--output <mod-directory>]',
+    '  node src/s2g/cli.js validate-playable <mod-directory>',
     '  node src/s2g/cli.js generate-proxy <vehicle.blueprint> --goh <goh-install> [--output <mod-directory>]',
     '  node src/s2g/cli.js validate-proxy <mod-directory> --goh <goh-install>',
     '  node src/s2g/cli.js install-proxy <mod-directory> --goh <goh-install> [--dry-run]',
@@ -50,6 +53,8 @@ function printUsage() {
     '  validate-mesh-spike  Validate the generated EPLY test entity.',
     '  generate-vehicle-visual  Generate a static native-GEM visual from Sprocket geometry.',
     '  validate-vehicle-visual  Validate the static Sprocket visual entity.',
+    '  generate-playable  Link the native rig to a minimal playable GoH tank definition.',
+    '  validate-playable  Validate the native playable bridge and its runtime prerequisites.',
     '  generate-proxy   Generate a non-installed GoH proxy mod in staging.',
     '  validate-proxy   Run static validation on a generated proxy mod.',
     '  install-proxy    Explicitly copy a validated proxy into GoH/mods.',
@@ -89,6 +94,14 @@ function parseArguments(argv) {
         throw new Error('--hull-height must be between 0.5 and 10 metres.');
       }
       options.hullHeight = hullHeight;
+      index += 1;
+    } else if (argument === '--scale') {
+      if (index + 1 >= argv.length) throw new Error('--scale requires a GEM scale factor.');
+      const scale = Number(argv[index + 1]);
+      if (!Number.isFinite(scale) || scale < 5 || scale > 100) {
+        throw new Error('--scale must be between 5 and 100.');
+      }
+      options.scale = scale;
       index += 1;
     } else if (argument === '--vanilla-running-gear') {
       if (index + 1 >= argv.length) throw new Error('--vanilla-running-gear requires a profile name.');
@@ -273,6 +286,7 @@ function generateVehicleVisualCommand(source, options) {
   const modRoot = path.resolve(options.output || path.join('out', 'mods', 'sprocket_to_goh'));
   const result = generateVehicleVisual(ir, modRoot, {
     targetHullHeightM: options.hullHeight,
+    scale: options.scale,
     includeProceduralParts: options.experimentalProceduralParts,
     includeSprocketRunningGear: options.sprocketRunningGear,
     sprocketInstall: options.sprocket,
@@ -302,6 +316,37 @@ function validateVehicleVisualCommand(modRoot) {
     `Entité : ${result.entityId || 'inconnue'}`,
     `Validation visuelle : ${result.valid ? 'valide' : 'invalide'}`,
     ...result.errors.map((message) => `ERREUR : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.valid) process.exitCode = 2;
+  return result;
+}
+
+function generatePlayableCommand(source, options) {
+  const ir = analyzeBlueprint(source);
+  const modRoot = path.resolve(options.output || path.join('out', 'mods', 'sprocket_to_goh'));
+  const result = generatePlayableVehicle(ir, modRoot);
+  process.stdout.write([
+    `Entité jouable : ${result.manifest.entityId}`,
+    `Modèle natif : ${result.manifest.visual.entityId}`,
+    `Canon GoH : ${result.manifest.weapon.gunId}`,
+    `Équipage : ${result.manifest.crew.count}`,
+    `Validation : ${result.valid ? 'valide' : 'invalide'}`,
+    ...result.errors.map((message) => `ERREUR : ${message}`),
+    ...result.warnings.map((message) => `AVERTISSEMENT : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.valid) process.exitCode = 2;
+  return result;
+}
+
+function validatePlayableCommand(modRoot) {
+  const result = validatePlayableVehicle(modRoot);
+  process.stdout.write([
+    `Entité jouable : ${result.manifest ? result.manifest.entityId : 'inconnue'}`,
+    `Validation jouable : ${result.valid ? 'valide' : 'invalide'}`,
+    ...result.errors.map((message) => `ERREUR : ${message}`),
+    ...result.warnings.map((message) => `AVERTISSEMENT : ${message}`),
     ''
   ].join('\n'));
   if (!result.valid) process.exitCode = 2;
@@ -401,6 +446,8 @@ function main(argv = process.argv.slice(2)) {
     else if (command === 'validate-mesh-spike') validateMeshSpikeCommand(source);
     else if (command === 'generate-vehicle-visual') generateVehicleVisualCommand(source, parsed.options);
     else if (command === 'validate-vehicle-visual') validateVehicleVisualCommand(source);
+    else if (command === 'generate-playable') generatePlayableCommand(source, parsed.options);
+    else if (command === 'validate-playable') validatePlayableCommand(source);
     else if (command === 'generate-proxy') generateProxyCommand(source, parsed.options);
     else if (command === 'validate-proxy') validateProxyCommand(source, parsed.options);
     else if (command === 'install-proxy') installProxyCommand(source, parsed.options);
@@ -429,6 +476,8 @@ module.exports = {
   validateMeshSpikeCommand,
   generateVehicleVisualCommand,
   validateVehicleVisualCommand,
+  generatePlayableCommand,
+  validatePlayableCommand,
   generateProxyCommand,
   validateProxyCommand,
   installProxyCommand,

@@ -13,17 +13,27 @@ const {
   buildAutomaticVanillaRunningGearFragment
 } = require('./vanilla-running-gear');
 const { buildSprocketRunningGearAssets } = require('../geometry/sprocket-running-gear');
+const { buildSprocketWeaponAssets } = require('../geometry/sprocket-weapons');
+const {
+  resolvePrimaryTurretRig,
+  splitMeshForPrimaryRig
+} = require('../geometry/sprocket-rig');
 
 function visualEntityId(
   vehicleName,
   targetHullHeightM = null,
   includeProceduralParts = false,
-  vanillaRunningGearProfile = null
+  vanillaRunningGearProfile = null,
+  explicitScale = null
 ) {
   // The suffix also busts GEM Editor's mesh cache after scale revisions.
   const variant = vanillaRunningGearProfile
     ? `${vanillaRunningGearProfile}rg`
     : includeProceduralParts ? 'p1' : 'clean';
+  if (explicitScale !== null && explicitScale !== undefined) {
+    const scaleLabel = String(Math.round(Number(explicitScale) * 1000) / 1000).replace('.', 'p');
+    return `${entitySlug(vehicleName)}_visual_scale${scaleLabel}_${variant}`;
+  }
   if (targetHullHeightM !== null && targetHullHeightM !== undefined) {
     return `${entitySlug(vehicleName)}_visual_hull${Math.round(Number(targetHullHeightM) * 100)}cm_${variant}`;
   }
@@ -52,19 +62,34 @@ function visualPaths(modRoot, entityId) {
   };
 }
 
-function visualDefinition(entityId) {
+function visualDefinition(entityId, rig = null) {
+  const controllers = rig ? `
+  {bone "gun_rot"
+    {limits ${rig.elevationDeg.min} ${rig.elevationDeg.max}}
+    {speed2 5}
+  }
+  {bone "turret"
+    {limits ${rig.traverseDeg.min} ${rig.traverseDeg.max}}
+    {speed2 24}
+  }` : '';
   return `{game_entity
   {extension "${entityId}.mdl"}
+${controllers}
 }
 `;
 }
 
-function visualModel(additionalBones = '', hullLiftGem = 0) {
+function visualModel(additionalBones = '', hullLiftGem = 0, riggedHull = '', volumes = '') {
   const extra = additionalBones
     ? `${additionalBones.split(/\r?\n/).map((line) => `    ${line}`).join('\n')}\n`
     : '';
   const lift = Number(hullLiftGem) || 0;
-  const hullVisual = lift > 0
+  const hullVisual = riggedHull
+    ? `    {bone "s2g_hull_visual"
+      {Position 0 0 ${lift}}
+${riggedHull.split(/\r?\n/).map((line) => `      ${line}`).join('\n')}
+    }`
+    : lift > 0
     ? `    {bone "s2g_hull_visual"
       {Position 0 0 ${lift}}
       {VolumeView "body.ply"}
@@ -72,6 +97,7 @@ function visualModel(additionalBones = '', hullLiftGem = 0) {
     : '    {VolumeView "body.ply"}';
   return `{skeleton
   {bone "body"
+    {parameters "id=body;"}
     {orientation
       1  0  0
       0 -1  0
@@ -80,7 +106,159 @@ function visualModel(additionalBones = '', hullLiftGem = 0) {
 ${hullVisual}
 ${extra}  }
 }
+${volumes}
 `;
+}
+
+function boundsCenter(bounds) {
+  return bounds.min.map((value, axis) => (Number(value) + Number(bounds.max[axis])) / 2);
+}
+
+function boxVolume(name, bone, bounds) {
+  return [
+    `{volume "${name}"`,
+    `  {box ${bounds.size.join(' ')}}`,
+    `  {bone "${bone}"}`,
+    `  {Position ${boundsCenter(bounds).join(' ')}}`,
+    '}'
+  ].join('\n');
+}
+
+function riggedVolumeFragment(riggedGeometry, runningGear, sprocketWeapons) {
+  if (!riggedGeometry) return { fragment: '', volumes: [] };
+  const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
+  const definitions = [];
+  const volumes = [];
+  const addBox = (name, bone, bounds, role) => {
+    if (!bounds) return;
+    definitions.push(boxVolume(name, bone, bounds));
+    volumes.push({ name, bone, shape: 'box', role, bounds });
+  };
+  const hull = parts.get('hull');
+  const turret = parts.get('turret');
+  const gunMount = parts.get('gun_mount');
+  if (hull) {
+    addBox('ram', 's2g_hull_visual', hull.mesh.statistics.bounds, 'collision');
+    addBox('s2g_hull', 's2g_hull_visual', hull.mesh.statistics.bounds, 'armor_hull');
+  }
+  if (turret) addBox('s2g_turret', 'turret', turret.mesh.statistics.bounds, 'armor_turret');
+  if (gunMount) addBox('s2g_mantlet', 'gun_rot', gunMount.mesh.statistics.bounds, 'armor_mantlet');
+
+  const track = runningGear && runningGear.profile && runningGear.profile.track;
+  const lateral = runningGear && runningGear.profile && runningGear.profile.lateralPlacement;
+  if (track && track.localBounds && lateral) {
+    for (const [side, sign] of [['left', -1], ['right', 1]]) {
+      const bounds = JSON.parse(JSON.stringify(track.localBounds));
+      const shift = sign * Number(lateral.trackCenterM) * Number(runningGear.profile.gemScale);
+      bounds.min[1] += shift;
+      bounds.max[1] += shift;
+      bounds.size = bounds.max.map((value, axis) => value - bounds.min[axis]);
+      addBox(`track${side}`, 's2g_sprocket_running_gear', bounds, `track_${side}`);
+    }
+  }
+
+  if (sprocketWeapons) {
+    const bounds = sprocketWeapons.profile.bounds;
+    const center = boundsCenter(bounds);
+    const length = Number(bounds.size[0]);
+    const radius = Math.max(Number(bounds.size[1]), Number(bounds.size[2])) / 2;
+    definitions.push([
+      '{volume "barrel1"',
+      `  {cylinder ${radius} ${length}}`,
+      '  {bone "gun"}',
+      '  {matrix34',
+      '    0 0 -1',
+      '    0 1 0',
+      '    1 0 0',
+      `    ${center.join(' ')}`,
+      '  }',
+      '}'
+    ].join('\n'));
+    volumes.push({ name: 'barrel1', bone: 'gun', shape: 'cylinder', role: 'barrel', radius, length, center });
+    const weapon = sprocketWeapons.profile.weapons[0] || {};
+    const gemScale = Number(sprocketWeapons.profile.gemScale);
+    const breechLength = Math.max(1, Number(weapon.breechLengthMm || 400) / 1000 * gemScale);
+    const breechWidth = Math.max(1, Number(weapon.caliberMm || 75) / 1000 * gemScale * 3);
+    const breechBounds = {
+      min: [bounds.min[0] - breechLength, -breechWidth / 2, -breechWidth / 2],
+      max: [bounds.min[0], breechWidth / 2, breechWidth / 2]
+    };
+    breechBounds.size = breechBounds.max.map((value, axis) => value - breechBounds.min[axis]);
+    addBox('breech', 'gun', breechBounds, 'breech');
+  }
+  return { fragment: definitions.join('\n'), volumes };
+}
+
+function crewEntryFragment(mesh, runningGear) {
+  const scale = Number(mesh.statistics.scale);
+  const lateral = runningGear && runningGear.profile && runningGear.profile.lateralPlacement;
+  const trackOuter = lateral
+    ? (Number(lateral.trackCenterM) + Number(lateral.beltHalfWidthM)) * scale
+    : 0;
+  const hullOuter = Math.max(
+    Math.abs(Number(mesh.statistics.bounds.min[1])),
+    Math.abs(Number(mesh.statistics.bounds.max[1]))
+  );
+  const side = Math.max(trackOuter, hullOuter) + 12;
+  const x = (Number(mesh.statistics.bounds.min[0]) + Number(mesh.statistics.bounds.max[0])) / 2;
+  return {
+    fragment: [
+      `{bone "emit0" {Position ${mesh.statistics.bounds.max[0] + 12} 0 0}}`,
+      `{bone "emit1" {Position ${x} ${-side} 0}}`,
+      `{bone "emit2" {Position ${x} ${side} 0}}`,
+      `{bone "emit3" {Position ${mesh.statistics.bounds.min[0] - 12} 0 0}}`
+    ].join('\n'),
+    points: {
+      emit0: [mesh.statistics.bounds.max[0] + 12, 0, 0],
+      emit1: [x, -side, 0],
+      emit2: [x, side, 0],
+      emit3: [mesh.statistics.bounds.min[0] - 12, 0, 0]
+    }
+  };
+}
+
+function riggedHullFragment(rig, riggedGeometry, sprocketWeapons) {
+  if (!rig || !riggedGeometry) return '';
+  const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
+  const hull = parts.get('hull');
+  const turret = parts.get('turret');
+  const gunMount = parts.get('gun_mount');
+  if (!hull || !turret) return '';
+  const gunBone = sprocketWeapons ? [
+    '    {bone "gun"',
+    '      {parameters "id=gun;"}',
+    `      {VolumeView "${sprocketWeapons.references[0]}"}`,
+    '      {bone "foresight1"',
+    `        {Position ${sprocketWeapons.profile.muzzlePositionGem.join(' ')}}`,
+    '      }',
+    '    }'
+  ].join('\n') : '';
+  const gunVolumes = [
+    gunMount && `    {VolumeView "${gunMount.fileName}"}`,
+    gunBone
+  ].filter(Boolean).join('\n');
+  const gunPosition = rig.gunPositionInTurretGem;
+  return [
+    `{VolumeView "${hull.fileName}"}`,
+    '{bone revolute "turret"',
+    '  {parameters "id=turret;"}',
+    '  {speed 0.007}',
+    `  {Position ${rig.turretPivotGem.join(' ')}}`,
+    `  {VolumeView "${turret.fileName}"}`,
+    '  {bone revolute "gun_rot"',
+    '    {parameters "id=gun;"}',
+    `    {limits ${rig.elevationDeg.min} ${rig.elevationDeg.max}}`,
+    '    {speed 0.008}',
+    '    {matrix34',
+    '      1 0 0',
+    '      0 0 1',
+    '      0 -1 0',
+    `      ${gunPosition.join(' ')}`,
+    '    }',
+    gunVolumes,
+    '  }',
+    '}'
+  ].filter((line) => line !== '').join('\n');
 }
 
 function visualMaterial() {
@@ -91,6 +269,14 @@ function visualMaterial() {
   {color "205 220 150 255"}
 }
 `;
+}
+
+function mainHullHalfWidthM(mesh) {
+  const hull = mesh.structures.find((structure) => structure.role === 'hull' && structure.vertexCount > 0);
+  if (!hull) throw new Error('Generated vehicle mesh contains no main hull structure.');
+  const vertices = mesh.vertices.slice(hull.vertexStart, hull.vertexStart + hull.vertexCount);
+  const halfWidthGem = Math.max(...vertices.map((vertex) => Math.abs(Number(vertex.position[1]))));
+  return halfWidthGem / mesh.statistics.scale;
 }
 
 function validateVehicleVisual(modRoot) {
@@ -107,8 +293,12 @@ function validateVehicleVisual(modRoot) {
     return { valid: false, errors: [`Invalid vehicle-visual manifest: ${error.message}`] };
   }
   const paths = visualPaths(root, manifest.entityId);
-  const sprocketReferences = manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || [];
-  const referencedPaths = sprocketReferences.map((fileName) => path.join(paths.entityDirectory, fileName));
+  const sprocketReferences = [
+    ...(manifest.riggedVisual && manifest.riggedVisual.references || []),
+    ...(manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || []),
+    ...(manifest.sprocketWeapons && manifest.sprocketWeapons.references || [])
+  ];
+  const referencedPaths = [...new Set(sprocketReferences)].map((fileName) => path.join(paths.entityDirectory, fileName));
   for (const filePath of [paths.defPath, paths.mdlPath, paths.plyPath, paths.materialPath, ...referencedPaths]) {
     if (!fs.existsSync(filePath)) errors.push(`Missing vehicle-visual file: ${filePath}`);
   }
@@ -129,7 +319,37 @@ function validateVehicleVisual(modRoot) {
       errors.push(`Invalid referenced EPLY in ${filePath}: ${error.message}`);
     }
   }
-  if (fs.existsSync(paths.plyPath)) {
+  if (manifest.riggedVisual && Array.isArray(manifest.riggedVisual.parts)) {
+    const parsedParts = [];
+    for (const part of manifest.riggedVisual.parts) {
+      const filePath = path.join(paths.entityDirectory, part.fileName);
+      if (!fs.existsSync(filePath)) continue;
+      try {
+        const parsed = parseEply(fs.readFileSync(filePath));
+        parsedParts.push(parsed);
+        if (!parsed.materials.some((material) => material.name === 's2g_vehicle.mtl')) {
+          errors.push(`Rigged vehicle part ${part.fileName} does not reference s2g_vehicle.mtl.`);
+        }
+        if (parsed.vertexCount !== part.vertexCount || parsed.indexCount / 3 !== part.triangleCount) {
+          errors.push(`Rigged vehicle part ${part.fileName} topology differs from its manifest.`);
+        }
+      } catch (error) {
+        errors.push(`Invalid rigged vehicle EPLY ${filePath}: ${error.message}`);
+      }
+    }
+    if (parsedParts.length === manifest.riggedVisual.parts.length) {
+      const vertexCount = parsedParts.reduce((sum, part) => sum + part.vertexCount, 0);
+      const triangleCount = parsedParts.reduce((sum, part) => sum + part.indexCount / 3, 0);
+      if (vertexCount !== manifest.geometry.vertexCount || triangleCount !== manifest.geometry.triangleCount) {
+        errors.push('Combined rigged plate topology differs from the source geometry manifest.');
+      }
+      mesh = {
+        vertexCount,
+        indexCount: triangleCount * 3,
+        bounds: manifest.geometry.bounds
+      };
+    }
+  } else if (fs.existsSync(paths.plyPath)) {
     try {
       mesh = parseEply(fs.readFileSync(paths.plyPath));
       if (!mesh.materials.some((material) => material.name === 's2g_vehicle.mtl')) {
@@ -173,11 +393,16 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   const targetHullHeightM = options.targetHullHeightM === undefined
     ? null
     : Number(options.targetHullHeightM);
+  const explicitScale = options.scale === undefined ? null : Number(options.scale);
+  if (targetHullHeightM !== null && explicitScale !== null) {
+    throw new Error('Requested hull height and explicit scale are mutually exclusive.');
+  }
   const entityId = visualEntityId(
     vehicleIr.identity.name,
     targetHullHeightM,
     includeProceduralParts,
-    includeSprocketRunningGear ? 'sprocketnative' : vanillaRunningGearProfile
+    includeSprocketRunningGear ? 'sprocketnative14' : vanillaRunningGearProfile,
+    explicitScale
   );
   const paths = visualPaths(modRoot, entityId);
   const proxyManifest = path.join(paths.root, 's2g-proxy-manifest.json');
@@ -189,14 +414,21 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   const mesh = buildGemVehicleMesh(
     vehicleIr,
     's2g_vehicle.mtl',
-    targetHullHeightM === null ? {} : { targetHullHeightM }
+    explicitScale !== null
+      ? { scale: explicitScale }
+      : targetHullHeightM === null ? {} : { targetHullHeightM }
   );
   if (includeProceduralParts) appendProceduralParts(mesh, vehicleIr);
   fs.mkdirSync(paths.entityDirectory, { recursive: true });
+  const primaryRig = includeProceduralParts
+    ? null
+    : resolvePrimaryTurretRig(vehicleIr, mesh.statistics.scale);
+  const riggedGeometry = primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig) : null;
   const sprocketRunningGear = includeSprocketRunningGear
     ? buildSprocketRunningGearAssets(vehicleIr, paths.entityDirectory, {
       sprocketInstall: options.sprocketInstall,
       gemScale: mesh.statistics.scale,
+      hullHalfWidthM: mainHullHalfWidthM(mesh),
       cacheDirectory: options.sprocketCacheDirectory
     })
     : null;
@@ -211,34 +443,78 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       ? buildVanillaRunningGearFragment(options.gohInstall, vanillaRunningGearProfile)
       : null;
   const runningGear = sprocketRunningGear || vanillaRunningGear;
-  fs.writeFileSync(paths.defPath, visualDefinition(entityId), 'utf8');
+  const sprocketWeapons = includeSprocketRunningGear
+    ? buildSprocketWeaponAssets(vehicleIr, paths.entityDirectory, {
+      gemScale: mesh.statistics.scale,
+      hullLiftGem: runningGear ? runningGear.hullLiftGem : 0,
+      rig: primaryRig
+    })
+    : null;
+  const physicalVolumes = riggedVolumeFragment(riggedGeometry, runningGear, sprocketWeapons);
+  const crewEntries = primaryRig ? crewEntryFragment(mesh, runningGear) : null;
+  const additionalBones = [
+    runningGear && runningGear.fragment,
+    sprocketWeapons && sprocketWeapons.fragment,
+    crewEntries && crewEntries.fragment
+  ].filter(Boolean).join('\n');
+  fs.writeFileSync(paths.defPath, visualDefinition(entityId, primaryRig), 'utf8');
   fs.writeFileSync(paths.mdlPath, visualModel(
-    runningGear ? runningGear.fragment : '',
-    runningGear ? runningGear.hullLiftGem : 0
+    additionalBones,
+    runningGear ? runningGear.hullLiftGem : 0,
+    riggedHullFragment(primaryRig, riggedGeometry, sprocketWeapons),
+    physicalVolumes.fragment
   ), 'utf8');
-  fs.writeFileSync(paths.plyPath, encodeEply(mesh));
+  if (riggedGeometry) {
+    for (const part of riggedGeometry.parts) {
+      fs.writeFileSync(path.join(paths.entityDirectory, part.fileName), encodeEply(part.mesh));
+    }
+  } else {
+    fs.writeFileSync(paths.plyPath, encodeEply(mesh));
+  }
   fs.writeFileSync(paths.materialPath, visualMaterial(), 'utf8');
   const manifest = {
-    schemaVersion: '0.7.0',
+    schemaVersion: '0.11.0',
     generatedAt: new Date().toISOString(),
     entityId,
     vehicle: {
       name: vehicleIr.identity.name,
       sourcePath: vehicleIr.source.path
     },
-    purpose: 'Static GEM visual validation before rigging and proxy replacement.',
+    purpose: primaryRig
+      ? 'Separated GEM visual with Sprocket-derived turret and gun elevation pivots.'
+      : 'Static GEM visual validation before rigging and proxy replacement.',
     geometry: mesh.statistics,
     scaleCalibration: {
       ...defaultHumanCalibration(),
-      vehicleOverride: targetHullHeightM === null ? null : {
-        method: 'requested main-hull height',
+      vehicleOverride: explicitScale !== null ? {
+        method: 'requested explicit GEM scale',
         sourceHullHeightM: mesh.statistics.sourceHullHeightM,
-        targetHullHeightM,
+        requestedScale: explicitScale,
         appliedScale: mesh.statistics.scale,
         resultingHullHeightGem: mesh.statistics.resultingHullHeightGem
-      }
+      } : targetHullHeightM === null ? null : {
+          method: 'requested main-hull height',
+          sourceHullHeightM: mesh.statistics.sourceHullHeightM,
+          targetHullHeightM,
+          appliedScale: mesh.statistics.scale,
+          resultingHullHeightGem: mesh.statistics.resultingHullHeightGem
+        }
     },
     structures: mesh.structures,
+    riggedVisual: riggedGeometry ? {
+      sourceGeometry: 'Sprocket plate structures split by semantic role',
+      primaryRig,
+      topologyPreserved: true,
+      references: riggedGeometry.parts.map((part) => part.fileName),
+      parts: riggedGeometry.parts.map((part) => ({
+        id: part.id,
+        fileName: part.fileName,
+        bone: part.bone,
+        ...part.mesh.statistics
+      }))
+    } : null,
+    physicalVolumes: physicalVolumes.volumes,
+    crewEntryPoints: crewEntries && crewEntries.points,
     experimentalProceduralParts: includeProceduralParts,
     vanillaRunningGear: vanillaRunningGear ? {
       ...vanillaRunningGear.profile,
@@ -250,18 +526,25 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       referenceCount: sprocketRunningGear.references.length,
       references: sprocketRunningGear.references
     } : null,
+    sprocketWeapons: sprocketWeapons ? {
+      ...sprocketWeapons.profile,
+      referenceCount: sprocketWeapons.references.length,
+      references: sprocketWeapons.references
+    } : null,
     limitations: sprocketRunningGear ? [
       'Wheel and track-link geometry comes from the Sprocket parts selected by the blueprint GUIDs.',
       'Track links are distributed automatically around the convex wheel envelope.',
-      'No mobility animation, weapon firing, armor volumes or crew yet.',
-      'The Sprocket plate structures remain combined into one EPLY mesh.'
+      'Hull, turret and gun mount are separated and attached to Sprocket-derived pivots.',
+      'No mobility animation, weapon firing, armor volumes or crew yet.'
     ] : vanillaRunningGear ? [
       vanillaRunningGear.profile.automaticPlacement
         ? 'Sprocket positions and dimensions drive automatically scaled vanilla running-gear meshes.'
         : `Static comparison using vanilla ${vanillaRunningGear.profile.id} running-gear bones and meshes.`,
       'Vanilla assets are referenced through the game VFS and are not copied into the mod.',
       'No mobility, weapon firing, armor volumes or crew.',
-      'The Sprocket plate structures remain combined into one EPLY mesh.'
+      primaryRig
+        ? 'Hull, turret and gun mount are separated and attached to Sprocket-derived pivots.'
+        : 'The Sprocket plate structures remain combined into one EPLY mesh.'
     ] : includeProceduralParts ? [
       'Experimental static running gear and cannon; rejected for visual fidelity.',
       'No mobility, weapon firing, armor volumes or crew.',
@@ -270,7 +553,9 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     ] : [
       'Clean plate-structure visual: no cannon barrel, wheels or tracks yet.',
       'No mobility, weapon firing, armor volumes or crew.',
-      'All Sprocket structures are combined into one EPLY mesh.',
+      primaryRig
+        ? 'Hull, turret and gun mount are separated and attached to Sprocket-derived pivots.'
+        : 'All Sprocket structures are combined into one EPLY mesh.',
       'Uses a temporary vanilla material and generated planar UVs.'
     ]
   };
@@ -290,6 +575,7 @@ module.exports = {
   visualDefinition,
   visualModel,
   visualMaterial,
+  mainHullHalfWidthM,
   validateVehicleVisual,
   generateVehicleVisual
 };

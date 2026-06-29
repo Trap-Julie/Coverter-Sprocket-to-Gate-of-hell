@@ -155,12 +155,18 @@ function automaticWheelInstances(ir) {
         : [Number(definition.transform.positionM[2])];
       lengths.forEach((length, index) => result.push({
         kind,
+        objectVuid: definition.objectVuid,
         partGuid: definition.partGuid || null,
+        mountPartGuid: definition.mountPartGuid || null,
+        mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
+        mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
+        mountRearFacing: Boolean(definition.mountRearFacing),
         side: sideName,
         index,
         sourcePosition: [width, height, length],
         diameterM: Number(definition.diameterM),
-        widthM: Number(definition.widthM)
+        widthM: Number(definition.widthM),
+        array: definition.array ? { ...definition.array } : null
       }));
     }
   }

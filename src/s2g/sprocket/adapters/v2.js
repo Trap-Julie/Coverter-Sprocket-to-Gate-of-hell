@@ -374,6 +374,10 @@ function runningGearWheel(document, object, kind) {
   const array = object.wheelMountArrayBlueprintVuid === undefined
     ? null
     : blueprintDataById(document, object.wheelMountArrayBlueprintVuid);
+  const mountBlueprintId = object.wheelMountBlueprintVuid !== undefined
+    ? object.wheelMountBlueprintVuid
+    : object.sharedWheelMountBlueprintVuid;
+  const mount = blueprintDataById(document, mountBlueprintId);
   const diameterM = finiteNumber(wheel.diameter);
   const widthM = finiteNumber(wheel.width);
   if (diameterM === null || widthM === null) return null;
@@ -384,6 +388,11 @@ function runningGearWheel(document, object, kind) {
     arrayBlueprintId: object.wheelMountArrayBlueprintVuid === undefined
       ? null
       : asInteger(object.wheelMountArrayBlueprintVuid),
+    mountBlueprintId: asInteger(mountBlueprintId),
+    mountPartGuid: mount.mountID || null,
+    mountScale: finiteNumber(mount.scale),
+    mountOffsetM: [mmToM(mount.x), mmToM(mount.y), mmToM(mount.z)],
+    mountRearFacing: Boolean(mount.rearFacing),
     partGuid: wheel.wheelID || null,
     diameterM,
     widthM,
@@ -488,6 +497,7 @@ function extractMobility(document) {
     tracks,
     trackBelts,
     suspension: Object.keys(suspension).length ? {
+      sourceVersion: suspension.v || null,
       targetAngleDeg: finiteNumber(suspension.targetAngle),
       upTravelLimitRaw: finiteNumber(suspension.upTravelLimit),
       damperRaw: finiteNumber(suspension.damper),

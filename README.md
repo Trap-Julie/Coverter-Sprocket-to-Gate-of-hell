@@ -3,7 +3,7 @@
 Projet de conversion d'un blueprint de véhicule **Sprocket** en mod jouable pour
 **Call to Arms: Gates of Hell - Ostfront**.
 
-État actuel : **jalons 0 à 4 implémentés et jalon 5 en cours**. Le projet lit les blueprints
+État actuel : **jalons 0 à 5 implémentés et jalon 6 en cours**. Le projet lit les blueprints
 Sprocket 2.x, construit un `Vehicle IR`, indexe les armes GoH installées, choisit
 une référence compatible et génère un mod proxy validé dans un dossier de
 staging. Il exporte aussi les structures blindées et les pivots en glTF 2.0.
@@ -59,9 +59,17 @@ node src/s2g/cli.js validate-mesh-spike "out\mods\sprocket_to_goh"
 node src/s2g/cli.js generate-vehicle-visual `
   "E:\Documents\My Games\Sprocket\Factions\Avilone\Blueprints\Vehicles\Autosave.blueprint" `
   --output "out\mods\sprocket_to_goh" `
-  --hull-height 2
+  --scale 25 `
+  --sprocket-running-gear `
+  --sprocket "E:\SteamLibrary\steamapps\common\Sprocket"
 
 node src/s2g/cli.js validate-vehicle-visual "out\mods\sprocket_to_goh"
+
+node src/s2g/cli.js generate-playable `
+  "E:\Documents\My Games\Sprocket\Factions\Avilone\Blueprints\Vehicles\Autosave.blueprint" `
+  --output "out\mods\sprocket_to_goh"
+
+node src/s2g/cli.js validate-playable "out\mods\sprocket_to_goh"
 
 node src/s2g/cli.js generate-proxy `
   "E:\Documents\My Games\Sprocket\Factions\Avilone\Blueprints\Vehicles\Autosave.blueprint" `
@@ -100,14 +108,16 @@ blindage par face reste disponible dans les métadonnées du mesh.
 au format binaire GEM `EPLY`. Il sert à valider l'encodeur natif avant la
 conversion du mesh complet du véhicule.
 
-`generate-vehicle-visual` transforme les structures Sprocket en un mesh `EPLY`
-GEM statique. Cette entité de contrôle valide la silhouette et l'échelle avant
-l'intégration du rig, des armes et de l'équipage. `calibrate-scale` mesure le
+`generate-vehicle-visual` transforme les structures Sprocket en meshes `EPLY`
+GEM. Pour une arme `TURRET_MAIN`, la caisse, la tourelle et le mantelet sont
+séparés automatiquement puis attachés aux bones revolute `turret` et `gun_rot`
+depuis les pivots du blueprint. Cette entité valide le rig géométrique avant
+l'intégration gameplay de l'arme et de l'équipage. `calibrate-scale` mesure le
 rapport entre `USCrewman_LOD0` de Sprocket et un soldat assemblé depuis les
 meshes GoH ; la mesure locale donne `19,983820`, arrondie à `20` unités GEM par
-mètre. L'option `--hull-height` applique ensuite une hauteur de caisse demandée
-à un véhicule précis ; l'AV-3 utilise `2 m`, soit un facteur effectif
-`33,139051`.
+mètre. `--hull-height` reste disponible, mais le retour comparatif dans GEM
+Editor fixe maintenant l'AV-3 à une échelle explicite `25`, plus proche du
+Sherman et du soldat de référence.
 
 Le prototype de tube et train de roulement procéduraux a été rejeté après test
 dans GEM Editor : il altérait trop la silhouette Sprocket. Il reste uniquement
@@ -128,7 +138,52 @@ L'option recommandée `--sprocket-running-gear --sprocket <installation>` résou
 les GUID du blueprint dans le catalogue Addressables, extrait les vrais meshes
 LOD0 de Sprocket et reconstruit la chenille avec le vrai maillon sélectionné.
 Pour l'AV-3, le résultat utilise 20 roues (les rouleaux sont désactivés) et 77
-maillons B1 par côté, tous positionnés automatiquement.
+maillons B1 par côté, tous positionnés automatiquement. Une contrainte de
+collision place maintenant le bord intérieur des chenilles `2 cm` au-delà du
+flanc de caisse. Le canon de 75 mm est généré séparément depuis ses quatre
+segments Sprocket sous le bone `gun_rot`. Sa longueur et son diamètre ignorent
+le scale visuel `0,5` du mantlet parent afin de conserver les dimensions du
+blueprint. La structure blindée du mantelet suit maintenant la même règle : sa
+position et sa rotation restent hiérarchiques, mais ses dimensions Sprocket ne
+sont plus divisées par deux. Elle recouvre donc correctement l'ouverture autour
+du tube.
+
+Le profil `sprocketnative14` conserve exactement la pose validée tout en séparant
+les 1 312 sommets de plaques entre `body.ply`, `turret.ply` et
+`gun_mount.ply`. Le pivot de tourelle vient du `turretRing`; le pivot
+d'élévation vient des `trunnions`, avec les limites Sprocket `-13° / +21,3°`.
+Le canon et le mantelet suivent désormais le même bone `gun_rot`.
+
+`generate-playable` produit une entité séparée
+`s2g_av_3_f_1939_native_playable`. Elle raccorde le rig natif au `75mm_m3`
+sélectionné par le matching, crée cinq places d'équipage, applique la masse et
+la puissance du proxy équilibré, et génère des volumes provisoires de caisse,
+tourelle, mantelet, chenilles, tube et culasse. Le proxy Sherman et le visuel de
+contrôle restent disponibles comme solutions de repli.
+
+Les 20 roues utilisent maintenant des bones GoH `revolute`, l'axe transversal
+standard et leur rayon Sprocket. Les chenilles sont exposées sous `trackl` et
+`trackr` avec les drivers `trackleft`/`trackright` et un matériau de chenille
+GoH. Les 77 maillons restent un mesh rigide sans section `SKIN`; leur déformation
+sur suspension sera traitée séparément.
+Les roues suivent aussi la convention de nommage obligatoire observée dans les
+modèles vanilla : `wheell1…wheell10` et `wheelr1…wheelr10`.
+Les huit roues porteuses de chaque côté sont réparties automatiquement en quatre
+bones `prizmatic` `suspension_l1…l4` / `suspension_r1…r4`, deux roues par bogie.
+La course vient du bras et de l'angle de suspension Sprocket ; l'amortisseur
+pilote la vitesse de réponse GoH. Pour l'AV-3 : bras `50 mm`, angle `-5°`, course
+`±49,81 mm`, amortisseur `10000`, réponse `0,15`. L'imbrication conserve la pose
+globale validée avec une erreur mesurée nulle.
+Il extrait aussi les modèles référencés par les `trackWheelMount`. Pour l'AV-3,
+la suspension `leafSpringSuspension` apporte neuf sous-meshes : support, deux
+bras, deux bogies et quatre axes. Les supports du barbotin et du tendeur sont
+également exportés depuis leurs GUID Sprocket.
+Les meshes génériques d'axe (`modelLength=1000`, `modelRadius=100`) sont
+redimensionnés selon la largeur et le diamètre réels des roues, au lieu d'être
+exportés à leur taille de gabarit.
+Après redimensionnement, chaque axe est recalé par ses bounds : son extrémité
+extérieure s'arrête au centre de la roue et toute sa longueur pointe vers le
+châssis, sans tige dépassant à l'extérieur de la chenille.
 
 Le format pris en charge est actuellement le blueprint racine Sprocket `2.x`.
 Les fichiers source et les dossiers des jeux restent en lecture seule.
@@ -147,3 +202,5 @@ Le spike GEM natif est documenté dans
 [docs/eply-mesh-spike.md](docs/eply-mesh-spike.md).
 Le premier mesh Sprocket natif est décrit dans
 [docs/vehicle-visual.md](docs/vehicle-visual.md).
+La première entité native jouable et sa procédure de test sont décrites dans
+[docs/playable-vehicle.md](docs/playable-vehicle.md).

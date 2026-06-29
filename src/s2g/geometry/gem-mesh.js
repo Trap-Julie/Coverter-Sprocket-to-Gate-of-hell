@@ -1,7 +1,10 @@
 'use strict';
 
 const { calculateBounds } = require('../sprocket/geometry');
-const { applyWorldTransform } = require('./coordinate-system');
+const {
+  applyWorldTransform,
+  applyWorldTransformWithNormalizedAxes
+} = require('./coordinate-system');
 const { APPLIED_HUMAN_SCALE } = require('./human-scale');
 
 const SPROCKET_TO_GEM_SCALE = APPLIED_HUMAN_SCALE;
@@ -117,13 +120,22 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
   const structures = [];
   let skippedFaces = 0;
   let flippedFaces = 0;
+  let normalizedGunMountStructures = 0;
 
   for (const structure of ir.structures) {
     const sourceVertices = structure.mesh && structure.mesh.vertices || [];
+    // Sprocket stores the mantlet assembly under a visual 0.5 parent scale, but
+    // its plate structure and barrel retain their authored dimensions in game.
+    // Keeping the scaled origin while normalizing the axes reproduces that
+    // behaviour and prevents a gap around the cannon in the turret face.
+    const normalizeDimensions = structure.role === 'gun_mount';
     const worldVertices = sourceVertices.map((vertex) => sprocketToGem(
-      applyWorldTransform(vertex, structure.objectVuid, nodesById),
+      normalizeDimensions
+        ? applyWorldTransformWithNormalizedAxes(vertex, structure.objectVuid, nodesById)
+        : applyWorldTransform(vertex, structure.objectVuid, nodesById),
       scaleCalibration.scale
     ));
+    if (normalizeDimensions && sourceVertices.length) normalizedGunMountStructures += 1;
     const structureCenter = mean(worldVertices);
     const startVertex = vertices.length;
     const startTriangle = indices.length / 3;
@@ -190,6 +202,8 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
       triangleCount: indices.length / 3,
       skippedFaces,
       flippedFaces,
+      normalizedGunMountStructures,
+      hierarchyScaleIgnoredRoles: normalizedGunMountStructures ? ['gun_mount'] : [],
       bounds,
       axisMapping: `GEM(x,y,z) = Sprocket(length,width,height) * ${scaleCalibration.scale}`,
       scale: scaleCalibration.scale,

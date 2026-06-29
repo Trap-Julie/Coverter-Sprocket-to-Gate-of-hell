@@ -75,11 +75,33 @@ function applyWorldTransform(point, objectVuid, nodesById) {
   return result;
 }
 
+function applyWorldTransformWithNormalizedAxes(point, objectVuid, nodesById) {
+  const origin = applyWorldTransform([0, 0, 0], objectVuid, nodesById);
+  const axes = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1]
+  ].map((basis) => {
+    const transformed = applyWorldTransform(basis, objectVuid, nodesById);
+    const direction = transformed.map((value, axis) => value - origin[axis]);
+    const length = Math.hypot(...direction);
+    return length > 1e-8
+      ? direction.map((value) => value / length)
+      : basis;
+  });
+  return origin.map((value, axis) =>
+    value + axes[0][axis] * Number(point[0]) +
+      axes[1][axis] * Number(point[1]) +
+      axes[2][axis] * Number(point[2])
+  );
+}
+
 module.exports = {
   degreesToRadians,
   eulerDegreesToQuaternion,
   gltfTransform,
   rotateVectorByQuaternion,
   applyLocalTransform,
-  applyWorldTransform
+  applyWorldTransform,
+  applyWorldTransformWithNormalizedAxes
 };

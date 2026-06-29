@@ -233,18 +233,31 @@ function appendRunningGear(mesh, ir, scale) {
   };
 }
 
-function appendCannons(mesh, ir, scale) {
+function appendCannons(mesh, ir, scale, options = {}) {
   const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
   const beforeTriangles = mesh.indices.length / 3;
   let cannons = 0;
   let segments = 0;
+  const muzzles = [];
   for (const weapon of ir.weapons || []) {
     if (!Number.isInteger(weapon.objectVuid)) continue;
     const definitions = Array.isArray(weapon.barrelSegments) && weapon.barrelSegments.length
       ? weapon.barrelSegments
       : [{ lengthMm: weapon.barrelLengthMm, wallStartMm: null, wallEndMm: null }];
+    const origin = applyWorldTransform([0, 0, 0], weapon.objectVuid, nodesById);
+    const axes = [
+      applyWorldTransform([1, 0, 0], weapon.objectVuid, nodesById),
+      applyWorldTransform([0, 1, 0], weapon.objectVuid, nodesById),
+      applyWorldTransform([0, 0, 1], weapon.objectVuid, nodesById)
+    ].map((point, axis) => normalize(point.map((value, index) => value - origin[index])) ||
+      [0, 1, 2].map((index) => index === axis ? 1 : 0));
+    const localToWorldWithoutScale = (point) => origin.map((value, axis) =>
+      value + axes[0][axis] * point[0] + axes[1][axis] * point[1] + axes[2][axis] * point[2]
+    );
     const localToGem = (point) => sprocketToGem(
-      applyWorldTransform(point, weapon.objectVuid, nodesById),
+      options.ignoreHierarchyScale
+        ? localToWorldWithoutScale(point)
+        : applyWorldTransform(point, weapon.objectVuid, nodesById),
       scale
     );
     let startZ = 0;
@@ -265,12 +278,19 @@ function appendCannons(mesh, ir, scale) {
       startZ += lengthM;
       segments += 1;
     }
+    if (startZ > 0) {
+      muzzles.push({
+        objectVuid: weapon.objectVuid,
+        positionGem: localToGem([0, 0, startZ])
+      });
+    }
     cannons += 1;
   }
   return {
     cannons,
     segments,
-    triangles: (mesh.indices.length / 3) - beforeTriangles
+    triangles: (mesh.indices.length / 3) - beforeTriangles,
+    muzzles
   };
 }
 
