@@ -5,6 +5,13 @@ const path = require('path');
 const { parseSdl } = require('./sdl-parser');
 const { entitySlug } = require('./proxy-generator');
 const { PakArchive } = require('./pak-reader');
+const { writeStoredZip } = require('./zip-writer');
+const { matchVehicleGuns } = require('../balance/gun-matcher');
+
+// Extracted from Sprocket 0.2.30 IL2CPP metadata:
+// Sprocket.Vehicles.Powertrains.FuelConsumptionRules.FuelPerKilogramPerMetre.
+const SPROCKET_FUEL_LITERS_PER_KG_METRE = 7.211538388673944e-8;
+const NEWTON_METRE_RPM_PER_MECHANICAL_HP = 7120.909;
 
 function playableEntityId(vehicleName) {
   return `${entitySlug(vehicleName)}_native_playable`;
@@ -54,8 +61,535 @@ function playablePaths(modRoot, vehicleName, classification) {
   };
 }
 
+function resolvePlayableGun(ir, proxy = {}, referenceIndex = null) {
+  if (referenceIndex) {
+    const report = matchVehicleGuns(ir, referenceIndex, 1);
+    const match = report.weapons[0] && report.weapons[0].matches[0] || null;
+    if (match) {
+      return {
+        ...proxy,
+        matchedGunId: match.gunId,
+        matchedGun: {
+          id: match.reference.id,
+          filling: match.reference.filling,
+          ammunitionTypes: match.reference.ammunitionTypes,
+          shellIds: match.reference.shellIds
+        },
+        gunMatchScore: match.score,
+        fallbackMethod: proxy.fallbackMethod || 'direct native gun match without a vanilla vehicle proxy'
+      };
+    }
+  }
+  if (proxy.matchedGunId && proxy.matchedGun) return proxy;
+  throw new Error('Playable generation requires a matched GoH gun reference or a current GoH reference index.');
+}
+
+function resolvePlayableGuns(ir, proxy = {}, referenceIndex = null) {
+  if (!referenceIndex) return [resolvePlayableGun(ir, proxy, null)];
+  const report = matchVehicleGuns(ir, referenceIndex, 1);
+  return report.weapons.map((weaponReport, index) => {
+    const match = weaponReport.matches[0];
+    if (!match) throw new Error(`No GoH gun match for Sprocket cannon ${index + 1}.`);
+    return {
+      matchedGunId: match.gunId,
+      matchedGun: {
+        id: match.reference.id,
+        filling: match.reference.filling,
+        ammunitionTypes: match.reference.ammunitionTypes,
+        shellIds: match.reference.shellIds
+      },
+      gunMatchScore: match.score,
+      fallbackMethod: 'direct native gun match without a vanilla vehicle proxy'
+    };
+  });
+}
+
+function sharedMountCannonProfile(ir, visual) {
+  const weapons = ir.weapons || [];
+  const rig = visual && visual.riggedVisual && visual.riggedVisual.primaryRig;
+  const muzzles = visual && visual.sprocketWeapons && visual.sprocketWeapons.muzzles || [];
+  if (!weapons.length || !rig) return { supported: false, reason: 'primary rig unavailable', weapons: [] };
+  const primary = weapons.find((weapon) => Number(weapon.objectVuid) === Number(rig.weaponObjectVuid));
+  if (!primary) return { supported: false, reason: 'primary cannon differs from the visual rig', weapons: [] };
+  const primaryRing = primary.turretTraverseDeg && primary.turretTraverseDeg.ringObjectVuid;
+  const sameMount = weapons.every((weapon) =>
+    Number(weapon.turretTraverseDeg && weapon.turretTraverseDeg.ringObjectVuid) === Number(primaryRing)
+  );
+  if (!sameMount) return { supported: false, reason: 'independent cannon mounts require separate rigs', weapons: [] };
+  const profiles = weapons.map((weapon, index) => {
+    const muzzle = muzzles.find((entry) => Number(entry.objectVuid) === Number(weapon.objectVuid));
+    return {
+      index: index + 1,
+      objectVuid: weapon.objectVuid,
+      place: index === 0 ? 'gun' : `gun${index + 1}`,
+      foresightBone: muzzle && muzzle.foresightBone || `foresight${index + 1}`,
+      mountProfile: weapon.mountProfile
+    };
+  });
+  return {
+    supported: profiles.every((profile) => muzzles.some((entry) => entry.foresightBone === profile.foresightBone)),
+    reason: profiles.length > 1 ? 'all cannons share the primary turret ring and gun bone' : 'single cannon',
+    ringObjectVuid: primaryRing,
+    weapons: profiles
+  };
+}
+
 function clamp(value, min = 5, max = 300) {
   return Math.max(min, Math.min(max, Number(value)));
+}
+
+function sprocketFuelProfile(ir, visual) {
+  const sourceTanks = ir.mobility && ir.mobility.fuelTanks || [];
+  const partInstances = visual && visual.sprocketAccessories &&
+    visual.sprocketAccessories.internal &&
+    visual.sprocketAccessories.internal.instances || [];
+  const partsByObject = new Map(partInstances
+    .filter((instance) => instance.fuelTank)
+    .map((instance) => [Number(instance.objectVuid), instance.fuelTank]));
+  const tanks = sourceTanks.map((tank) => {
+    const part = partsByObject.get(Number(tank.objectVuid)) || null;
+    const base = part && Array.isArray(part.baseDimensionsM)
+      ? part.baseDimensionsM.map(Number)
+      : [1, 1, 1];
+    const scale = Array.isArray(tank.transformScale)
+      ? tank.transformScale.map(Number)
+      : Array.isArray(tank.blueprintScale) ? tank.blueprintScale.map(Number) : [1, 1, 1];
+    const dimensionsM = base.map((value, axis) => Math.abs(value * Number(scale[axis] || 0)));
+    const shape = part && Number(part.shape) === 1 ? 'cylinder' : 'box';
+    const shapeFactor = shape === 'cylinder' ? Math.PI / 4 : 1;
+    const capacityLiters = dimensionsM.reduce((product, value) => product * value, 1) * 1000 * shapeFactor;
+    return {
+      objectVuid: tank.objectVuid,
+      blueprintId: tank.blueprintId,
+      partGuid: tank.partGuid,
+      shape,
+      shapeResolvedFromPart: Boolean(part),
+      baseDimensionsM: base,
+      transformScale: scale,
+      dimensionsM,
+      capacityLiters
+    };
+  }).filter((tank) => Number.isFinite(tank.capacityLiters) && tank.capacityLiters > 0);
+  if (!tanks.length) {
+    return {
+      method: 'legacy fallback because the blueprint contains no resolvable fuel tank',
+      capacityLiters: 400,
+      consumptionLitersPerKm: 400 / 180,
+      rangeKm: 180,
+      gohRate: 10 * (400 / 180),
+      fuelType: 'diesel',
+      tanks: []
+    };
+  }
+  const capacityLiters = tanks.reduce((sum, tank) => sum + tank.capacityLiters, 0);
+  const massKg = Number(ir.physical.massKg);
+  const massResolved = Number.isFinite(massKg) && massKg > 0;
+  const consumptionLitersPerKm = massResolved
+    ? massKg * SPROCKET_FUEL_LITERS_PER_KG_METRE * 1000
+    : capacityLiters / 180;
+  const rangeKm = capacityLiters / consumptionLitersPerKm;
+  return {
+    method: massResolved
+      ? 'Sprocket tank geometry and FuelConsumptionRules.FuelPerKilogramPerMetre'
+      : 'Sprocket tank geometry with 180 km fallback because mass is unavailable',
+    sourceConstantLitersPerKgMetre: SPROCKET_FUEL_LITERS_PER_KG_METRE,
+    capacityLiters,
+    consumptionLitersPerKm,
+    rangeKm,
+    gohRate: consumptionLitersPerKm * 10,
+    fuelType: 'diesel',
+    tanks
+  };
+}
+
+function lowestPositive(values) {
+  const resolved = (Array.isArray(values) ? values : [])
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value > 0);
+  return resolved.length ? Math.min(...resolved) : null;
+}
+
+function gearedSpeedKph(rpm, gearRatio, finalDriveRatio, sprocketDiameterM) {
+  if (![rpm, gearRatio, finalDriveRatio, sprocketDiameterM]
+    .every((value) => Number.isFinite(Number(value)) && Number(value) > 0)) return null;
+  const wheelRpm = Number(rpm) / (Number(gearRatio) * Number(finalDriveRatio));
+  return wheelRpm * Math.PI * Number(sprocketDiameterM) * 60 / 1000;
+}
+
+function sprocketMobilityProfile(ir, proxy = {}) {
+  const engine = ir.mobility && ir.mobility.engine || {};
+  const transmission = ir.mobility && ir.mobility.transmission || {};
+  const track = ir.mobility && ir.mobility.tracks && ir.mobility.tracks[0] || {};
+  const belt = ir.mobility && ir.mobility.trackBelts && ir.mobility.trackBelts[0] || {};
+  const sprocket = ir.mobility && ir.mobility.runningGear &&
+    ir.mobility.runningGear.sprockets && ir.mobility.runningGear.sprockets[0] || {};
+  const massKg = Number(ir.physical && ir.physical.massKg);
+  const tonnes = massKg / 1000;
+  const maxRpm = Number(engine.targetMaxRpm);
+  const forwardGearRatio = lowestPositive(transmission.forwardRatios);
+  const reverseGearRatio = lowestPositive(transmission.reverseRatios);
+  const finalDriveRatio = Number(track.finalDriveRatio) > 0
+    ? Number(track.finalDriveRatio)
+    : Number(transmission.finalDriveRatio);
+  const sprocketDiameterM = Number(sprocket.diameterM);
+  const rawForwardKph = gearedSpeedKph(maxRpm, forwardGearRatio, finalDriveRatio, sprocketDiameterM);
+  const rawReverseKph = gearedSpeedKph(maxRpm, reverseGearRatio, finalDriveRatio, sprocketDiameterM);
+  const sourceSpeedResolved = Number.isFinite(rawForwardKph) && rawForwardKph > 0;
+  const sourceReverseResolved = Number.isFinite(rawReverseKph) && rawReverseKph > 0;
+  const speedKph = sourceSpeedResolved ? clamp(rawForwardKph, 3, 120) : 48;
+  const reverseKph = sourceReverseResolved ? clamp(rawReverseKph, 2, 60) : 8;
+
+  const maxInputTorqueNm = Number(transmission.maxInputTorque);
+  const transmissionInstanceCount = Math.max(1, Number(transmission.instanceCount) || 1);
+  const torqueAtPowerRpmFraction = Number(engine.torqueCoefficient);
+  const sourcePowerHp = maxInputTorqueNm * transmissionInstanceCount *
+    torqueAtPowerRpmFraction * maxRpm / NEWTON_METRE_RPM_PER_MECHANICAL_HP;
+  const proxyPowerHp = Number(proxy.proxyPowerHp);
+  const powerResolved = Number.isFinite(sourcePowerHp) && sourcePowerHp > 0;
+  const powerHp = powerResolved
+    ? sourcePowerHp
+    : Number.isFinite(proxyPowerHp) && proxyPowerHp > 0 ? proxyPowerHp : Math.max(50, tonnes * 13);
+  const powerToWeightHpPerTonne = Number.isFinite(tonnes) && tonnes > 0 ? powerHp / tonnes : 13;
+
+  const trackWidthM = Number(belt.widthM);
+  const contactLengthM = Number(track.contactLengthM);
+  const contactAreaM2 = trackWidthM > 0 && contactLengthM > 0
+    ? 2 * trackWidthM * contactLengthM
+    : null;
+  const groundPressureTonnesPerM2 = contactAreaM2 && tonnes > 0 ? tonnes / contactAreaM2 : null;
+  const trackPerformance = groundPressureTonnesPerM2
+    ? clamp(8 - groundPressureTonnesPerM2 * 0.45, 3, 8)
+    : clamp(4 + (trackWidthM > 0 ? trackWidthM * 4 : 1), 3, 8);
+  const lengthPenalty = contactLengthM > 3 ? (contactLengthM - 3) * 1.5 : 0;
+  const widthBonus = trackWidthM > 0 ? trackWidthM * 5 : 1.5;
+  const traverseDegPerSecond = clamp(
+    12 + powerToWeightHpPerTonne * 1.3 + widthBonus - lengthPenalty,
+    12,
+    45
+  );
+
+  return {
+    method: 'Sprocket engine, transmission ratios, final drive, drive sprocket and track footprint',
+    speed: {
+      forwardKph: speedKph,
+      reverseKph,
+      unclampedForwardKph: rawForwardKph,
+      unclampedReverseKph: rawReverseKph,
+      sourceResolved: sourceSpeedResolved && sourceReverseResolved,
+      maxRpm,
+      forwardGearRatio,
+      reverseGearRatio,
+      finalDriveRatio,
+      sprocketDiameterM
+    },
+    engine: {
+      powerHp,
+      sourcePowerHp: powerResolved ? sourcePowerHp : null,
+      powerToWeightHpPerTonne,
+      maxInputTorqueNm,
+      transmissionInstanceCount,
+      torqueAtPowerRpmFraction,
+      calculation: powerResolved
+        ? 'maxInputTorque * transmissionInstanceCount * torqueCoefficient * targetMaxRpm / 7120.909'
+        : 'proxy power-to-weight fallback'
+    },
+    terrain: {
+      trackWidthM: Number.isFinite(trackWidthM) ? trackWidthM : null,
+      contactLengthM: Number.isFinite(contactLengthM) ? contactLengthM : null,
+      contactAreaM2,
+      groundPressureTonnesPerM2,
+      trackPerformance
+    },
+    traverseDegPerSecond
+  };
+}
+
+const CREW_TEMPLATE_SLOTS = Object.freeze({
+  crew_1_human: ['driver'],
+  crew_2_human: ['gunner', 'driver'],
+  crew_2_human_2: ['driver', 'commander'],
+  crew_3_human: ['gunner', 'driver', 'charger'],
+  crew_3_human_2: ['gunner', 'driver', 'commander'],
+  crew_4_human: ['gunner', 'driver', 'charger', 'commander'],
+  crew_4_human_2: ['gunner', 'driver', 'gunner3', 'commander'],
+  crew_4_human_3: ['gunner', 'driver', 'gunner3', 'charger'],
+  crew_5_human: ['gunner', 'driver', 'charger', 'gunner3', 'commander'],
+  crew_5_human_2: ['gunner', 'driver', 'charger', 'charger2', 'commander'],
+  crew_6_human: ['gunner', 'driver', 'charger', 'charger2', 'gunner3', 'commander'],
+  crew_7_human: ['gunner', 'driver', 'charger', 'charger2', 'gunner3', 'charger3', 'commander']
+});
+
+function crewTemplateForRoles(crewCount, roleCounts) {
+  if (crewCount === 2 && roleCounts.commander && !roleCounts.gunner) return 'crew_2_human_2';
+  if (crewCount === 3 && roleCounts.commander && !roleCounts.loader) return 'crew_3_human_2';
+  if (crewCount === 4 && roleCounts.radio_hull_gunner && roleCounts.commander && !roleCounts.loader) {
+    return 'crew_4_human_2';
+  }
+  if (crewCount === 4 && roleCounts.radio_hull_gunner && roleCounts.loader && !roleCounts.commander) {
+    return 'crew_4_human_3';
+  }
+  if (crewCount === 5 && roleCounts.assistant_loader && !roleCounts.radio_hull_gunner) {
+    return 'crew_5_human_2';
+  }
+  return `crew_${crewCount}_human`;
+}
+
+function sprocketCrewProfile(ir) {
+  const sourceSeats = (ir.crew && ir.crew.seats || []).filter((seat) => seat.occupied).slice(0, 7);
+  const crewCount = Math.min(7, Math.max(
+    1,
+    sourceSeats.length || Number(ir.crew && ir.crew.occupiedSeatCount) || 1
+  ));
+  const roleCounts = sourceSeats.reduce((counts, seat) => {
+    counts[seat.role] = (counts[seat.role] || 0) + 1;
+    return counts;
+  }, {});
+  const template = crewTemplateForRoles(crewCount, roleCounts);
+  const slots = CREW_TEMPLATE_SLOTS[template] || CREW_TEMPLATE_SLOTS[`crew_${crewCount}_human`] || ['driver'];
+  const available = [...slots];
+  const preferred = {
+    driver: ['driver'],
+    gunner: ['gunner'],
+    loader: ['charger', 'charger2', 'charger3'],
+    commander: ['commander'],
+    radio_hull_gunner: ['gunner3'],
+    assistant_loader: ['charger2', 'charger3', 'gunner3']
+  };
+  const assignments = sourceSeats.map((seat) => {
+    const choices = preferred[seat.role] || [];
+    const place = choices.find((candidate) => available.includes(candidate)) || available[0] || null;
+    if (place) available.splice(available.indexOf(place), 1);
+    return {
+      objectVuid: seat.objectVuid,
+      sourceRole: seat.role,
+      roleSource: seat.roleSource,
+      operatedComponents: seat.operatedComponents,
+      inTurret: seat.inTurret,
+      gohPlace: place,
+      sourcePositionM: seat.worldPositionM || seat.transform.positionM,
+      sourceLocalPositionM: seat.transform.positionM
+    };
+  });
+  return {
+    method: 'Sprocket operated behaviours mapped to native GoH tank crew places',
+    count: crewCount,
+    template,
+    slots,
+    roleCounts,
+    assignments
+  };
+}
+
+function distance3(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right)) return Number.POSITIVE_INFINITY;
+  return Math.hypot(...left.map((value, axis) => Number(value) - Number(right[axis])));
+}
+
+function sprocketSecondaryWeaponProfile(visual, crew) {
+  const instances = visual && visual.sprocketAccessories && visual.sprocketAccessories.instances || [];
+  const eligibleCrew = crew.assignments.filter((assignment) =>
+    assignment.sourceRole !== 'driver' && assignment.gohPlace !== 'driver'
+  );
+  const weapons = instances
+    .filter((instance) => instance.secondaryWeapon)
+    .sort((left, right) => Number(left.secondaryWeapon.index) - Number(right.secondaryWeapon.index))
+    .map((instance) => {
+      const source = instance.secondaryWeapon;
+      const rankedCrew = eligibleCrew
+        .map((assignment) => ({
+          assignment,
+          distanceM: distance3(source.worldPositionM, assignment.sourcePositionM)
+        }))
+        .sort((left, right) => left.distanceM - right.distanceM);
+      const operator = rankedCrew[0] || null;
+      return {
+        index: source.index,
+        sourceObjectVuid: instance.objectVuid,
+        sourcePartGuid: instance.partGuid,
+        sourcePartName: instance.partName,
+        kind: source.kind,
+        caliberMm: source.caliberMm,
+        mount: source.mount,
+        rigRole: source.rigRole,
+        gohWeaponId: source.gohWeaponId,
+        initialFilling: source.initialFilling,
+        beltRounds: source.beltRounds,
+        ammoInventoryItem: source.ammoInventoryItem,
+        reserveRounds: source.reserveRounds,
+        place: source.place,
+        foresightBone: source.foresightBone,
+        yawBone: source.yawBone,
+        pitchBone: source.pitchBone,
+        yawLimitsDeg: source.yawLimitsDeg,
+        pitchLimitsDeg: source.pitchLimitsDeg,
+        assetFileName: source.assetFileName,
+        sourcePositionM: source.worldPositionM,
+        operator: operator ? {
+          sourceSeatObjectVuid: operator.assignment.objectVuid,
+          sourceRole: operator.assignment.sourceRole,
+          gohPlace: operator.assignment.gohPlace,
+          distanceM: operator.distanceM
+        } : null,
+        operable: Boolean(operator)
+      };
+    });
+  return {
+    method: 'Sprocket MG part GUID and nearest non-driver occupied crew seat',
+    count: weapons.length,
+    operableCount: weapons.filter((weapon) => weapon.operable).length,
+    weapons
+  };
+}
+
+function secondaryWeaponDefinition(profile) {
+  return profile.weapons.filter((weapon) => weapon.operable).map((weapon) => {
+    const filling = weapon.initialFilling
+      ? `filling "${weapon.initialFilling}" ${weapon.beltRounds}`
+      : 'filled';
+    const type = weapon.mount === 'roof'
+      ? 'aa'
+      : weapon.mount === 'coaxial' ? 'coaxial' : 'hull';
+    return `    {place "${weapon.place}"
+      {type "${type}"}
+      {weapon "${weapon.gohWeaponId}" ${filling}}
+      {foresight "${weapon.foresightBone}"}
+      {gunner "${weapon.operator.gohPlace}"}
+      {charger "${weapon.operator.gohPlace}"}
+      ("abm_mgun")
+      {basic}
+      {ai_in_manual}
+    }`;
+  }).join('\n');
+}
+
+function secondaryWeaponControllerDefinition(profile) {
+  return profile.weapons.filter((weapon) => weapon.operable).map((weapon) => `  {bone "${weapon.yawBone}"
+    {limits ${weapon.yawLimitsDeg.join(' ')}}
+    {speed2 ${weapon.mount === 'roof' ? 45 : 25}}
+  }
+  {bone "${weapon.pitchBone}"
+    {limits ${weapon.pitchLimitsDeg.join(' ')}}
+    {speed2 ${weapon.mount === 'roof' ? 45 : 25}}
+  }`).join('\n');
+}
+
+function secondaryAmmoInventory(profile) {
+  const totals = new Map();
+  for (const weapon of profile.weapons.filter((entry) => entry.operable)) {
+    if (!weapon.ammoInventoryItem || !(Number(weapon.reserveRounds) > 0)) continue;
+    totals.set(
+      weapon.ammoInventoryItem,
+      (totals.get(weapon.ammoInventoryItem) || 0) + Number(weapon.reserveRounds)
+    );
+  }
+  if (!totals.size) return '';
+  const items = [...totals.entries()]
+    .map(([item, rounds]) => `      {item "${item}" ${Math.round(rounds)}}`)
+    .join('\n');
+  return `  {extender "inventory"
+    {box
+${items}
+    }
+  }`;
+}
+
+function projectileFunctionSet(shell) {
+  const functions = new Set();
+  for (const projectile of shell && shell.projectiles || []) {
+    for (const name of projectile.functions || []) functions.add(String(name).toLowerCase());
+  }
+  return functions;
+}
+
+function selectGohAmmoType(shell, availableTypes) {
+  const available = new Set((availableTypes || []).map((value) => String(value).toLowerCase()));
+  const functions = projectileFunctionSet(shell);
+  const preferences = functions.has('heat')
+    ? ['heat', 'heatfs']
+    : functions.has('ap') && functions.has('he')
+      ? ['apcbche', 'aphe', 'apcbc', 'ap', 'he']
+      : functions.has('he')
+        ? ['he', 'he_frag']
+        : functions.has('ap')
+          ? ['ap', 'apcbche', 'apcbc', 'apcr', 'hvap']
+          : ['ap', 'apcbche', 'he', 'heat'];
+  return preferences.find((type) => available.has(type)) || [...available][0] || null;
+}
+
+function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
+  const gun = proxy && proxy.matchedGun || {};
+  const filling = gun.filling || null;
+  const mainWeapon = ir.weapons && ir.weapons[weaponIndex] || null;
+  const caliber = Number(mainWeapon && mainWeapon.caliberMm);
+  const racks = (ir.ammunition && ir.ammunition.racks || [])
+    .filter((rack) => mainWeapon && mainWeapon.shell && mainWeapon.shell.blueprintId !== null
+      ? Number(rack.shellBlueprintId) === Number(mainWeapon.shell.blueprintId)
+      : !(caliber > 0) || Math.abs(Number(rack.caliberMm) - caliber) < 0.5)
+    .map((rack) => {
+      const ammoType = selectGohAmmoType(rack.shell || mainWeapon && mainWeapon.shell, gun.ammunitionTypes);
+      const rounds = Math.max(0, Math.floor(Number(rack.roundCapacity) || 0));
+      return {
+        objectVuid: rack.objectVuid,
+        shellBlueprintId: rack.shellBlueprintId,
+        sourceFunctions: [...projectileFunctionSet(rack.shell || mainWeapon && mainWeapon.shell)],
+        ammoType,
+        item: filling && ammoType ? `ammo ${filling} ${ammoType}` : null,
+        rounds
+      };
+    });
+  const totals = new Map();
+  for (const rack of racks) {
+    if (rack.item && rack.rounds > 0) totals.set(rack.item, (totals.get(rack.item) || 0) + rack.rounds);
+  }
+  const loadout = [...totals.entries()].map(([item, rounds]) => ({ item, rounds }));
+  return {
+    method: 'Sprocket rack orthogonal capacity and projectile-function mapping to matched GoH ammunition',
+    operable: Boolean(filling && loadout.length),
+    gunId: proxy && proxy.matchedGunId || null,
+    weaponIndex,
+    filling,
+    availableTypes: gun.ammunitionTypes || [],
+    racks,
+    loadout,
+    totalRounds: loadout.reduce((sum, entry) => sum + entry.rounds, 0),
+    initialItem: loadout[0] && loadout[0].item || null
+  };
+}
+
+function vehicleAmmoInventory(mainAmmunition, secondaryWeapons) {
+  const totals = new Map();
+  const cannonAmmunition = Array.isArray(mainAmmunition) ? mainAmmunition : [mainAmmunition];
+  for (const profile of cannonAmmunition.filter(Boolean)) {
+    for (const entry of profile.loadout || []) {
+      if (entry.item && Number(entry.rounds) > 0) totals.set(entry.item, (totals.get(entry.item) || 0) + Number(entry.rounds));
+    }
+  }
+  for (const weapon of secondaryWeapons && secondaryWeapons.weapons || []) {
+    if (!weapon.operable || !weapon.ammoInventoryItem || !(Number(weapon.reserveRounds) > 0)) continue;
+    totals.set(
+      weapon.ammoInventoryItem,
+      (totals.get(weapon.ammoInventoryItem) || 0) + Number(weapon.reserveRounds)
+    );
+  }
+  if (!totals.size) return '';
+  const items = [...totals.entries()]
+    .map(([item, rounds]) => `      {item "${item}" ${Math.round(rounds)}}`)
+    .join('\n');
+  return `  {extender "inventory"\n    {box\n${items}\n    }\n  }`;
+}
+
+function requireSecondaryWeaponReferences(gohInstall, profile) {
+  if (!gohInstall || !profile.weapons.length) return;
+  const archivePath = path.join(path.resolve(gohInstall), 'resource', 'gamelogic.pak');
+  const archive = new PakArchive(archivePath);
+  try {
+    for (const weapon of profile.weapons) {
+      const entry = `set/stuff/mgun/${weapon.gohWeaponId}`;
+      if (!archive.has(entry)) throw new Error(`GoH secondary weapon reference is missing: ${entry}`);
+    }
+  } finally {
+    archive.close();
+  }
 }
 
 function largestStructure(ir, role) {
@@ -190,21 +724,58 @@ ${armorVolume('mantlet_s2g', mantlet, 'mantlet')}
   };
 }
 
+function cannonWeaponDefinition(cannons) {
+  return cannons.map((cannon, index) => `    {place "${cannon.place}"
+      ${index === 0 ? '{RestoreIKAfterAim}' : '{type "coaxial"}'}
+      {weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
+        ? `filling "${cannon.ammunition.initialItem}" 1`
+        : 'filled'}}
+      {foresight "${cannon.foresightBone}"}
+      {gunner "gunner"}
+      {charger "charger"}
+      ("abm_dymamic" zeroing(3) dispersion(0.3))
+    }`).join('\n');
+}
+
 function playableDefinition(ir, context) {
-  const crewCount = Math.max(1, Math.min(7, Number(ir.crew && ir.crew.occupiedSeatCount || 1)));
+  const crew = sprocketCrewProfile(ir);
+  const secondaryWeapons = sprocketSecondaryWeaponProfile(context.visual, crew);
+  const sharedMountCannons = sharedMountCannonProfile(ir, context.visual);
+  if (!sharedMountCannons.supported) {
+    throw new Error(`Unsupported cannon layout: ${sharedMountCannons.reason}.`);
+  }
+  const cannonAmmunition = context.guns.map((gun, index) =>
+    sprocketMainAmmunitionProfile(ir, gun, index)
+  );
+  const cannons = sharedMountCannons.weapons.map((weapon, index) => ({
+    ...weapon,
+    gunId: context.guns[index].matchedGunId,
+    gunMatchScore: context.guns[index].gunMatchScore,
+    ammunition: cannonAmmunition[index]
+  }));
+  const mainAmmunition = cannonAmmunition[0];
+  const crewCount = crew.count;
   const massKg = Number(ir.physical.massKg);
   const tonnes = massKg / 1000;
-  const powerHp = Number(context.proxy.proxyPowerHp || tonnes * 13);
+  const mobility = sprocketMobilityProfile(ir, context.proxy);
+  const powerHp = mobility.engine.powerHp;
   const elevation = context.visual.riggedVisual.primaryRig.elevationDeg;
   const traverse = context.visual.riggedVisual.primaryRig.traverseDeg;
   const modelVfs = `/entity/-vehicle/s2g/development/${context.visual.entityId}/${context.visual.entityId}.mdl`;
-  const trackWidthM = Number(ir.mobility.trackBelts[0] && ir.mobility.trackBelts[0].widthM || 0.3);
-  const trackPerformance = clamp(4 + trackWidthM * 4 - Math.max(0, tonnes - 20) * 0.02, 3, 8);
+  const fuel = sprocketFuelProfile(ir, context.visual);
   return {
     modelVfs,
     crewCount,
+    crew,
+    secondaryWeapons,
+    cannons,
+    sharedMountCannons,
+    cannonAmmunition,
+    mainAmmunition,
     massKg,
     powerHp,
+    mobility,
+    fuel,
     text: `; Generated native playable bridge — first runtime integration milestone.
 ; Source blueprint: ${ir.source.path}
 ; Visual rig: ${context.visual.entityId}
@@ -220,33 +791,29 @@ function playableDefinition(ir, context) {
   {targetSelector "${context.profile.target}"}
   {collider "${context.profile.collider}"}
 
-  ("crew_${crewCount}_human")
+  ("${crew.template}")
+
+${vehicleAmmoInventory(cannonAmmunition, secondaryWeapons)}
 
   {Weaponry
     ("restore_ik_time")
-    {place "gun"
-      {RestoreIKAfterAim}
-      {weapon "${context.proxy.matchedGunId}" filled}
-      {foresight "foresight1"}
-      {gunner "gunner"}
-      {charger "charger"}
-      ("abm_dymamic" zeroing(3) dispersion(0.3))
-    }
+${cannonWeaponDefinition(cannons)}
+${secondaryWeaponDefinition(secondaryWeapons)}
   }
 
   {mass ${Math.round(massKg)}}
   {Chassis
     ("tank_trace" fx("tracks_mid") step(0.52) len(0.53))
     ("mobility_tank"
-      speed(48)
-      reverse(8)
-      traverse(30)
+      speed(${mobility.speed.forwardKph.toFixed(3)})
+      reverse(${mobility.speed.reverseKph.toFixed(3)})
+      traverse(${mobility.traverseDegPerSecond.toFixed(3)})
       weight(${tonnes.toFixed(3)})
       power(${powerHp.toFixed(1)})
-      track(${trackPerformance.toFixed(2)})
-      fuel(400)
-      type(diesel)
-      range(180)
+      track(${mobility.terrain.trackPerformance.toFixed(3)})
+      fuel(${fuel.capacityLiters.toFixed(3)})
+      type(${fuel.fuelType})
+      range(${fuel.rangeKm.toFixed(3)})
     )
   }
 
@@ -258,6 +825,7 @@ function playableDefinition(ir, context) {
     {limits ${traverse.min} ${traverse.max}}
     ("turret_medium" power_traverse(24))
   }
+${secondaryWeaponControllerDefinition(secondaryWeapons)}
 }
 `
   };
@@ -275,14 +843,18 @@ msgstr ""
 `;
 }
 
-function destroyedVariantDefinition(entityId, modelVfs, suffix) {
-  const variantEntityId = `${entityId}_${suffix}`;
+function destroyedVariantDefinition(entityId, modelVfs, suffix, armorVolumes = []) {
   const destroyedProperties = suffix === 'xx' ? '  (include "/properties/vehicle_xx.ext")\n' : '';
-  const extension = suffix === 'xx' ? `  (include "${variantEntityId}.ext")\n` : '';
   const breech = suffix === 'x' ? '  {volume "breech"}\n' : '';
+  const wreckArmor = suffix === 'xx'
+    ? [
+        ...armorVolumes.map((volume) => `{volume "${volume.name}"\n  {thickness ${Number(volume.thicknessMm).toFixed(3)}}\n}`),
+        '("tracks" thickness(20))'
+      ].join('\n') + '\n'
+    : '';
   return `{game_entity
 ${destroyedProperties}  {extension "${modelVfs}"}
-${extension}${breech}}
+${breech}${wreckArmor}}
 `;
 }
 
@@ -294,6 +866,7 @@ function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases =
   const targetEntities = [...new Set([entityId, ...aliases].filter(Boolean))];
   const archive = new PakArchive(archivePath);
   const files = [];
+  const packedEntries = [];
   try {
     const entries = archive.list(sourcePrefix).filter((entry) =>
       !entry.isDirectory && /\.(?:ebm|tga)$/i.test(entry.name)
@@ -315,16 +888,30 @@ function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases =
         fs.mkdirSync(path.dirname(outputPath), { recursive: true });
         fs.writeFileSync(outputPath, content);
         files.push(path.relative(path.resolve(modRoot), outputPath).replace(/\\/g, '/'));
+        packedEntries.push({
+          name: `scene/vehicle_view/${targetEntity}/${relativePath}`,
+          data: content
+        });
       }
     }
   } finally {
     archive.close();
   }
+  const interfaceArchivePath = path.join(
+    path.resolve(modRoot),
+    'resource',
+    'interface',
+    's2g_vehicle_view.pak'
+  );
+  const packed = writeStoredZip(interfaceArchivePath, packedEntries);
   return {
     source: 'vanilla Sherman M4A2 75 early damage panel',
     sourceEntity,
     targetEntity: entityId,
     targetEntities,
+    delivery: 'loose files plus a dedicated interface PAK',
+    archiveFile: path.relative(path.resolve(modRoot), interfaceArchivePath).replace(/\\/g, '/'),
+    archiveEntries: packed.entries,
     componentIcons: ['body', 'engine', 'gun', 'trackleft', 'trackright', 'transmission', 'turret'],
     files
   };
@@ -354,9 +941,6 @@ function validatePlayableVehicle(modRoot) {
     try { parseSdl(fs.readFileSync(variant.defPath, 'utf8')); } catch (error) {
       errors.push(`Invalid destroyed variant SDL ${variant.defPath}: ${error.message}`);
     }
-    if (variant.suffix === 'xx' && !fs.existsSync(variant.extPath)) {
-      errors.push(`Missing destroyed vehicle extension: ${variant.extPath}`);
-    }
   }
   for (const filePath of [paths.defPath, paths.extPath]) {
     if (!fs.existsSync(filePath)) continue;
@@ -371,7 +955,7 @@ function validatePlayableVehicle(modRoot) {
     visualModel = fs.readFileSync(modelPath, 'utf8');
     try { parseSdl(visualModel); } catch (error) { errors.push(`Invalid playable model SDL ${modelPath}: ${error.message}`); }
     for (const token of [
-      '{bone revolute "turret"', '{bone revolute "gun_rot"', '{bone "gun"',
+      '{bone "basis"', '{bone revolute "turret"', '{bone revolute "gun_rot"', '{bone "gun"',
       '{bone "foresight1"', '{bone "emit1"', '{bone "emit2"',
       '{bone "trackl"', '{bone "trackr"', '{bone revolute "wheell1"', '{bone revolute "wheelr1"',
       'id=trackleft;', 'id=trackright;',
@@ -391,6 +975,103 @@ function validatePlayableVehicle(modRoot) {
   if (fs.existsSync(paths.defPath)) {
     const definition = fs.readFileSync(paths.defPath, 'utf8');
     if (!definition.includes(`{weapon "${manifest.weapon.gunId}"`)) errors.push('Playable definition uses the wrong gun reference.');
+    const primaryAmmunition = manifest.weapon && manifest.weapon.primaryAmmunition;
+    if (!primaryAmmunition || !primaryAmmunition.operable || !(primaryAmmunition.totalRounds > 0)) {
+      errors.push('Playable manifest lacks a usable Sprocket main-gun ammunition loadout.');
+    } else {
+      if (!definition.includes(`{weapon "${manifest.weapon.gunId}" filling "${primaryAmmunition.initialItem}" 1}`)) {
+        errors.push('Playable definition lacks the initial Sprocket main-gun round.');
+      }
+      for (const entry of primaryAmmunition.loadout || []) {
+        if (!definition.includes(`{item "${entry.item}" ${entry.rounds}}`)) {
+          errors.push(`Playable definition lacks ${entry.rounds} rounds of ${entry.item}.`);
+        }
+      }
+    }
+    for (const cannon of manifest.weapon && manifest.weapon.cannons || []) {
+      for (const token of [
+        `{place "${cannon.place}"`,
+        `{weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
+          ? `filling "${cannon.ammunition.initialItem}" 1`
+          : 'filled'}}`,
+        `{foresight "${cannon.foresightBone}"}`
+      ]) {
+        if (!definition.includes(token)) errors.push(`Cannon ${cannon.place} lacks ${token}.`);
+      }
+      if (!visualModel.includes(`{bone "${cannon.foresightBone}"`)) {
+        errors.push(`Cannon ${cannon.place} lacks visual foresight ${cannon.foresightBone}.`);
+      }
+      for (const entry of cannon.ammunition.loadout || []) {
+        if (!definition.includes(`{item "${entry.item}" ${entry.rounds}}`)) {
+          errors.push(`Cannon ${cannon.place} lacks ${entry.rounds} rounds of ${entry.item}.`);
+        }
+      }
+    }
+    if (!manifest.crew || !manifest.crew.template ||
+      !definition.includes(`("${manifest.crew.template}")`)) {
+      errors.push('Playable definition uses the wrong inferred crew template.');
+    }
+    for (const weapon of manifest.weapon && manifest.weapon.secondary && manifest.weapon.secondary.weapons || []) {
+      if (weapon.operable) {
+        const filling = weapon.initialFilling
+          ? `{weapon "${weapon.gohWeaponId}" filling "${weapon.initialFilling}" ${weapon.beltRounds}}`
+          : `{weapon "${weapon.gohWeaponId}" filled}`;
+        for (const token of [
+          `{place "${weapon.place}"`,
+          filling,
+          `{foresight "${weapon.foresightBone}"}`,
+          `{gunner "${weapon.operator && weapon.operator.gohPlace}"}`,
+          `{item "${weapon.ammoInventoryItem}"`,
+          `{bone "${weapon.yawBone}"`,
+          `{bone "${weapon.pitchBone}"`,
+          `{limits ${weapon.yawLimitsDeg.join(' ')}}`,
+          `{limits ${weapon.pitchLimitsDeg.join(' ')}}`
+        ]) {
+          if (!definition.includes(token)) errors.push(`Secondary weapon ${weapon.place} lacks ${token}.`);
+        }
+      }
+      if (weapon.operator && weapon.operator.gohPlace === 'driver') {
+        errors.push(`Secondary weapon ${weapon.place} is incorrectly assigned to the driver.`);
+      }
+      if (!visualModel.includes(`{bone "${weapon.foresightBone}"`)) {
+        errors.push(`Secondary weapon ${weapon.place} lacks visual foresight ${weapon.foresightBone}.`);
+      }
+    }
+    const profile = manifest.mobility && manifest.mobility.profile;
+    if (!profile || !profile.speed || !profile.engine || !profile.terrain) {
+      errors.push('Playable manifest lacks a complete Sprocket mobility profile.');
+    } else {
+      for (const [token, value] of [
+        ['speed', profile.speed.forwardKph],
+        ['reverse', profile.speed.reverseKph],
+        ['traverse', profile.traverseDegPerSecond],
+        ['weight', Number(manifest.vehicle.massKg) / 1000],
+        ['power', profile.engine.powerHp],
+        ['track', profile.terrain.trackPerformance]
+      ]) {
+        const precision = token === 'power' ? 1 : 3;
+        if (!definition.includes(`${token}(${Number(value).toFixed(precision)})`)) {
+          errors.push(`Playable definition uses the wrong Sprocket mobility ${token}.`);
+        }
+      }
+    }
+    if (!definition.includes(`fuel(${Number(manifest.mobility.fuel.capacityLiters).toFixed(3)})`)) {
+      errors.push('Playable definition uses the wrong Sprocket fuel capacity.');
+    }
+    if (!definition.includes(`range(${Number(manifest.mobility.fuel.rangeKm).toFixed(3)})`)) {
+      errors.push('Playable definition uses the wrong Sprocket fuel range.');
+    }
+  }
+  const fuel = manifest.mobility && manifest.mobility.fuel;
+  if (!fuel || !(Number(fuel.capacityLiters) > 0) || !(Number(fuel.consumptionLitersPerKm) > 0) || !(Number(fuel.rangeKm) > 0)) {
+    errors.push('Playable manifest lacks a valid fuel-consumption profile.');
+  }
+  if (!manifest.crew || !Array.isArray(manifest.crew.assignments) ||
+    manifest.crew.assignments.some((assignment) => !assignment.gohPlace)) {
+    errors.push('Playable manifest lacks valid Sprocket-to-GoH crew assignments.');
+  } else {
+    const places = manifest.crew.assignments.map((assignment) => assignment.gohPlace);
+    if (new Set(places).size !== places.length) errors.push('Playable crew assignments reuse a GoH place.');
   }
   const extensionSource = fs.existsSync(paths.extPath) ? fs.readFileSync(paths.extPath, 'utf8') : '';
   for (const volume of manifest.armor && manifest.armor.volumes || []) {
@@ -451,14 +1132,41 @@ function validatePlayableVehicle(modRoot) {
     if (manifest.damageInterface.targetEntity !== manifest.entityId) {
       errors.push('Damage interface target does not match the playable entity.');
     }
-    for (const requiredTarget of [manifest.entityId, manifest.visual.entityId, `${manifest.entityId}_x`, `${manifest.entityId}_xx`]) {
+    for (const requiredTarget of [
+      manifest.entityId,
+      manifest.visual.entityId,
+      entitySlug(manifest.vehicle.name),
+      `${manifest.entityId}_x`,
+      `${manifest.entityId}_xx`
+    ]) {
       if (!(manifest.damageInterface.targetEntities || []).includes(requiredTarget)) {
         errors.push(`Damage interface lacks runtime alias ${requiredTarget}.`);
       }
     }
+    if ((manifest.damageInterface.archiveEntries || []).length !== (manifest.damageInterface.files || []).length) {
+      errors.push('Damage-interface PAK and loose-file lists differ.');
+    }
     for (const relativePath of manifest.damageInterface.files || []) {
       const filePath = path.join(root, ...relativePath.split('/'));
       if (!fs.existsSync(filePath)) errors.push(`Missing Sherman damage-interface asset: ${filePath}`);
+    }
+    if (!manifest.damageInterface.archiveFile) {
+      errors.push('Damage interface lacks its dedicated PAK archive.');
+    } else {
+      const archivePath = path.join(root, ...manifest.damageInterface.archiveFile.split('/'));
+      if (!fs.existsSync(archivePath)) {
+        errors.push(`Missing damage-interface PAK: ${archivePath}`);
+      } else {
+        const packed = new PakArchive(archivePath);
+        try {
+          const names = new Set(packed.list('').filter((entry) => !entry.isDirectory).map((entry) => entry.name));
+          for (const entryName of manifest.damageInterface.archiveEntries || []) {
+            if (!names.has(entryName)) errors.push(`Damage-interface PAK lacks ${entryName}.`);
+          }
+        } finally {
+          packed.close();
+        }
+      }
     }
   }
   if (manifest.armor && Array.isArray(manifest.armor.volumes) && manifest.armor.volumes.length) {
@@ -502,18 +1210,21 @@ function validatePlayableVehicle(modRoot) {
 
 function generatePlayableVehicle(ir, modRoot, options = {}) {
   const paths = playablePaths(modRoot, ir.identity.name, ir.classification.type);
-  for (const filePath of [paths.visualManifestPath, paths.proxyManifestPath]) {
-    if (!fs.existsSync(filePath)) throw new Error(`Playable generation requires ${filePath}.`);
+  if (!fs.existsSync(paths.visualManifestPath)) {
+    throw new Error(`Playable generation requires ${paths.visualManifestPath}.`);
   }
   const visual = JSON.parse(fs.readFileSync(paths.visualManifestPath, 'utf8'));
-  const proxyManifest = JSON.parse(fs.readFileSync(paths.proxyManifestPath, 'utf8'));
+  const proxyManifest = fs.existsSync(paths.proxyManifestPath)
+    ? JSON.parse(fs.readFileSync(paths.proxyManifestPath, 'utf8'))
+    : {};
   if (!visual.riggedVisual || !visual.riggedVisual.primaryRig) {
     throw new Error('Playable generation requires a rigged visual manifest.');
   }
-  const proxy = proxyManifest.proxy || {};
-  if (!proxy.matchedGunId) throw new Error('Playable generation requires a matched GoH gun reference.');
-  const context = { entityId: paths.entityId, profile: paths.profile, visual, proxy };
+  const guns = resolvePlayableGuns(ir, proxyManifest.proxy || {}, options.referenceIndex);
+  const proxy = guns[0];
+  const context = { entityId: paths.entityId, profile: paths.profile, visual, proxy, guns };
   const definition = playableDefinition(ir, context);
+  requireSecondaryWeaponReferences(options.gohInstall, definition.secondaryWeapons);
   const extension = playableExtension(ir, paths.profile, visual);
   fs.mkdirSync(paths.entityDirectory, { recursive: true });
   fs.mkdirSync(path.dirname(paths.localizationPath), { recursive: true });
@@ -523,20 +1234,27 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     fs.mkdirSync(variant.entityDirectory, { recursive: true });
     fs.writeFileSync(
       variant.defPath,
-      destroyedVariantDefinition(paths.entityId, definition.modelVfs, variant.suffix),
+      destroyedVariantDefinition(
+        paths.entityId,
+        definition.modelVfs,
+        variant.suffix,
+        extension.armor.volumes
+      ),
       'utf8'
     );
-    if (variant.suffix === 'xx') fs.writeFileSync(variant.extPath, extension.text, 'utf8');
+    if (fs.existsSync(variant.extPath)) fs.unlinkSync(variant.extPath);
   }
   fs.writeFileSync(paths.localizationPath, localizationPot(paths.entityId, ir.identity.name), 'utf8');
   const damageInterface = options.gohInstall
     ? generateShermanDamageInterface(paths.root, paths.entityId, options.gohInstall, [
       visual.entityId,
+      entitySlug(ir.identity.name),
+      proxyManifest.entityId,
       ...paths.destroyedVariants.map((variant) => variant.entityId)
     ])
     : null;
   const manifest = {
-    schemaVersion: '0.7.0',
+    schemaVersion: '1.6.0',
     generatedAt: new Date().toISOString(),
     entityId: paths.entityId,
     vehicle: {
@@ -554,9 +1272,24 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       runningGearAnimation: visual.sprocketRunningGear && visual.sprocketRunningGear.animation,
       runningGearSuspension: visual.sprocketRunningGear && visual.sprocketRunningGear.suspension
     },
-    weapon: { gunId: proxy.matchedGunId },
-    crew: { count: definition.crewCount, sourceOccupiedSeats: ir.crew.occupiedSeatCount },
-    mobility: { powerHp: definition.powerHp, fallbackMethod: proxy.fallbackMethod },
+    weapon: {
+      gunId: proxy.matchedGunId,
+      primaryAmmunition: definition.mainAmmunition,
+      sharedMount: definition.sharedMountCannons,
+      cannons: definition.cannons,
+      secondary: definition.secondaryWeapons
+    },
+    crew: {
+      ...definition.crew,
+      sourceOccupiedSeats: ir.crew.occupiedSeatCount,
+      sourceRoleInference: ir.crew.roleInference
+    },
+    mobility: {
+      powerHp: definition.powerHp,
+      fallbackMethod: proxy.fallbackMethod,
+      profile: definition.mobility,
+      fuel: definition.fuel
+    },
     armor: extension.armor,
     destroyedVariants: paths.destroyedVariants.map((variant) => ({
       suffix: variant.suffix,
@@ -575,7 +1308,23 @@ module.exports = {
   playableEntityId,
   classificationProfile,
   playablePaths,
+  resolvePlayableGun,
+  resolvePlayableGuns,
+  sharedMountCannonProfile,
   armorProfile,
+  sprocketFuelProfile,
+  gearedSpeedKph,
+  sprocketMobilityProfile,
+  crewTemplateForRoles,
+  sprocketCrewProfile,
+  sprocketSecondaryWeaponProfile,
+  secondaryWeaponDefinition,
+  secondaryWeaponControllerDefinition,
+  secondaryAmmoInventory,
+  selectGohAmmoType,
+  sprocketMainAmmunitionProfile,
+  vehicleAmmoInventory,
+  cannonWeaponDefinition,
   playableExtension,
   playableDefinition,
   destroyedVariantDefinition,

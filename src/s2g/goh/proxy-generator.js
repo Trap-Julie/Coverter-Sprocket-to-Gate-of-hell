@@ -301,7 +301,7 @@ function generateProxyMod(vehicleIr, matchReport, referenceIndex, gohInstall, mo
     manifestPath: path.join(absoluteModRoot, 's2g-proxy-manifest.json')
   };
   const manifest = {
-    schemaVersion: '0.2.0',
+    schemaVersion: '0.3.0',
     generatedAt: new Date().toISOString(),
     modName,
     entityId,
@@ -318,6 +318,12 @@ function generateProxyMod(vehicleIr, matchReport, referenceIndex, gohInstall, mo
       modelEntry,
       extEntry,
       matchedGunId: primaryMatch.gunId,
+      matchedGun: {
+        id: primaryMatch.reference.id,
+        filling: primaryMatch.reference.filling,
+        ammunitionTypes: primaryMatch.reference.ammunitionTypes,
+        shellIds: primaryMatch.reference.shellIds
+      },
       proxyPowerHp,
       fallbackMethod: 'preserve_proxy_power_to_weight_ratio'
     },

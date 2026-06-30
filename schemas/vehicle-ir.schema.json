@@ -12,6 +12,7 @@
     "structures",
     "weapons",
     "ammunition",
+    "appearance",
     "crew",
     "mobility",
     "classification",
@@ -19,7 +20,7 @@
     "diagnostics"
   ],
   "properties": {
-    "schemaVersion": { "const": "0.2.0" },
+    "schemaVersion": { "const": "0.3.0" },
     "source": {
       "type": "object",
       "required": ["path", "formatVersion"],
@@ -51,6 +52,7 @@
     "structures": { "type": "array" },
     "weapons": { "type": "array" },
     "ammunition": { "type": "object" },
+    "appearance": { "type": "object" },
     "crew": { "type": "object" },
     "mobility": { "type": "object" },
     "economy": { "type": "object" },

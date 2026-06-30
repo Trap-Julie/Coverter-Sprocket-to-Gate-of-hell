@@ -32,9 +32,12 @@ object.pvuid -> object parent.vuid
 | `cannon` | calibre, culasse, longueur et épaisseurs des segments, pression et obus |
 | `shellSlot` | diamètre, propellant et fonctions de projectile |
 | `ammoRack` | dimensions, calibre et obus associé |
-| `crewSeat` | occupation, efficacité, priorité et contrôles bruts |
+| `paintJob` | texture, échelle, teinte, rugosité, métal, condition et salissure |
+| `decal` / `decalTransform` | image, dimensions de projection et transformation hiérarchique |
+| `crewSeat` | occupation, efficacité, priorité, contrôles et rôle déduit |
 | `engine` | cylindres, régime, déplacement brut et technologie |
-| `transmission` | type, rapports et couple d'entrée |
+| `transmission` | type, nombre d'instances, rapports et couple d'entrée |
+| `fuelTank` | pièce, forme boîte/cylindre, dimensions, échelle d'instance et capacité |
 | `track` / `trackBelt` | séparation, contact, largeur, pitch et tension |
 | `trackWheel`, `trackWheelMount`, `trackWheelArray` | diamètre, largeur, `wheelID`, position, groupes et espacement des roues |
 | `suspension` | angle, course, amortissement et bras bruts |
@@ -42,6 +45,42 @@ object.pvuid -> object parent.vuid
 Les unités ne sont converties que lorsqu'elles sont confirmées : dimensions du
 châssis et des chenilles de millimètres vers mètres. Les données moteur dont
 l'unité n'est pas prouvée restent marquées `Raw`.
+
+La capacité d'un réservoir est le volume de la pièce `fuelTank` après application
+de l'échelle de l'objet (`π/4` pour un cylindre), converti de m³ en litres. La
+consommation en litres par kilomètre est
+`masseKg × 7,211538388673944e-8 × 1000`, constante
+`FuelConsumptionRules.FuelPerKilogramPerMetre` extraite des métadonnées IL2CPP
+de Sprocket 0.2.30. L'autonomie vaut `capacité / consommation`.
+
+La vitesse cinématique utilise le régime cible maximal, le rapport de la plus
+haute vitesse, le rapport final de chenille et le diamètre du barbotin. La
+puissance estimée utilise le couple d'entrée, le nombre de transmissions, le
+coefficient de couple et le régime cible. La largeur et la longueur de contact
+des deux chenilles donnent la pression au sol et le coefficient terrain GoH.
+
+Chaque identifiant de `crewSeat.operatedBehaviours` est recherché parmi les
+composants des objets. Direction → conducteur, canon/pointage/moteur de tourelle
+→ tireur, culasse → chargeur et coupole → commandant. Les sièges restants sont
+classés selon leur ascendance caisse/tourelle et le nombre total de membres.
+
+Les accessoires d'armes secondaires sont identifiés dans le registre officiel
+`StreamingAssets/Parts` : `browningMGPort`, `mg34Port`, `50Cal`, `dshkm` et
+`crusaderMGTurret`. Leur hiérarchie détermine caisse, tourelle, coaxiale ou toit.
+La position mondiale sert à choisir le siège occupé non-conducteur le plus
+proche. La DShK Sprocket et sa référence GoH sont en 12,7 mm ; aucune référence
+native GoH 14,7 mm n'est inventée.
+Le profil de chaque arme indique aussi son type de bande, sa capacité initiale
+et sa réserve. Les réserves sont additionnées par type d'objet d'inventaire GoH.
+La transformation de la pièce fournit une base locale avant/droite/haut. Le
+convertisseur exporte la géométrie de l'arme dans cette base, puis génère des os
+de lacet et de tangage avec le viseur comme enfant afin que le modèle et le tir
+se déplacent ensemble.
+
+La capacité d'un `ammoRack` est calculée en testant chacun de ses trois axes
+comme axe longitudinal de l'obus, puis en conservant le plus grand rangement
+orthogonal entier. Les fonctions du `shellSlot` sélectionnent ensuite le suffixe
+de munition réellement disponible dans la définition du canon GoH associé.
 
 Le train de roulement procédural associe les références
 `trackInstanceInfo.{sprocketMountVuid,idlerMountVuid,rollerArrayVuid,roadwheelArrayVuid}`
@@ -101,9 +140,8 @@ Ce dernier point est important : Sprocket peut représenter une casemate avec un
 
 ## Inconnues conservées explicitement
 
-- rôle exact de chaque membre d'équipage ;
-- puissance moteur en chevaux et vitesse calculée ;
-- quantité réelle d'obus par volume de rack ;
+- fonctions exotiques d'équipage sans composant Sprocket connu ;
+- courbe de couple complète hors du régime cible et pertes mécaniques exactes ;
 - sémantique de tous les GUID d'accessoires ;
 - transformations mondiales complètes des rotations Sprocket ;
 - signe avant/arrière et facteur final vers GEM ;

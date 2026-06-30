@@ -43,6 +43,34 @@ const EXCLUDED_COMPONENT_KEYS = new Set([
   ...INTERNAL_COMPONENT_KEYS
 ]);
 
+const SECONDARY_WEAPON_PARTS = Object.freeze({
+  'c1dcc582-bb84-4c2e-ac0e-996ae0656855': {
+    kind: 'browning_30_port', caliberMm: 7.62, gohWeaponId: 'browning_m19a4_tank', mounting: 'port',
+    initialFilling: 'ammo mgun_usa belt', beltRounds: 250,
+    ammoInventoryItem: 'ammo mgun_usa belt', reserveRounds: 1500
+  },
+  'e0dadac7-3974-4638-bcb0-39a5d59619e3': {
+    kind: 'mg34_port', caliberMm: 7.92, gohWeaponId: 'mg34_tank', mounting: 'port',
+    initialFilling: 'ammo mgun_ger belt ap', beltRounds: 150,
+    ammoInventoryItem: 'ammo mgun_ger belt ap', reserveRounds: 900
+  },
+  '845303c3-4da2-42d9-9b05-d8d277c20265': {
+    kind: 'browning_50_roof', caliberMm: 12.7, gohWeaponId: 'browning_m2', mounting: 'roof',
+    initialFilling: null, beltRounds: 100,
+    ammoInventoryItem: 'ammo hmgun_usa', reserveRounds: 600
+  },
+  '01c4af63-95ac-4c94-a300-f09d68d18c07': {
+    kind: 'dshkm_roof', caliberMm: 12.7, gohWeaponId: 'dshk', mounting: 'roof',
+    initialFilling: 'hmgun_rus api', beltRounds: 50,
+    ammoInventoryItem: 'ammo hmgun_rus api', reserveRounds: 750
+  },
+  '495b387b-c687-48ed-97fd-c701f976ac30': {
+    kind: 'besa_turret', caliberMm: 7.92, gohWeaponId: 'besa', mounting: 'turret',
+    initialFilling: 'ammo mgun_ger belt mk2', beltRounds: 225,
+    ammoInventoryItem: 'ammo mgun_ger belt mk2', reserveRounds: 1350
+  }
+});
+
 function subtract(a, b) {
   return a.map((value, axis) => Number(value) - Number(b[axis]));
 }
@@ -53,6 +81,14 @@ function dot(a, b) {
 
 function toBasis(vector, axes) {
   return axes.map((axis) => dot(vector, axis));
+}
+
+function cross(left, right) {
+  return [
+    left[1] * right[2] - left[2] * right[1],
+    left[2] * right[0] - left[0] * right[2],
+    left[0] * right[1] - left[1] * right[0]
+  ];
 }
 
 function ancestry(node, nodesById) {
@@ -101,6 +137,55 @@ function roleTransform(position, normal, role, rig) {
     };
   }
   return { position, normal };
+}
+
+function secondaryWeaponPartProfile(part, role) {
+  const profile = part && SECONDARY_WEAPON_PARTS[String(part.guid)];
+  if (!profile) return null;
+  const mount = profile.mounting === 'roof'
+    ? 'roof'
+    : role === 'body' ? 'hull' : role === 'gun' ? 'coaxial' : 'turret';
+  return {
+    ...profile,
+    rigRole: role,
+    mount,
+    yawLimitsDeg: mount === 'roof' ? [-45, 45] : mount === 'coaxial' ? [-2, 2] : [-10, 10],
+    pitchLimitsDeg: mount === 'roof' ? [-10, 40] : mount === 'coaxial' ? [-2, 2] : [-8, 12]
+  };
+}
+
+function placedPartAnchor(node, nodesById, role, rig, gemScale, unityEuler = false) {
+  const worldTransform = unityEuler ? applyWorldTransformUnityEuler : applyWorldTransform;
+  const origin = worldTransform([0, 0, 0], node.objectVuid, nodesById);
+  const forwardPoint = worldTransform([0, 0, 1], node.objectVuid, nodesById);
+  const worldForward = normalize(subtract(forwardPoint, origin));
+  const bodyPosition = sprocketToGem(origin, gemScale);
+  const bodyForward = normalize([worldForward[2], worldForward[0], worldForward[1]]);
+  const transformed = roleTransform(bodyPosition, bodyForward, role, rig);
+  return {
+    worldPositionM: origin,
+    positionGem: transformed.position,
+    forwardGem: transformed.normal
+  };
+}
+
+function meshInWeaponBasis(mesh, anchor) {
+  const forward = normalize(anchor.forwardGem);
+  const referenceUp = Math.abs(forward[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
+  const right = normalize(cross(referenceUp, forward));
+  const up = normalize(cross(forward, right));
+  const axes = [forward, right, up];
+  const result = {
+    material: mesh.material,
+    vertices: mesh.vertices.map((vertex) => ({
+      position: toBasis(subtract(vertex.position, anchor.positionGem), axes),
+      normal: normalize(toBasis(vertex.normal, axes)),
+      uv: [...vertex.uv]
+    })),
+    indices: [...mesh.indices]
+  };
+  ensureGemWinding(result);
+  return { mesh: result, axes };
 }
 
 function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
@@ -161,11 +246,19 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
   const cacheDirectory = path.resolve(options.cacheDirectory || path.join('out', 'cache', 'sprocket-addressables'));
   const material = options.material || 's2g_vehicle.mtl';
   const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
+  const weaponIndexByObject = new Map(ir.scene.nodes
+    .filter((node) => {
+      const part = node.guid ? registry.byGuid.get(String(node.guid)) : null;
+      return Boolean(secondaryWeaponPartProfile(part, accessoryRigRole(node, nodesById)));
+    })
+    .sort((left, right) => Number(left.objectVuid) - Number(right.objectVuid))
+    .map((node, index) => [node.objectVuid, index + 1]));
   const meshesByRole = { body: [], turret: [], gun: [] };
   const internalMeshesByRole = { body: [], turret: [], gun: [] };
   const instances = [];
   const internalInstances = [];
   const skipped = [];
+  const secondaryWeaponAssets = [];
   const extractionCache = new Map();
 
   for (const node of ir.scene.nodes) {
@@ -185,6 +278,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     }
     const role = accessoryRigRole(node, nodesById);
     const fuelTank = (part.components || []).find((component) => component.type === 'fuelTank');
+    const secondaryWeapon = secondaryWeaponPartProfile(part, role);
     const unityEuler = Boolean(
       fuelTank &&
       Number(fuelTank.info && fuelTank.info.shape) === 1 &&
@@ -192,6 +286,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     );
     const targetMeshes = category === 'internal' ? internalMeshesByRole : meshesByRole;
     const convertedModels = [];
+    const convertedMeshes = [];
     for (const model of models) {
       try {
         let extracted = extractionCache.get(model.meshGuid);
@@ -207,7 +302,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           material,
           unityEuler
         });
-        targetMeshes[role].push(mesh);
+        if (!secondaryWeapon) targetMeshes[role].push(mesh);
+        convertedMeshes.push(mesh);
         convertedModels.push({
           fileId: model.fileId,
           objectFileId: model.objectFileId,
@@ -226,13 +322,53 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         });
       }
     }
-    if (convertedModels.length) (category === 'internal' ? internalInstances : instances).push({
+    // Fuel metadata remains useful for gameplay even when its decorative mesh
+    // cannot be extracted from the Sprocket asset bundle.
+    const weaponAnchor = secondaryWeapon
+      ? placedPartAnchor(node, nodesById, role, options.rig, gemScale, unityEuler)
+      : null;
+    if (weaponAnchor && convertedMeshes.length) {
+      const positions = convertedMeshes.flatMap((mesh) => mesh.vertices.map((vertex) => vertex.position));
+      weaponAnchor.muzzlePositionGem = positions.reduce((best, position) =>
+        dot(position, weaponAnchor.forwardGem) > dot(best, weaponAnchor.forwardGem) ? position : best,
+      positions[0]);
+    }
+    if (secondaryWeapon && weaponAnchor && convertedMeshes.length) {
+      const weaponIndex = weaponIndexByObject.get(node.objectVuid);
+      const merged = mergePartModelMeshes(convertedMeshes, material);
+      const local = meshInWeaponBasis(merged, weaponAnchor);
+      secondaryWeapon.index = weaponIndex;
+      secondaryWeapon.place = `s2g_mgun${weaponIndex}`;
+      secondaryWeapon.foresightBone = `foresight_s2g_mgun${weaponIndex}`;
+      secondaryWeapon.yawBone = `s2g_mgun${weaponIndex}_yaw`;
+      secondaryWeapon.pitchBone = `s2g_mgun${weaponIndex}_pitch`;
+      secondaryWeapon.assetFileName = `s2g_mgun${weaponIndex}.ply`;
+      secondaryWeapon.basis = local.axes;
+      secondaryWeapon.muzzlePositionLocalGem = toBasis(
+        subtract(weaponAnchor.muzzlePositionGem, weaponAnchor.positionGem),
+        local.axes
+      );
+      secondaryWeaponAssets.push({
+        fileName: secondaryWeapon.assetFileName,
+        mesh: local.mesh
+      });
+    }
+    if (convertedModels.length || fuelTank) (category === 'internal' ? internalInstances : instances).push({
       objectVuid: node.objectVuid,
       parentVuid: node.parentVuid,
       partGuid: part.guid,
       partName: part.name,
+      partTags: Array.isArray(part.tags) ? [...part.tags] : [],
       category,
       role,
+      secondaryWeapon: secondaryWeapon ? { ...secondaryWeapon, ...weaponAnchor } : null,
+      fuelTank: fuelTank ? {
+        shape: Number(fuelTank.info && fuelTank.info.shape),
+        axis: Number(fuelTank.info && fuelTank.info.axis),
+        baseDimensionsM: Array.isArray(fuelTank.info && fuelTank.info.dimensions)
+          ? fuelTank.info.dimensions.map(Number)
+          : null
+      } : null,
       modelCount: convertedModels.length,
       models: convertedModels
     });
@@ -260,6 +396,10 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       };
     }
   }
+  for (const asset of secondaryWeaponAssets) {
+    fs.writeFileSync(path.join(entityDirectory, asset.fileName), encodeEply(asset.mesh));
+    references.push(asset.fileName);
+  }
   return {
     references,
     assets,
@@ -271,6 +411,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       modelCount: instances.reduce((sum, instance) => sum + instance.modelCount, 0),
       uniquePartCount: new Set(instances.map((instance) => instance.partGuid)).size,
       instances,
+      secondaryWeaponAssetCount: secondaryWeaponAssets.length,
       internal: {
         visibility: 'attached to the default visual skeleton and naturally occluded by armor',
         intendedUse: 'open-top detail, future damage modules and optional cutaway/debug view',
@@ -299,6 +440,9 @@ module.exports = {
   ancestry,
   accessoryRigRole,
   accessoryExportCategory,
+  secondaryWeaponPartProfile,
+  placedPartAnchor,
+  meshInWeaponBasis,
   isExternalAccessoryNode,
   transformPlacedPartModelMesh,
   buildSprocketAccessoryAssets

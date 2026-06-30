@@ -425,6 +425,38 @@ sous-meshes (direction, réservoirs, anneau, pointage, tourillons et culasse)
 suivent leur bone. Les éléments sans mesh direct restent disponibles dans l'IR
 pour la génération des futurs modules de dégâts.
 
+La capacité et la consommation utilisent maintenant les trois réservoirs, la
+masse et la constante interne Sprocket. La mobilité GoH utilise aussi les
+rapports avant/arrière, le rapport final, le diamètre du barbotin, le couple et
+la surface de contact des chenilles, sans conserver les valeurs du Sherman.
+Les sièges occupés sont reliés à leurs composants pilotés pour inférer
+conducteur, tireur, chargeur, commandant et équipiers auxiliaires, puis choisir
+automatiquement le profil d'équipage GoH de un à sept membres.
+Les ports Browning .30/MG34 et les armes de toit Browning M2/DShK sont détectés
+par leur pièce Sprocket, orientés dans le squelette et attribués au membre
+non-conducteur le plus proche. L'AV-3 produit trois Browning .30 indépendantes.
+Chaque arme secondaire exporte désormais son propre mesh et deux axes animés ;
+les petits ports utilisent `±10°` en direction et `-8°/+12°` en hauteur.
+Les casiers de munitions produisent maintenant une capacité automatique par
+rangement orthogonal. L'AV-3 reçoit 108 obus AP GoH issus de ses deux racks
+Sprocket (84 et 24 coups), sans stock hérité du Sherman.
+Le générateur jouable résout maintenant directement le canon dans l'index GoH ;
+les profils de proxy vanilla ne limitent plus les calibres acceptés. Un audit
+de 564 blueprints de véhicule en classe 236 comme prêts, 3 comme partiels et
+325 comme bloqués. Les bloqueurs dominants sont l'absence d'équipage (233), les
+configurations multi-canons indépendantes (49), l'absence de rack calculable (61) et les
+anciens formats Sprocket non pris en charge (37).
+
+Le premier profil multi-canon partagé est validé statiquement avec le M6A1 :
+les 76 et 37 mm partagent l'anneau et le bone d'élévation, mais possèdent des
+postes `gun`/`gun2`, des viseurs et des inventaires séparés. Les architectures
+à plusieurs anneaux restent réservées au futur rig multi-tourelles.
+
+La peinture principale est maintenant livrée comme PNG éditable et TGA runtime.
+Les objets `decal` sont convertis en plans texturés hiérarchiques avec alpha ;
+les fichiers d'emblème restent séparés pour modification. Le M6A1 résout 25
+instances et 6 images uniques, tandis que l'AV-3 ne contient aucun décal placé.
+
 ### Jalon 7 — Conversion gameplay complète
 
 - blindage par zones à partir des faces et normales ;

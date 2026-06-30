@@ -20,9 +20,15 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
   if (!mesh.vertices.length || !mesh.indices.length) return null;
   if (options.rig) bodyMeshToGunLocal(mesh, options.rig);
   const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
-  const firstMuzzle = statistics.muzzles && statistics.muzzles[0];
+  const muzzles = (statistics.muzzles || []).map((muzzle, index) => ({
+    index: index + 1,
+    objectVuid: muzzle.objectVuid,
+    foresightBone: `foresight${index + 1}`,
+    positionGem: bodyPointToGunLocal(muzzle.positionGem, options.rig)
+  }));
+  const firstMuzzle = muzzles[0];
   const muzzlePositionGem = firstMuzzle
-    ? bodyPointToGunLocal(firstMuzzle.positionGem, options.rig)
+    ? firstMuzzle.positionGem
     : [
         bounds.max[0],
         (bounds.min[1] + bounds.max[1]) / 2,
@@ -64,11 +70,12 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
       recoilBoneReady: Boolean(options.rig),
       muzzleBoneReady: Boolean(options.rig),
       bounds,
+      ...statistics,
       muzzlePositionGem,
+      muzzles,
       hullLiftGem,
       vertexCount: mesh.vertices.length,
       triangleCount: mesh.indices.length / 3,
-      ...statistics,
       weapons: weaponMetadata
     }
   };

@@ -12,6 +12,7 @@ const {
 } = require('../geometry');
 const { validateSourceDocument } = require('../../validation/source');
 const { classifyVehicle } = require('../../balance/classifier');
+const { applyWorldTransform } = require('../../geometry/coordinate-system');
 
 function componentEntries(document, type) {
   return (document.blueprints || []).filter((entry) => entry && entry.type === type);
@@ -57,6 +58,7 @@ const SCENE_TAGS = [
   'cannon',
   'crewSeat',
   'ammoRack',
+  'fuelTank',
   'track',
   'trackBelt',
   'wheel',
@@ -308,7 +310,94 @@ function extractWeapons(document, graph, diagnostics) {
   return weapons;
 }
 
-function extractCrew(document, graph, diagnostics) {
+const CREW_ROLE_COMPONENTS = [
+  { role: 'driver', keys: ['powertrainSteering', 'steering', 'driverControls'] },
+  { role: 'loader', keys: ['breech', 'loader', 'ammoFeed'] },
+  { role: 'commander', keys: ['cupola', 'commanderControls'] },
+  { role: 'radio_hull_gunner', keys: ['radio', 'hullMachineGun', 'machineGun'] },
+  { role: 'gunner', keys: ['cannon', 'layingDrive', 'motor', 'trunnions', 'turretRing'] }
+];
+
+function operatedComponentIndex(document) {
+  const ignored = new Set(['guid', 'vuid', 'pvuid', 'flags', 'transform']);
+  const index = new Map();
+  for (const object of document.objects || []) {
+    for (const [key, value] of Object.entries(object || {})) {
+      if (ignored.has(key) || key.endsWith('BlueprintVuid') || !Number.isFinite(Number(value))) continue;
+      const id = asInteger(value);
+      if (id === null || id < 0) continue;
+      if (!index.has(id)) index.set(id, []);
+      index.get(id).push({ component: key, objectVuid: asInteger(object.vuid) });
+    }
+  }
+  return index;
+}
+
+function seatIsInTurret(graph, seat) {
+  const object = graph.getObject(seat.objectVuid);
+  return graph.ancestors(object && object.vuid, true).some((ancestor) =>
+    ['turretRing', 'cannon', 'layingDrive', 'trunnions'].some((key) =>
+      Object.prototype.hasOwnProperty.call(ancestor || {}, key)
+    )
+  );
+}
+
+function assignCrewRoles(seats, graph, behaviourIndex) {
+  for (const seat of seats) {
+    const references = seat.operatedBehaviours.flatMap((id) => behaviourIndex.get(asInteger(id)) || []);
+    seat.operatedComponents = [...new Set(references.map((reference) => reference.component))];
+    seat.inTurret = seatIsInTurret(graph, seat);
+    const explicit = CREW_ROLE_COMPONENTS.find((candidate) =>
+      candidate.keys.some((key) => seat.operatedComponents.includes(key))
+    );
+    if (explicit) {
+      seat.role = explicit.role;
+      seat.roleSource = `operated_behaviour:${seat.operatedComponents
+        .filter((key) => explicit.keys.includes(key)).join('+')}`;
+    }
+  }
+
+  const occupied = seats.filter((seat) => seat.occupied);
+  const assigned = (role) => occupied.some((seat) => seat.role === role);
+  const unassigned = () => occupied.filter((seat) => seat.role === 'unassigned');
+  const choose = (role, predicate, sorter, source) => {
+    if (assigned(role)) return;
+    const candidates = unassigned().filter(predicate);
+    const seat = candidates.sort(sorter)[0];
+    if (!seat) return;
+    seat.role = role;
+    seat.roleSource = source;
+  };
+  const frontFirst = (left, right) =>
+    Number(right.transform.positionM[2] || 0) - Number(left.transform.positionM[2] || 0);
+  choose('driver', (seat) => !seat.inTurret, frontFirst, 'hierarchy_fallback:hull_front');
+  choose('driver', () => true, frontFirst, 'count_fallback:vehicle_controls');
+  if (occupied.length >= 2) {
+    choose('gunner', (seat) => seat.inTurret, frontFirst, 'hierarchy_fallback:turret');
+    choose('gunner', () => true, frontFirst, 'count_fallback:primary_weapon');
+  }
+  if (occupied.length >= 3) {
+    choose('loader', (seat) => seat.inTurret, frontFirst, 'hierarchy_fallback:turret');
+    choose('loader', () => true, frontFirst, 'count_fallback:primary_weapon');
+  }
+  if (occupied.length >= 4) {
+    choose('commander', (seat) => seat.inTurret, frontFirst, 'hierarchy_fallback:turret');
+    choose('commander', () => true, frontFirst, 'count_fallback:senior_crew');
+  }
+  for (const seat of unassigned()) {
+    seat.role = seat.inTurret ? 'assistant_loader' : 'radio_hull_gunner';
+    seat.roleSource = seat.inTurret
+      ? 'remaining_seat_fallback:turret'
+      : 'remaining_seat_fallback:hull';
+  }
+  for (const seat of seats.filter((seat) => !seat.occupied)) {
+    seat.role = 'empty';
+    seat.roleSource = 'source_unoccupied';
+  }
+  return seats;
+}
+
+function extractCrew(document, graph, diagnostics, scene) {
   const seats = [];
   for (const object of document.objects || []) {
     if (!Object.prototype.hasOwnProperty.call(object, 'seatBlueprintVuid')) continue;
@@ -325,16 +414,49 @@ function extractCrew(document, graph, diagnostics) {
         ? seat.operatedBehaviours
         : [],
       role: 'unassigned',
+      roleSource: null,
+      operatedComponents: [],
+      inTurret: false,
       transform: normalizeTransform(object.transform)
     });
   }
   if (!seats.length) {
     diagnostics.push(warning('SPROCKET_CREW_MISSING', 'No crew seats were found.'));
   }
+  assignCrewRoles(seats, graph, operatedComponentIndex(document));
+  const nodesById = new Map((scene && scene.nodes || []).map((node) => [node.objectVuid, node]));
+  for (const seat of seats) {
+    seat.worldPositionM = applyWorldTransform([0, 0, 0], seat.objectVuid, nodesById);
+  }
+  const occupied = seats.filter((seat) => seat.occupied);
+  const roleCounts = occupied.reduce((counts, seat) => {
+    counts[seat.role] = (counts[seat.role] || 0) + 1;
+    return counts;
+  }, {});
   return {
     seats,
-    occupiedSeatCount: seats.filter((seat) => seat.occupied).length
+    occupiedSeatCount: occupied.length,
+    roleCounts,
+    roleInference: {
+      method: 'operated behaviour component, hierarchy and occupied-seat fallback',
+      unresolvedOccupiedSeatCount: occupied.filter((seat) => seat.role === 'unassigned').length
+    }
   };
+}
+
+function orthogonalRackCapacity(dimensionsMm, caliberMm, shellLengthMm) {
+  const dimensions = ['x', 'y', 'z'].map((axis) => Number(dimensionsMm && dimensionsMm[axis]));
+  const diameter = Number(caliberMm);
+  const length = Number(shellLengthMm);
+  if (!dimensions.every((value) => Number.isFinite(value) && value > 0) ||
+      !Number.isFinite(diameter) || diameter <= 0 ||
+      !Number.isFinite(length) || length <= 0) return 0;
+  return Math.max(...dimensions.map((axisLength, lengthAxis) => {
+    const crossAxes = dimensions.filter((_, axis) => axis !== lengthAxis);
+    return Math.floor(axisLength / length) *
+      Math.floor(crossAxes[0] / diameter) *
+      Math.floor(crossAxes[1] / diameter);
+  }));
 }
 
 function extractAmmunition(document, graph) {
@@ -343,22 +465,77 @@ function extractAmmunition(document, graph) {
     if (!Object.prototype.hasOwnProperty.call(object, 'ammoRackBlueprintVuid')) continue;
     const entry = graph.getBlueprint(object.ammoRackBlueprintVuid);
     const rack = dataOf(entry);
+    const dimensionsMm = {
+      x: finiteNumber(rack.x),
+      y: finiteNumber(rack.y),
+      z: finiteNumber(rack.z)
+    };
+    const shell = extractShell(graph, rack.shellID);
     racks.push({
       objectVuid: asInteger(object.vuid),
       parentVuid: asInteger(object.pvuid),
       blueprintId: entry ? asInteger(entry.id) : null,
       caliberMm: finiteNumber(rack.diameter),
       shellLengthMm: finiteNumber(rack.length),
-      dimensionsMm: {
-        x: finiteNumber(rack.x),
-        y: finiteNumber(rack.y),
-        z: finiteNumber(rack.z)
-      },
+      dimensionsMm,
+      shellTypeGuid: rack.shellTypeGuid || null,
       shellBlueprintId: asInteger(rack.shellID),
+      shell,
+      roundCapacity: orthogonalRackCapacity(
+        dimensionsMm,
+        finiteNumber(rack.diameter),
+        finiteNumber(rack.length)
+      ),
       transform: normalizeTransform(object.transform)
     });
   }
-  return { racks, totalRackCount: racks.length };
+  return {
+    racks,
+    totalRackCount: racks.length,
+    totalRoundCapacity: racks.reduce((sum, rack) => sum + rack.roundCapacity, 0),
+    capacityMethod: 'maximum orthogonal cylinder packing across the three rack axes'
+  };
+}
+
+function extractAppearance(document, graph) {
+  const paintJobs = componentEntries(document, 'paintJob').map((entry) => {
+    const paint = dataOf(entry);
+    return {
+      blueprintId: asInteger(entry.id),
+      name: paint.name || null,
+      colourMapUrl: paint.colourMapUrl || null,
+      scale: finiteNumber(paint.scale),
+      roughness: finiteNumber(paint.roughness),
+      metallic: finiteNumber(paint.metallic),
+      tint: [finiteNumber(paint.r), finiteNumber(paint.g), finiteNumber(paint.b)],
+      saturation: finiteNumber(paint.saturation),
+      condition: finiteNumber(paint.condition),
+      grime: finiteNumber(paint.grime)
+    };
+  });
+  const decals = [];
+  for (const object of document.objects || []) {
+    if (!Object.prototype.hasOwnProperty.call(object, 'decalBlueprintVuid')) continue;
+    const decalEntry = graph.getBlueprint(object.decalBlueprintVuid);
+    const projectionEntry = graph.getBlueprint(object.decalProjectionBlueprintVuid);
+    const decal = dataOf(decalEntry);
+    const projection = dataOf(projectionEntry);
+    decals.push({
+      objectVuid: asInteger(object.vuid),
+      parentVuid: asInteger(object.pvuid),
+      blueprintId: decalEntry ? asInteger(decalEntry.id) : null,
+      projectionBlueprintId: projectionEntry ? asInteger(projectionEntry.id) : null,
+      imageUrl: decal.imageURL || null,
+      dimensionsMm: {
+        x: finiteNumber(projection.x),
+        y: finiteNumber(projection.y),
+        z: finiteNumber(projection.z)
+      },
+      flags: asInteger(projection.flags),
+      transform: normalizeTransform(object.transform)
+    });
+  }
+  return { paintJobs, decals };
 }
 
 function blueprintDataById(document, id) {
@@ -454,7 +631,28 @@ function extractRunningGear(document) {
 function extractMobility(document) {
   const engine = dataOf(firstComponent(document, 'engine'));
   const transmission = dataOf(firstComponent(document, 'transmission'));
+  const transmissionInstanceCount = Math.max(1, (document.objects || [])
+    .filter((object) => Object.prototype.hasOwnProperty.call(object, 'transmission'))
+    .length);
   const suspension = dataOf(firstComponent(document, 'suspension'));
+  const fuelTankBlueprints = new Map(componentEntries(document, 'fuelTank').map((entry) => [
+    asInteger(entry.id),
+    dataOf(entry)
+  ]));
+  const fuelTanks = (document.objects || [])
+    .filter((object) => Object.prototype.hasOwnProperty.call(object, 'fuelTank'))
+    .map((object) => {
+      const blueprintId = asInteger(object.fuelTankBlueprintVuid);
+      const tank = fuelTankBlueprints.get(blueprintId) || {};
+      return {
+        objectVuid: asInteger(object.vuid),
+        blueprintId,
+        partGuid: object.guid || null,
+        transformScale: normalizeTransform(object.transform).scale,
+        blueprintScale: [mmToM(tank.x), mmToM(tank.y), mmToM(tank.z)],
+        shape: null
+      };
+    });
   const tracks = componentEntries(document, 'track').map((entry) => {
     const track = dataOf(entry);
     return {
@@ -492,11 +690,13 @@ function extractMobility(document) {
     } : null,
     transmission: Object.keys(transmission).length ? {
       type: transmission.meshType || null,
+      instanceCount: transmissionInstanceCount,
       finalDriveRatio: finiteNumber(transmission.finalDriveRatio),
       forwardRatios: numberArray(transmission.d),
       reverseRatios: numberArray(transmission.r),
       maxInputTorque: finiteNumber(transmission.maxInputTorque)
     } : null,
+    fuelTanks,
     tracks,
     trackBelts,
     suspension: Object.keys(suspension).length ? {
@@ -559,8 +759,9 @@ function convertV2(document, sourcePath) {
   ir.scene = extractScene(document);
   ir.structures = extractStructures(document, graph, diagnostics);
   ir.weapons = extractWeapons(document, graph, diagnostics);
-  ir.crew = extractCrew(document, graph, diagnostics);
+  ir.crew = extractCrew(document, graph, diagnostics, ir.scene);
   ir.ammunition = extractAmmunition(document, graph);
+  ir.appearance = extractAppearance(document, graph);
   ir.mobility = extractMobility(document);
   ir.economy.sprocketCost = finiteNumber(header.cost);
   ir.statistics = {
@@ -598,4 +799,4 @@ function convertV2(document, sourcePath) {
   return ir;
 }
 
-module.exports = { convertV2 };
+module.exports = { convertV2, orthogonalRackCapacity };

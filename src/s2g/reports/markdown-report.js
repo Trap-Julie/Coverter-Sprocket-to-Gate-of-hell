@@ -60,14 +60,14 @@ function renderMarkdownReport(ir) {
   if (!ir.crew.seats.length) {
     lines.push('Aucun siège détecté.', '');
   } else {
-    lines.push('| Objet | Parent | Occupé | Rôle | Position locale Sprocket |', '|---:|---:|---|---|---|');
+    lines.push('| Objet | Parent | Occupé | Rôle | Source | Composants pilotés | Position locale Sprocket |', '|---:|---:|---|---|---|---|---|');
     for (const seat of ir.crew.seats) {
       const position = seat.transform.positionM
         .map((value) => displayNumber(value, 3))
         .join(', ');
-      lines.push(`| ${seat.objectVuid} | ${seat.parentVuid} | ${seat.occupied ? 'oui' : 'non'} | ${seat.role} | ${position} |`);
+      lines.push(`| ${seat.objectVuid} | ${seat.parentVuid} | ${seat.occupied ? 'oui' : 'non'} | ${seat.role} | ${escapeCell(seat.roleSource)} | ${escapeCell((seat.operatedComponents || []).join(', '))} | ${position} |`);
     }
-    lines.push('', '> Les rôles restent volontairement `unassigned` au jalon 1 ; leur inférence sera validée avec les contrôles et la proximité des armes.', '');
+    lines.push('', `> Rôles déduits par : ${ir.crew.roleInference && ir.crew.roleInference.method || 'fallback par nombre de sièges'}.`, '');
   }
 
   lines.push('## Mobilité source', '');
@@ -80,18 +80,18 @@ function renderMarkdownReport(ir) {
   lines.push(`| Rapports avant/arrière | ${transmission ? `${transmission.forwardRatios.length}/${transmission.reverseRatios.length}` : 'inconnus'} |`);
   lines.push(`| Séparation des chenilles | ${ir.mobility.tracks.length ? displayNumber(ir.mobility.tracks[0].separationM, 3, ' m') : 'inconnue'} |`);
   lines.push(`| Largeur de chenille | ${ir.mobility.trackBelts.length ? displayNumber(ir.mobility.trackBelts[0].widthM, 3, ' m') : 'inconnue'} |`);
-  lines.push('', '> La puissance et la vitesse GoH ne sont pas encore dérivées : les données moteur brutes sont conservées sans inventer d’unités.', '');
+  lines.push('', '> Le générateur jouable combine ces données avec le barbotin, la masse et la surface de contact pour produire la puissance, les vitesses et le comportement terrain GoH.', '');
 
   lines.push('## Munitions', '');
   if (!ir.ammunition.racks.length) {
     lines.push('Aucun rack détecté.', '');
   } else {
-    lines.push('| Objet | Parent | Calibre | Longueur obus | Dimensions du rack |', '|---:|---:|---:|---:|---|');
+    lines.push('| Objet | Parent | Calibre | Longueur obus | Dimensions du rack | Capacité |', '|---:|---:|---:|---:|---|---:|');
     for (const rack of ir.ammunition.racks) {
       const size = [rack.dimensionsMm.x, rack.dimensionsMm.y, rack.dimensionsMm.z]
         .map((value) => displayNumber(value, 0))
         .join(' × ');
-      lines.push(`| ${rack.objectVuid} | ${rack.parentVuid} | ${displayNumber(rack.caliberMm, 0, ' mm')} | ${displayNumber(rack.shellLengthMm, 0, ' mm')} | ${size} mm |`);
+      lines.push(`| ${rack.objectVuid} | ${rack.parentVuid} | ${displayNumber(rack.caliberMm, 0, ' mm')} | ${displayNumber(rack.shellLengthMm, 0, ' mm')} | ${size} mm | ${displayNumber(rack.roundCapacity, 0, ' coups')} |`);
     }
     lines.push('');
   }

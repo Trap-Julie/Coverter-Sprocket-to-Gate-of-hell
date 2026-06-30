@@ -3,11 +3,32 @@
 Projet de conversion d'un blueprint de véhicule **Sprocket** en mod jouable pour
 **Call to Arms: Gates of Hell - Ostfront**.
 
-État actuel : **jalons 0 à 5 implémentés et jalon 6 en cours**. Le projet lit les blueprints
+État actuel : **jalons 0 à 6 implémentés et jalon 7 en cours**. Le projet lit les blueprints
 Sprocket 2.x, construit un `Vehicle IR`, indexe les armes GoH installées, choisit
 une référence compatible et génère un mod proxy validé dans un dossier de
 staging. Il exporte aussi les structures blindées et les pivots en glTF 2.0.
 L'installation dans GoH reste une commande explicite.
+
+Le pipeline jouable natif ne dépend plus d'un profil de véhicule proxy par
+calibre. Il sélectionne directement le meilleur canon dans l'index GoH et
+conserve le proxy uniquement comme ancien outil de contrôle. La commande
+`audit-library` analyse tous les dossiers `Blueprints/Vehicles` avant
+conversion. Sur la bibliothèque locale actuelle : 564 véhicules analysés,
+236 prêts, 3 partiels et 325 bloqués avec une raison exploitable.
+
+Les canons partageant le même anneau et le même bone de pointage sont désormais
+convertis ensemble. Chaque tube reçoit un poste GoH, un viseur et un stock
+distincts. Le contrôle M6A1 génère un `76mm_m1a1` avec 96 obus et un
+`37mm_kwk38t` avec 300 obus. Les montages indépendants, comme le 75 mm de caisse
+et le 37 mm de tourelle du M3 Lee, restent explicitement bloqués jusqu'au rig
+multi-tourelles.
+
+Les peintures Sprocket ne sont plus remplacées par la texture du M24. Le PNG
+source est copié dans `textures/editable`, puis converti en TGA 32 bits dans
+`textures/runtime` pour GoH. Les décals et emblèmes sont exportés comme meshes
+projetés attachés au bon bone ; chaque image conserve également son PNG
+éditable. L'AV-3 exporte son camouflage `Bundfarbenanstrich_2.png`. Le contrôle
+M6A1 exporte 25 décals utilisant 6 images uniques, sans ressource non résolue.
 
 ## Environnement analysé
 
@@ -149,7 +170,7 @@ position et sa rotation restent hiérarchiques, mais ses dimensions Sprocket ne
 sont plus divisées par deux. Elle recouvre donc correctement l'ouverture autour
 du tube.
 
-Le profil `sprocketnative23` conserve exactement la pose validée tout en séparant
+Le profil `sprocketnative24` conserve exactement la pose validée tout en séparant
 les 1 312 sommets de plaques entre `body.ply`, `turret.ply` et
 `gun_mount.ply`. Le pivot de tourelle vient du `turretRing`; le pivot
 d'élévation vient des `trunnions`, avec les limites Sprocket `-13° / +21,3°`.
@@ -161,12 +182,63 @@ et `mantlet`, ce qui permet de neutraliser la tourelle sans assimiler ses dégâ
 `generate-playable` produit une entité séparée
 `s2g_av_3_f_1939_native_playable`. Elle raccorde le rig natif au `75mm_m3`
 sélectionné par le matching, crée cinq places d'équipage, applique la masse et
-la puissance du proxy équilibré, et génère des volumes de caisse, tourelle,
+la puissance dérivée du moteur Sprocket, et génère des volumes de caisse, tourelle,
 mantelet, chenilles, tube et culasse. Les 351 faces blindées deviennent 351
 polyèdres EVLM fermés, convexes et indépendants (`5` à `80 mm`). Des volumes
 internes couvrent aussi le moteur, la transmission, les munitions et les
 réservoirs. Le proxy Sherman et le visuel de
 contrôle restent disponibles comme solutions de repli.
+
+Le carburant est calculé depuis le blueprint : chaque réservoir reprend la
+forme et les dimensions de sa pièce Sprocket ainsi que l'échelle de son
+instance. La consommation utilise la constante interne Sprocket
+`FuelPerKilogramPerMetre` et la masse du véhicule ; la capacité et l'autonomie
+sont ensuite écrites dans `mobility_tank`. Pour l'AV-3 actuel : `168,828 L`,
+`1,476 L/km` et `114,411 km`.
+
+La mobilité n'hérite plus des valeurs du Sherman. Les rapports avant/arrière,
+le rapport final, le régime maximal et le diamètre du barbotin donnent
+`31,450 km/h` en marche avant et `7,863 km/h` en marche arrière. Le couple,
+le coefficient de couple et le régime donnent `295,9 ch` (`14,46 ch/t`). La
+surface de contact des chenilles donne `5,03 t/m²`, un coefficient terrain
+GoH de `5,738` et une rotation estimée à `29,059°/s`.
+
+Les rôles d'équipage viennent des `operatedBehaviours` des sièges Sprocket. Sur
+l'AV-3, le convertisseur identifie automatiquement conducteur, tireur, chargeur,
+commandant et radio-mitrailleur de caisse, puis les associe respectivement aux
+places GoH `driver`, `gunner`, `charger`, `commander` et `gunner3`. Les véhicules
+de un à sept membres choisissent automatiquement le profil d'équipage natif le
+plus proche.
+
+Les dimensions de chaque casier, le calibre et la longueur de l'obus servent à
+calculer automatiquement sa capacité selon la meilleure des trois orientations
+orthogonales. Les fonctions du projectile Sprocket (`AP`, `HE`, `HEAT`) sont
+ensuite associées aux munitions disponibles du canon GoH choisi. Sur l'AV-3,
+les deux casiers donnent `84 + 24 = 108` obus AP de 75 mm ; le canon démarre
+avec `ammo bulletusa_75x350 ap` chargé et les 108 coups dans l'inventaire.
+
+Les pièces de mitrailleuse Sprocket sont reconnues par GUID : Browning .30 et
+MG34 pour les ports caisse/tourelle, Browning M2 .50 et DShK 12,7 mm pour le
+toit. Chaque arme reçoit un point de tir orienté selon la transformation exacte
+de la pièce et le membre d'équipage non-conducteur le plus proche. L'AV-3 actuel
+génère trois `browning_m19a4_tank` : le radio-mitrailleur utilise celle de
+caisse, le chargeur et le commandant utilisent les deux ports latéraux de
+tourelle.
+Chaque Browning reçoit une bande initiale de 250 coups et 1 500 cartouches de
+réserve ; les réserves identiques sont regroupées dans l'inventaire du véhicule.
+Le modèle 3D de chaque mitrailleuse est maintenant isolé sur deux os animés.
+Les ports de caisse et de tourelle disposent d'un mouvement léger de `-10° / +10°`
+en direction et de `-8° / +12°` en hauteur ; les armes de toit conservent un
+débattement plus large. Le viseur et le point de tir suivent ces deux axes.
+
+Chaque plaque générée déclare explicitement son composant GoH (`body`, `turret`
+ou `mantlet`) : les pénétrations déclenchent donc les dégâts et probabilités de
+perte d'équipage natives. Les variantes de destruction `_x` et `_xx`, l'os
+racine `basis` et les points `FXfire*`/`FXsmoke*` sont générés automatiquement.
+Le panneau de dégâts Sherman est installé sous les identifiants jouable, visuel,
+proxy et détruits afin de rester disponible après les changements de squelette.
+Les 85 ressources sont livrées à la fois comme fichiers libres et dans
+`resource/interface/s2g_vehicle_view.pak`, comme les scènes d'interface natives.
 
 Les 20 roues utilisent maintenant des bones GoH `revolute`, l'axe transversal
 standard et leur rayon Sprocket. Les chenilles sont exposées sous `trackl` et

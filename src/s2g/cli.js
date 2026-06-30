@@ -15,6 +15,7 @@ const { calibrateHumanScale } = require('./geometry/human-scale');
 const { generateMeshSpike, validateMeshSpike } = require('./goh/mesh-spike');
 const { generateVehicleVisual, validateVehicleVisual } = require('./goh/vehicle-visual');
 const { generatePlayableVehicle, validatePlayableVehicle } = require('./goh/playable-vehicle');
+const { auditLibrary, markdownAudit } = require('./audit/library-audit');
 const {
   generateProxyMod,
   validateProxyModDirectory,
@@ -23,11 +24,12 @@ const {
 
 function printUsage() {
   process.stdout.write([
-    'Sprocket to Gates of Hell Converter — jalon 5 (mesh Sprocket EPLY)',
+    'Sprocket to Gates of Hell Converter — jalon 7 (conversion native généralisée)',
     '',
     'Usage:',
     '  node src/s2g/cli.js inspect <vehicle.blueprint> [--output <directory>]',
     '  node src/s2g/cli.js validate-source <vehicle.blueprint> [--json]',
+    '  node src/s2g/cli.js audit-library <factions-directory> [--goh <goh-install>] [--output <directory>]',
     '  node src/s2g/cli.js index-goh <goh-install> [--output <index.json>]',
     '  node src/s2g/cli.js match-gun <vehicle.blueprint> --goh <goh-install> [--output <directory>] [--limit <n>]',
     '  node src/s2g/cli.js export-gltf <vehicle.blueprint> [--output <directory>]',
@@ -45,6 +47,7 @@ function printUsage() {
     'Commands:',
     '  inspect          Generate vehicle.json and analysis.md.',
     '  validate-source  Validate and summarize a Sprocket blueprint.',
+    '  audit-library    Audit every vehicle blueprint before automatic conversion.',
     '  index-goh        Index installed GoH gun and shell definitions.',
     '  match-gun        Compare Sprocket guns with installed GoH references.',
     '  export-gltf      Export plate structures and pivot hierarchy as glTF 2.0.',
@@ -176,6 +179,29 @@ function validateSource(source, options) {
   }
   if (summary.error > 0) process.exitCode = 2;
   return ir;
+}
+
+function auditLibraryCommand(root, options) {
+  const reference = options.goh
+    ? loadOrBuildReferenceIndex(options.goh, path.resolve(path.join('out', 'cache', 'goh-reference-index.json'))).index
+    : null;
+  const report = auditLibrary(root, reference);
+  const outputDirectory = path.resolve(options.output || path.join('out', 'library-audit'));
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  const jsonPath = path.join(outputDirectory, 'audit.json');
+  const markdownPath = path.join(outputDirectory, 'audit.md');
+  fs.writeFileSync(jsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(markdownPath, markdownAudit(report), 'utf8');
+  process.stdout.write([
+    `Véhicules audités : ${report.statistics.vehicleCount}`,
+    `Prêts : ${report.statistics.byStatus.ready}`,
+    `Partiels : ${report.statistics.byStatus.partial}`,
+    `Bloqués : ${report.statistics.byStatus.blocked}`,
+    `JSON : ${jsonPath}`,
+    `Rapport : ${markdownPath}`,
+    ''
+  ].join('\n'));
+  return report;
 }
 
 function indexGoh(gohInstall, options) {
@@ -325,7 +351,10 @@ function validateVehicleVisualCommand(modRoot) {
 function generatePlayableCommand(source, options) {
   const ir = analyzeBlueprint(source);
   const modRoot = path.resolve(options.output || path.join('out', 'mods', 'sprocket_to_goh'));
-  const result = generatePlayableVehicle(ir, modRoot, { gohInstall: options.goh });
+  const referenceIndex = options.goh
+    ? loadOrBuildReferenceIndex(options.goh, path.resolve(path.join('out', 'cache', 'goh-reference-index.json'))).index
+    : null;
+  const result = generatePlayableVehicle(ir, modRoot, { gohInstall: options.goh, referenceIndex });
   process.stdout.write([
     `Entité jouable : ${result.manifest.entityId}`,
     `Modèle natif : ${result.manifest.visual.entityId}`,
@@ -438,6 +467,7 @@ function main(argv = process.argv.slice(2)) {
   try {
     if (command === 'inspect') inspect(source, parsed.options);
     else if (command === 'validate-source') validateSource(source, parsed.options);
+    else if (command === 'audit-library') auditLibraryCommand(source, parsed.options);
     else if (command === 'index-goh') indexGoh(source, parsed.options);
     else if (command === 'match-gun') matchGunCommand(source, parsed.options);
     else if (command === 'export-gltf') exportGltfCommand(source, parsed.options);
@@ -468,6 +498,7 @@ if (require.main === module) main();
 module.exports = {
   inspect,
   validateSource,
+  auditLibraryCommand,
   indexGoh,
   matchGunCommand,
   exportGltfCommand,

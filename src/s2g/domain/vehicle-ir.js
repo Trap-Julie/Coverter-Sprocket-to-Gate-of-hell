@@ -1,6 +1,6 @@
 'use strict';
 
-const IR_SCHEMA_VERSION = '0.2.0';
+const IR_SCHEMA_VERSION = '0.3.0';
 
 function createVehicleIR(source) {
   return {
@@ -34,13 +34,20 @@ function createVehicleIR(source) {
       racks: [],
       totalRackCount: 0
     },
+    appearance: {
+      paintJobs: [],
+      decals: []
+    },
     crew: {
       seats: [],
-      occupiedSeatCount: 0
+      occupiedSeatCount: 0,
+      roleCounts: {},
+      roleInference: null
     },
     mobility: {
       engine: null,
       transmission: null,
+      fuelTanks: [],
       tracks: [],
       trackBelts: [],
       suspension: null,

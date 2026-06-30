@@ -6,13 +6,14 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { analyzeBlueprint } = require('../src/s2g/sprocket');
-const { convertV2 } = require('../src/s2g/sprocket/adapters/v2');
+const { convertV2, orthogonalRackCapacity } = require('../src/s2g/sprocket/adapters/v2');
 const { validateSourceDocument } = require('../src/s2g/validation/source');
 const { summarizeMesh } = require('../src/s2g/sprocket/geometry');
 const { PakArchive } = require('../src/s2g/goh/pak-reader');
 const { parseSdl, groups, groupName, namedArguments } = require('../src/s2g/goh/sdl-parser');
 const { parseGunDefinition } = require('../src/s2g/goh/reference-index');
 const { matchGun } = require('../src/s2g/balance/gun-matcher');
+const { vehicleBlueprintFiles, auditLibrary, markdownAudit } = require('../src/s2g/audit/library-audit');
 const {
   eulerDegreesToQuaternion,
   eulerDegreesToUnityQuaternion,
@@ -38,7 +39,13 @@ const {
   readEplyBounds,
   defaultHumanCalibration
 } = require('../src/s2g/geometry/human-scale');
-const { generateVehicleVisual, validateVehicleVisual, visualModel } = require('../src/s2g/goh/vehicle-visual');
+const {
+  generateVehicleVisual,
+  validateVehicleVisual,
+  visualModel,
+  damageEffectsFragment,
+  secondaryWeaponForesightFragment
+} = require('../src/s2g/goh/vehicle-visual');
 const { expandedArrayPositions } = require('../src/s2g/geometry/procedural-parts');
 const { parseObj, ensureGemWinding } = require('../src/s2g/geometry/obj-mesh');
 const {
@@ -56,6 +63,7 @@ const {
 const { readCatalogObject } = require('../src/s2g/sprocket/addressables-catalog');
 const { parsePartJson } = require('../src/s2g/sprocket/part-registry');
 const { buildSprocketWeaponAssets } = require('../src/s2g/geometry/sprocket-weapons');
+const { decodePng, encodeTga } = require('../src/s2g/geometry/raster');
 const {
   resolvePrimaryTurretRig,
   splitMeshForPrimaryRig
@@ -68,7 +76,8 @@ const {
   accessoryRigRole,
   accessoryExportCategory,
   isExternalAccessoryNode,
-  transformPlacedPartModelMesh
+  transformPlacedPartModelMesh,
+  secondaryWeaponPartProfile
 } = require('../src/s2g/geometry/sprocket-accessories');
 const {
   extractBraceBlock,
@@ -81,7 +90,23 @@ const { patchProxyDefinition, requireModFolderName } = require('../src/s2g/goh/p
 const {
   generatePlayableVehicle,
   validatePlayableVehicle,
-  generateShermanDamageInterface
+  generateShermanDamageInterface,
+  resolvePlayableGun,
+  resolvePlayableGuns,
+  sharedMountCannonProfile,
+  sprocketFuelProfile,
+  gearedSpeedKph,
+  sprocketMobilityProfile,
+  crewTemplateForRoles,
+  sprocketCrewProfile,
+  sprocketSecondaryWeaponProfile,
+  secondaryWeaponDefinition,
+  secondaryAmmoInventory,
+  secondaryWeaponControllerDefinition,
+  selectGohAmmoType,
+  sprocketMainAmmunitionProfile,
+  vehicleAmmoInventory,
+  cannonWeaponDefinition
 } = require('../src/s2g/goh/playable-vehicle');
 
 const root = path.resolve(__dirname, '..');
@@ -140,7 +165,7 @@ function writeStoredZip(filePath, name, content) {
 
 test('extracts normalized vehicle data', () => {
   const ir = analyzeBlueprint(fixture);
-  assert.strictEqual(ir.schemaVersion, '0.2.0');
+  assert.strictEqual(ir.schemaVersion, '0.3.0');
   assert.strictEqual(ir.identity.name, 'Fixture Medium');
   assert.strictEqual(ir.physical.massKg, 20500);
   assert.strictEqual(ir.physical.dimensionsM.length, 6);
@@ -156,10 +181,115 @@ test('extracts normalized vehicle data', () => {
   assert.strictEqual(ir.weapons[0].layingDrive.elevationDeg.min, -8);
   assert.strictEqual(ir.weapons[0].layingDrive.elevationDeg.max, 20);
   assert.strictEqual(ir.crew.occupiedSeatCount, 1);
+  assert.strictEqual(ir.crew.seats[0].role, 'driver');
   assert.strictEqual(ir.ammunition.totalRackCount, 1);
+  assert.strictEqual(ir.ammunition.totalRoundCapacity, 36);
+  assert.strictEqual(ir.ammunition.racks[0].roundCapacity, 36);
   assert.strictEqual(ir.classification.type, 'medium_tank');
   assert.strictEqual(ir.provenance['physical.massKg'].path, 'header.mass');
   assert.strictEqual(ir.diagnostics.filter((item) => item.severity === 'error').length, 0);
+});
+
+test('extracts editable paint jobs and projected emblem transforms', () => {
+  const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  document.blueprints.push(
+    { id: 90, type: 'paintJob', blueprint: { v: '2.2', name: 'Primary', colourMapUrl: 'Sprocket/Paint/test.png', scale: 2, roughness: 1, metallic: 0, r: 1, g: 1, b: 1 } },
+    { id: 91, type: 'decalTransform', blueprint: { v: '0.0', x: 200, y: 300, z: 25, flags: 0 } },
+    { id: 92, type: 'decal', blueprint: { v: '0.3', imageURL: 'Sprocket/Decals/star.png' } }
+  );
+  document.objects.push({
+    guid: 'decal', vuid: 99, pvuid: 0, flags: 2,
+    transform: { mirrorVuid: -1, pos: [0, 0.5, 0], rot: [0, 180, 0, 0], scale: [0.2, 0.3, 0.025] },
+    decalProjectionBlueprintVuid: 91, decalBlueprintVuid: 92
+  });
+  const ir = convertV2(document, fixture);
+  assert.strictEqual(ir.appearance.paintJobs[0].colourMapUrl, 'Sprocket/Paint/test.png');
+  assert.strictEqual(ir.appearance.decals[0].imageUrl, 'Sprocket/Decals/star.png');
+  assert.deepStrictEqual(ir.appearance.decals[0].dimensionsMm, { x: 200, y: 300, z: 25 });
+});
+
+test('packs Sprocket cannon rounds and maps their projectile type to GoH ammunition', () => {
+  assert.strictEqual(orthogonalRackCapacity({ x: 545, y: 486, z: 1310 }, 75, 630), 84);
+  assert.strictEqual(orthogonalRackCapacity({ x: 300, y: 509, z: 630 }, 75, 630), 24);
+  assert.strictEqual(selectGohAmmoType(
+    { projectiles: [{ functions: ['AP', 'Propellant'] }] },
+    ['ap', 'apcbche', 'he']
+  ), 'ap');
+  const profile = sprocketMainAmmunitionProfile(analyzeBlueprint(fixture), {
+    matchedGunId: '75mm_m3',
+    matchedGun: {
+      filling: 'bulletusa_75x350',
+      ammunitionTypes: ['ap', 'apcbche', 'he']
+    }
+  });
+  assert.strictEqual(profile.operable, true);
+  assert.strictEqual(profile.totalRounds, 36);
+  assert.strictEqual(profile.initialItem, 'ammo bulletusa_75x350 ap');
+  assert.ok(vehicleAmmoInventory(profile, { weapons: [] })
+    .includes('{item "ammo bulletusa_75x350 ap" 36}'));
+});
+
+test('converts editable PNG textures to uncompressed GoH TGA textures', () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const image = decodePng(png);
+  assert.strictEqual(image.width, 1);
+  assert.strictEqual(image.height, 1);
+  assert.strictEqual(image.rgba.length, 4);
+  const tga = encodeTga(image);
+  assert.strictEqual(tga.readUInt16LE(12), 1);
+  assert.strictEqual(tga.readUInt16LE(14), 1);
+  assert.strictEqual(tga[16], 32);
+});
+
+test('audits a Sprocket vehicle library for automatic-conversion blockers', () => {
+  const library = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-library-'));
+  const vehicles = path.join(library, 'Faction', 'Blueprints', 'Vehicles');
+  fs.mkdirSync(vehicles, { recursive: true });
+  fs.copyFileSync(fixture, path.join(vehicles, 'fixture.blueprint'));
+  fs.copyFileSync(fixture, path.join(library, 'ignored.blueprint'));
+  assert.strictEqual(vehicleBlueprintFiles(library).length, 1);
+  const report = auditLibrary(library, { guns: [{
+    id: '75mm_m3', caliberMm: 75, barrelLengthInCalibers: 40,
+    role: 'tank_gun', filling: 'bulletusa_75x350',
+    ammunitionTypes: ['ap', 'he'], shellIds: ['bulletusa_75x350.ap']
+  }] });
+  assert.strictEqual(report.statistics.vehicleCount, 1);
+  assert.strictEqual(report.vehicles[0].roundCapacity, 36);
+  assert.strictEqual(report.vehicles[0].gunMatch.gunId, '75mm_m3');
+  assert.ok(markdownAudit(report).includes('Fixture Medium'));
+});
+
+test('maps multiple cannons sharing one turret mount to separate GoH places', () => {
+  const ir = analyzeBlueprint(fixture);
+  const second = JSON.parse(JSON.stringify(ir.weapons[0]));
+  second.objectVuid = 16;
+  second.name = 'Fixture coaxial 75';
+  second.mountProfile = 'SECONDARY_TURRET';
+  ir.weapons.push(second);
+  const visual = {
+    riggedVisual: { primaryRig: { weaponObjectVuid: 15, ringObjectVuid: 10 } },
+    sprocketWeapons: { muzzles: [
+      { objectVuid: 15, foresightBone: 'foresight1', positionGem: [10, 0, 0] },
+      { objectVuid: 16, foresightBone: 'foresight2', positionGem: [10, 2, 0] }
+    ] }
+  };
+  const mount = sharedMountCannonProfile(ir, visual);
+  assert.strictEqual(mount.supported, true);
+  assert.deepStrictEqual(mount.weapons.map((weapon) => weapon.place), ['gun', 'gun2']);
+  const index = { guns: [{
+    id: '75mm_m3', caliberMm: 75, barrelLengthInCalibers: 40,
+    role: 'tank_gun', filling: 'bulletusa_75x350',
+    ammunitionTypes: ['ap', 'he'], shellIds: ['bulletusa_75x350.ap']
+  }] };
+  assert.strictEqual(resolvePlayableGuns(ir, {}, index).length, 2);
+  const definition = cannonWeaponDefinition(mount.weapons.map((weapon) => ({
+    ...weapon,
+    gunId: '75mm_m3',
+    ammunition: { initialItem: 'ammo bulletusa_75x350 ap' }
+  })));
+  assert.ok(definition.includes('{place "gun2"'));
+  assert.ok(definition.includes('{foresight "foresight2"}'));
+  assert.ok(definition.includes('{type "coaxial"}'));
 });
 
 test('treats a limited turret ring as a casemate', () => {
@@ -170,6 +300,171 @@ test('treats a limited turret ring as a casemate', () => {
   const ir = convertV2(document, fixture);
   assert.strictEqual(ir.weapons[0].mountProfile, 'CASEMATE_MAIN');
   assert.strictEqual(ir.classification.type, 'tank_destroyer');
+});
+
+test('infers Sprocket crew roles from operated component behaviours', () => {
+  const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  const baseSeat = document.blueprints.find((entry) => entry.type === 'crewSeat');
+  baseSeat.blueprint.operatedBehaviours = [700];
+  for (const [index, behaviour] of [701, 702, 703, null].entries()) {
+    const id = 800 + index;
+    document.blueprints.push({
+      id,
+      type: 'crewSeat',
+      blueprint: {
+        v: '0.3', occupied: true, baseEfficiency: 1, priority: 5,
+        operatedBehaviours: behaviour === null ? [] : [behaviour]
+      }
+    });
+    document.objects.push({
+      guid: `crew-${id}`,
+      vuid: 820 + index,
+      pvuid: behaviour === null ? 0 : 11,
+      flags: 3,
+      crewSeat: 810 + index,
+      transform: { mirrorVuid: -1, pos: [index * 0.1, 0, 1 - index], rot: [0, 0, 0, 0], scale: [1, 1, 1] },
+      seatBlueprintVuid: id
+    });
+  }
+  document.objects.push({
+    guid: 'crew-behaviours',
+    vuid: 900,
+    pvuid: 0,
+    flags: 2,
+    powertrainSteering: 700,
+    cannon: 701,
+    breech: 702,
+    cupola: 703,
+    transform: { mirrorVuid: -1, pos: [0, 0, 0], rot: [0, 0, 0, 0], scale: [1, 1, 1] }
+  });
+  const crew = convertV2(document, fixture).crew;
+  assert.deepStrictEqual(
+    crew.seats.filter((seat) => seat.occupied).map((seat) => seat.role),
+    ['driver', 'gunner', 'loader', 'commander', 'radio_hull_gunner']
+  );
+  assert.deepStrictEqual(crew.roleCounts, {
+    driver: 1, gunner: 1, loader: 1, commander: 1, radio_hull_gunner: 1
+  });
+  assert.strictEqual(crew.roleInference.unresolvedOccupiedSeatCount, 0);
+});
+
+test('maps inferred Sprocket roles onto native GoH crew templates and places', () => {
+  const ir = analyzeBlueprint(fixture);
+  ir.crew.seats = [
+    { objectVuid: 1, occupied: true, role: 'driver', roleSource: 'test', operatedComponents: [], inTurret: false, transform: { positionM: [0, 0, 1] } },
+    { objectVuid: 2, occupied: true, role: 'gunner', roleSource: 'test', operatedComponents: ['cannon'], inTurret: true, transform: { positionM: [0, 0, 0] } },
+    { objectVuid: 3, occupied: true, role: 'loader', roleSource: 'test', operatedComponents: ['breech'], inTurret: true, transform: { positionM: [0, 0, 0] } },
+    { objectVuid: 4, occupied: true, role: 'commander', roleSource: 'test', operatedComponents: ['cupola'], inTurret: true, transform: { positionM: [0, 0, 0] } },
+    { objectVuid: 5, occupied: true, role: 'radio_hull_gunner', roleSource: 'test', operatedComponents: [], inTurret: false, transform: { positionM: [0, 0, 1] } }
+  ];
+  ir.crew.occupiedSeatCount = 5;
+  const profile = sprocketCrewProfile(ir);
+  assert.strictEqual(crewTemplateForRoles(5, profile.roleCounts), 'crew_5_human');
+  assert.strictEqual(profile.template, 'crew_5_human');
+  assert.deepStrictEqual(profile.assignments.map((assignment) => assignment.gohPlace), [
+    'driver', 'gunner', 'charger', 'commander', 'gunner3'
+  ]);
+});
+
+test('recognizes Sprocket hull, turret and roof machine-gun parts', () => {
+  const profile = (guid, role) => secondaryWeaponPartProfile({ guid }, role);
+  assert.deepStrictEqual(
+    [
+      profile('c1dcc582-bb84-4c2e-ac0e-996ae0656855', 'body'),
+      profile('e0dadac7-3974-4638-bcb0-39a5d59619e3', 'turret'),
+      profile('845303c3-4da2-42d9-9b05-d8d277c20265', 'turret'),
+      profile('01c4af63-95ac-4c94-a300-f09d68d18c07', 'turret')
+    ].map((entry) => [entry.gohWeaponId, entry.mount]),
+    [
+      ['browning_m19a4_tank', 'hull'],
+      ['mg34_tank', 'turret'],
+      ['browning_m2', 'roof'],
+      ['dshk', 'roof']
+    ]
+  );
+  assert.strictEqual(
+    profile('c1dcc582-bb84-4c2e-ac0e-996ae0656855', 'body').ammoInventoryItem,
+    'ammo mgun_usa belt'
+  );
+});
+
+test('assigns every secondary machine gun to the nearest non-driver crewman', () => {
+  const weapon = (index, position, kind = 'browning_30_port') => ({
+    objectVuid: 100 + index,
+    partGuid: `part-${index}`,
+    partName: kind,
+    secondaryWeapon: {
+      index,
+      kind,
+      caliberMm: 7.62,
+      mount: index === 1 ? 'hull' : 'turret',
+      rigRole: index === 1 ? 'body' : 'turret',
+      gohWeaponId: 'browning_m19a4_tank',
+      place: `s2g_mgun${index}`,
+      foresightBone: `foresight_s2g_mgun${index}`,
+      yawBone: `s2g_mgun${index}_yaw`,
+      pitchBone: `s2g_mgun${index}_pitch`,
+      yawLimitsDeg: [-10, 10],
+      pitchLimitsDeg: [-8, 12],
+      worldPositionM: position
+    }
+  });
+  const visual = { sprocketAccessories: { instances: [
+    weapon(1, [0, 0, 0]), weapon(2, [10, 0, 0]), weapon(3, [20, 0, 0])
+  ] } };
+  const crew = { assignments: [
+    { objectVuid: 1, sourceRole: 'driver', gohPlace: 'driver', sourcePositionM: [0, 0, 0] },
+    { objectVuid: 2, sourceRole: 'radio_hull_gunner', gohPlace: 'gunner3', sourcePositionM: [1, 0, 0] },
+    { objectVuid: 3, sourceRole: 'gunner', gohPlace: 'gunner', sourcePositionM: [11, 0, 0] },
+    { objectVuid: 4, sourceRole: 'loader', gohPlace: 'charger', sourcePositionM: [19, 0, 0] }
+  ] };
+  const profile = sprocketSecondaryWeaponProfile(visual, crew);
+  assert.deepStrictEqual(profile.weapons.map((entry) => entry.operator.gohPlace), [
+    'gunner3', 'gunner', 'charger'
+  ]);
+  assert.ok(profile.weapons.every((entry) => entry.operator.gohPlace !== 'driver'));
+  const definition = secondaryWeaponDefinition(profile);
+  assert.ok(definition.includes('{weapon "browning_m19a4_tank" filled}'));
+  assert.ok(definition.includes('{gunner "gunner3"}'));
+  const controllers = secondaryWeaponControllerDefinition(profile);
+  assert.ok(controllers.includes('{bone "s2g_mgun1_yaw"'));
+  assert.ok(controllers.includes('{limits -8 12}'));
+});
+
+test('aggregates reserve ammunition for every generated secondary weapon', () => {
+  const inventory = secondaryAmmoInventory({ weapons: [
+    { operable: true, ammoInventoryItem: 'ammo mgun_usa belt', reserveRounds: 1500 },
+    { operable: true, ammoInventoryItem: 'ammo mgun_usa belt', reserveRounds: 1500 },
+    { operable: true, ammoInventoryItem: 'ammo hmgun_usa', reserveRounds: 600 },
+    { operable: false, ammoInventoryItem: 'ammo mgun_ger belt ap', reserveRounds: 900 }
+  ] });
+  assert.ok(inventory.includes('{item "ammo mgun_usa belt" 3000}'));
+  assert.ok(inventory.includes('{item "ammo hmgun_usa" 600}'));
+  assert.ok(!inventory.includes('ammo mgun_ger belt ap'));
+});
+
+test('generates oriented foresight bones for Sprocket secondary weapons', () => {
+  const fragment = secondaryWeaponForesightFragment({ profile: { instances: [{
+    role: 'body',
+    secondaryWeapon: {
+      index: 1,
+      foresightBone: 'foresight_s2g_mgun1',
+      yawBone: 's2g_mgun1_yaw',
+      pitchBone: 's2g_mgun1_pitch',
+      yawLimitsDeg: [-10, 10],
+      pitchLimitsDeg: [-8, 12],
+      assetFileName: 's2g_mgun1.ply',
+      forwardGem: [0, 1, 0],
+      positionGem: [10, 20, 30],
+      muzzlePositionLocalGem: [5, 0, 0]
+    }
+  }] } }, 'body');
+  assert.ok(fragment.includes('{bone revolute "s2g_mgun1_yaw"'));
+  assert.ok(fragment.includes('{bone revolute "s2g_mgun1_pitch"'));
+  assert.ok(fragment.includes('{bone "foresight_s2g_mgun1"'));
+  assert.ok(fragment.includes('{VolumeView "s2g_mgun1.ply"}'));
+  assert.ok(fragment.includes('0 1 0'));
+  assert.ok(fragment.includes('10 20 30'));
 });
 
 test('summarizes armor from numeric strings and arrays', () => {
@@ -208,7 +503,7 @@ test('reads a stored ZIP/PAK entry without extraction', () => {
   }
 });
 
-test('copies a vanilla Sherman damage panel for the generated playable entity', () => {
+test('copies a vanilla Sherman damage panel for every runtime entity alias', () => {
   const goh = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-goh-ui-'));
   const mod = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-mod-ui-'));
   const archivePath = path.join(goh, 'resource', 'interface', 'scene.pak');
@@ -218,11 +513,42 @@ test('copies a vanilla Sherman damage panel for the generated playable entity', 
     'scene/vehicle_view/m4a2_75_early_rus/body.tga',
     'fixture-sherman-icon'
   );
-  const result = generateShermanDamageInterface(mod, 'fixture_playable', goh);
+  const result = generateShermanDamageInterface(mod, 'fixture_playable', goh, ['fixture_visual', 'fixture_playable_xx']);
   assert.strictEqual(result.sourceEntity, 'm4a2_75_early_rus');
   assert.strictEqual(result.targetEntity, 'fixture_playable');
-  assert.strictEqual(result.files.length, 1);
-  assert.ok(fs.existsSync(path.join(mod, ...result.files[0].split('/'))));
+  assert.deepStrictEqual(result.targetEntities, ['fixture_playable', 'fixture_visual', 'fixture_playable_xx']);
+  assert.strictEqual(result.files.length, 3);
+  for (const relativePath of result.files) {
+    assert.ok(fs.existsSync(path.join(mod, ...relativePath.split('/'))));
+  }
+  const packed = new PakArchive(path.join(mod, ...result.archiveFile.split('/')));
+  try {
+    assert.deepStrictEqual(
+      packed.list('').filter((entry) => !entry.isDirectory).map((entry) => entry.name).sort(),
+      result.archiveEntries.slice().sort()
+    );
+    assert.strictEqual(packed.read('scene/vehicle_view/fixture_playable/body.tga').toString('utf8'), 'fixture-sherman-icon');
+  } finally {
+    packed.close();
+  }
+});
+
+test('derives native fire and smoke anchors from generated tank geometry', () => {
+  const bounds = (min, max) => ({ min, max, size: max.map((value, axis) => value - min[axis]) });
+  const result = damageEffectsFragment(
+    { statistics: { bounds: bounds([-50, -20, 0], [50, 20, 30]) } },
+    { parts: [
+      { id: 'hull', mesh: { statistics: { bounds: bounds([-50, -20, 0], [50, 20, 30]) } } },
+      { id: 'turret', mesh: { statistics: { bounds: bounds([-10, -12, 0], [10, 12, 20]) } } }
+    ] },
+    { turretPivotGem: [-10, 0, 30] },
+    { modules: [{ component: 'engine', positionGem: [30, 0, 15] }] },
+    5
+  );
+  assert.deepStrictEqual(result.points.FXfire1, [30, 0, 15]);
+  assert.deepStrictEqual(result.points.FXfire4, [-10, 0, 35]);
+  assert.ok(result.fragment.includes('{bone "FXfire3"'));
+  assert.ok(result.fragment.includes('{bone "FXsmoke4"'));
 });
 
 test('parses GoH SDL named arguments', () => {
@@ -471,6 +797,83 @@ test('preserves Sprocket wheel dimensions and part GUIDs', () => {
   assert.strictEqual(wheel.mountPartGuid, 'fixture-mount-guid');
   assert.strictEqual(wheel.mountScale, 0.6);
   assert.strictEqual(wheel.mountRearFacing, true);
+});
+
+test('extracts placed Sprocket fuel tanks into the mobility IR', () => {
+  const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  document.blueprints.push({
+    id: 910,
+    type: 'fuelTank',
+    blueprint: { x: 2000, y: 500, z: 500 }
+  });
+  document.objects.push({
+    guid: 'fixture-fuel-tank-guid',
+    vuid: 9100,
+    pvuid: 2,
+    flags: 2,
+    fuelTank: 910,
+    fuelTankBlueprintVuid: 910,
+    transform: { pos: [0, 0, 0], rot: [0, 0, 0, 0], scale: [2, 0.5, 0.5] }
+  });
+  const tank = convertV2(document, fixture).mobility.fuelTanks[0];
+  assert.strictEqual(tank.objectVuid, 9100);
+  assert.strictEqual(tank.blueprintId, 910);
+  assert.strictEqual(tank.partGuid, 'fixture-fuel-tank-guid');
+  assert.deepStrictEqual(tank.transformScale, [2, 0.5, 0.5]);
+  assert.deepStrictEqual(tank.blueprintScale, [2, 0.5, 0.5]);
+});
+
+test('derives Sprocket fuel capacity, consumption and range automatically', () => {
+  const ir = analyzeBlueprint(fixture);
+  ir.physical.massKg = 20000;
+  ir.mobility.fuelTanks = [
+    { objectVuid: 1, blueprintId: 1, partGuid: 'box', transformScale: [2, 1, 1] },
+    { objectVuid: 2, blueprintId: 2, partGuid: 'cylinder', transformScale: [1, 1, 1] }
+  ];
+  const visual = {
+    sprocketAccessories: {
+      internal: {
+        instances: [
+          { objectVuid: 1, fuelTank: { shape: 0, axis: 0, baseDimensionsM: [1, 0.5, 1] } },
+          { objectVuid: 2, fuelTank: { shape: 1, axis: 0, baseDimensionsM: [1, 0.5, 0.5] } }
+        ]
+      }
+    }
+  };
+  const profile = sprocketFuelProfile(ir, visual);
+  const expectedCapacity = 1000 + 250 * Math.PI / 4;
+  const expectedConsumption = 20000 * 7.211538388673944e-8 * 1000;
+  assert.ok(Math.abs(profile.capacityLiters - expectedCapacity) < 1e-9);
+  assert.ok(Math.abs(profile.consumptionLitersPerKm - expectedConsumption) < 1e-12);
+  assert.ok(Math.abs(profile.rangeKm - expectedCapacity / expectedConsumption) < 1e-9);
+  assert.ok(Math.abs(profile.gohRate - expectedConsumption * 10) < 1e-12);
+  assert.deepStrictEqual(profile.tanks.map((tank) => tank.shape), ['box', 'cylinder']);
+});
+
+test('derives speed, power, terrain performance and traverse from Sprocket mobility', () => {
+  const ir = analyzeBlueprint(fixture);
+  ir.physical.massKg = 20000;
+  ir.mobility.engine = { targetMaxRpm: 2000, torqueCoefficient: 0.75 };
+  ir.mobility.transmission = {
+    instanceCount: 2,
+    maxInputTorque: 1000,
+    forwardRatios: [4, 2, 1],
+    reverseRatios: [4],
+    finalDriveRatio: 12
+  };
+  ir.mobility.tracks = [{ finalDriveRatio: 10, contactLengthM: 4 }];
+  ir.mobility.trackBelts = [{ widthM: 0.5 }];
+  ir.mobility.runningGear.sprockets = [{ diameterM: 0.8 }];
+  const profile = sprocketMobilityProfile(ir);
+  assert.ok(Math.abs(gearedSpeedKph(2000, 1, 10, 0.8) - profile.speed.forwardKph) < 1e-12);
+  assert.ok(Math.abs(gearedSpeedKph(2000, 4, 10, 0.8) - profile.speed.reverseKph) < 1e-12);
+  assert.ok(Math.abs(profile.engine.powerHp - (1000 * 2 * 0.75 * 2000 / 7120.909)) < 1e-12);
+  assert.ok(Math.abs(profile.engine.powerToWeightHpPerTonne - profile.engine.powerHp / 20) < 1e-12);
+  assert.strictEqual(profile.terrain.contactAreaM2, 4);
+  assert.strictEqual(profile.terrain.groundPressureTonnesPerM2, 5);
+  assert.strictEqual(profile.terrain.trackPerformance, 5.75);
+  assert.ok(profile.traverseDegPerSecond > 12 && profile.traverseDegPerSecond < 45);
+  assert.strictEqual(profile.speed.sourceResolved, true);
 });
 
 test('collects and transforms nested Sprocket part model components', () => {
@@ -763,6 +1166,7 @@ test('lifts only the generated hull visual above the running gear', () => {
   const ast = parseSdl(model);
   assert.ok(ast);
   assert.ok(model.includes('{bone "s2g_hull_visual"'));
+  assert.ok(model.includes('{bone "basis"'));
   assert.ok(model.includes('{parameters "id=body;"}'));
   assert.ok(model.includes('{Position 0 0 7}'));
   assert.ok(model.indexOf('{bone "track"') > model.indexOf('{bone "s2g_hull_visual"'));
@@ -857,6 +1261,7 @@ test('generates a statically valid native playable bridge', () => {
   const visualDirectory = path.join(modRoot, 'resource', 'entity', '-vehicle', 's2g', 'development', visualId);
   fs.mkdirSync(visualDirectory, { recursive: true });
   const model = `{skeleton
+  {bone "basis"
   {bone "body"
     {bone revolute "turret"
       {bone revolute "gun_rot"
@@ -866,6 +1271,11 @@ test('generates a statically valid native playable bridge', () => {
     }
     {bone "emit1"}
     {bone "emit2"}
+    {bone "FXfire1"}
+    {bone "FXfire3"}
+    {bone "FXfire3_2"}
+    {bone "FXfire4"}
+    {bone "FXfire5"}
     {bone "trackl" {parameters "id=trackleft;"}}
     {bone "trackr" {parameters "id=trackright;"}}
     {bone revolute "wheell1" {parameters "id=trackleft;radius=0.2;"}}
@@ -876,6 +1286,7 @@ test('generates a statically valid native playable bridge', () => {
     {bone prizmatic "suspension_r1"
       {bone revolute "wheelr2" {parameters "id=trackright;radius=0.2;"}}
     }
+  }
   }
 }
 {volume "ram" {box 1 1 1} {bone "body"}}
@@ -893,6 +1304,8 @@ test('generates a statically valid native playable bridge', () => {
     riggedVisual: {
       primaryRig: {
         profile: 'TURRET_MAIN',
+        weaponObjectVuid: 15,
+        ringObjectVuid: 10,
         elevationDeg: { min: -8, max: 20 },
         traverseDeg: { min: -180, max: 180 }
       }
@@ -920,23 +1333,46 @@ test('generates a statically valid native playable bridge', () => {
           { name: 'suspension_r1', wheelBones: ['wheelr2'] }
         ]
       }
+    },
+    sprocketWeapons: {
+      muzzles: [{ index: 1, objectVuid: 15, foresightBone: 'foresight1', positionGem: [1, 0, 0] }]
     }
   }), 'utf8');
-  fs.writeFileSync(path.join(modRoot, 's2g-proxy-manifest.json'), JSON.stringify({
-    proxy: {
-      matchedGunId: '75mm_m3',
-      proxyPowerHp: 275,
-      fallbackMethod: 'fixture'
-    }
-  }), 'utf8');
-  const generated = generatePlayableVehicle(analyzeBlueprint(fixture), modRoot);
+  const referenceIndex = { guns: [{
+    id: '75mm_m3', caliberMm: 75, barrelLengthInCalibers: 40,
+    role: 'tank_gun', filling: 'bulletusa_75x350',
+    ammunitionTypes: ['ap', 'apcbche', 'he'],
+    shellIds: ['bulletusa_75x350.ap', 'bulletusa_75x350.apcbche', 'bulletusa_75x350.he']
+  }] };
+  assert.strictEqual(resolvePlayableGun(analyzeBlueprint(fixture), {}, referenceIndex).matchedGunId, '75mm_m3');
+  const generated = generatePlayableVehicle(analyzeBlueprint(fixture), modRoot, { referenceIndex });
   const validated = validatePlayableVehicle(modRoot);
   assert.strictEqual(generated.valid, true);
   assert.strictEqual(validated.valid, true);
   assert.strictEqual(validated.manifest.weapon.gunId, '75mm_m3');
   assert.strictEqual(validated.manifest.crew.count, 1);
+  assert.strictEqual(validated.manifest.crew.template, 'crew_1_human');
+  assert.strictEqual(validated.manifest.crew.assignments[0].sourceRole, 'driver');
+  assert.strictEqual(validated.manifest.crew.assignments[0].gohPlace, 'driver');
+  assert.strictEqual(validated.manifest.mobility.profile.speed.forwardKph, 48);
+  assert.ok(validated.manifest.mobility.profile.engine.powerHp > 0);
+  assert.ok(validated.manifest.mobility.profile.terrain.trackPerformance > 0);
   assert.strictEqual(validated.manifest.visual.runningGearSuspension.groupCount, 2);
-  assert.ok(fs.readFileSync(validated.paths.defPath, 'utf8').includes('{weapon "75mm_m3" filled}'));
+  assert.strictEqual(validated.manifest.weapon.primaryAmmunition.totalRounds, 36);
+  const definition = fs.readFileSync(validated.paths.defPath, 'utf8');
+  assert.ok(definition.includes('{weapon "75mm_m3" filling "ammo bulletusa_75x350 ap" 1}'));
+  assert.ok(definition.includes('{item "ammo bulletusa_75x350 ap" 36}'));
+  const extension = fs.readFileSync(validated.paths.extPath, 'utf8');
+  assert.ok(extension.includes('{component "body"}'));
+  assert.ok(extension.includes('{component "turret"}'));
+  assert.ok(extension.includes('{component "mantlet"}'));
+  for (const variant of validated.paths.destroyedVariants) {
+    assert.ok(fs.existsSync(variant.defPath));
+    assert.ok(fs.readFileSync(variant.defPath, 'utf8').includes('/entity/-vehicle/s2g/development/fixture_native_visual/fixture_native_visual.mdl'));
+  }
+  const destroyed = validated.paths.destroyedVariants.find((variant) => variant.suffix === 'xx');
+  assert.ok(fs.readFileSync(destroyed.defPath, 'utf8').includes('/properties/vehicle_xx.ext'));
+  assert.strictEqual(fs.existsSync(destroyed.extPath), false);
 });
 
 test('CLI inspect writes JSON and Markdown reports', () => {

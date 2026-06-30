@@ -2,7 +2,9 @@
 
 ## Génération
 
-Le visuel riggé et le proxy équilibré doivent déjà exister dans le même mod :
+Le visuel riggé doit déjà exister dans le même mod. Avec `--goh`, le canon est
+maintenant choisi directement dans l'index du jeu ; un ancien manifeste proxy
+peut rester présent mais n'est plus obligatoire :
 
 ```powershell
 node src/s2g/cli.js generate-playable `
@@ -14,14 +16,33 @@ node src/s2g/cli.js validate-playable "out\mods\sprocket_to_goh"
 ```
 
 L'entité générée est `s2g_av_3_f_1939_native_playable`. Elle référence le
-modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative23rg` par le VFS du mod.
+modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative24rg` par le VFS du mod.
 
 ## Éléments raccordés
 
 - `body`, `turret`, `mantlet`, `gun_rot` et `gun` identifiés pour GoH ;
-- canon de référence `75mm_m3`, rempli automatiquement ;
+- canon de référence `75mm_m3`, rempli automatiquement avec la munition
+  correspondant aux fonctions du projectile Sprocket ;
+- deux racks calculés à 84 et 24 coups, soit 108 obus
+  `ammo bulletusa_75x350 ap` pour l'AV-3 ;
 - équipage de cinq hommes selon les cinq sièges occupés du blueprint ;
-- masse `20,462 t` et puissance équilibrée `263,5 ch` ;
+- rôles déduits des contrôles : conducteur, tireur, chargeur, commandant et
+  radio-mitrailleur de caisse, mappés sur les places GoH natives ;
+- trois ports Browning .30 détectés comme armes secondaires fonctionnelles :
+  caisse → radio-mitrailleur, tourelle droite → chargeur, tourelle gauche →
+  commandant ; aucun n'est attribué au conducteur ;
+- une bande initiale de 250 coups par Browning et 4 500 cartouches de réserve
+  regroupées dans l'inventaire du char ;
+- modèle 3D, viseur et point de tir de chaque Browning montés sur deux os
+  animés : direction `-10° / +10°`, hauteur `-8° / +12°` pour les ports ;
+- masse `20,462 t`, puissance moteur calculée `295,9 ch` et rapport
+  `14,46 ch/t` ;
+- vitesse calculée depuis les rapports et le barbotin : `31,450 km/h` avant,
+  `7,863 km/h` arrière et rotation `29,059°/s` ;
+- pression au sol estimée `5,03 t/m²` et coefficient terrain GoH `5,738` ;
+- trois réservoirs Sprocket totalisant `168,828 L` ;
+- consommation automatique `1,476 L/km` selon la masse et autonomie
+  `114,411 km` transmise à `mobility_tank` ;
 - limites de tourelle `-180° / +180°` ;
 - limites d'élévation `-13° / +21,3°` ;
 - points d'entrée `emit0` à `emit3` ;
@@ -45,9 +66,19 @@ Les préfixes `body`, `turret` et `mantlet` ne sont pas décoratifs : le systèm
 `basic_armor` de GoH les utilise pour router chaque impact vers le composant de
 durabilité correspondant. Une pénétration peut ainsi neutraliser la tourelle ou
 le mantelet indépendamment de la caisse et atteindre l'équipage.
+Le `.ext` affecte explicitement chaque volume à ce composant, y compris lorsque
+son nom dépasse les séries vanilla limitées à `body1…body20` ou
+`turret1…turret12`.
 Le moteur, la transmission, deux casiers à munitions et trois réservoirs sont
 également des composants physiques. Le panneau de dégâts réutilise les 17
-éléments d'interface du Sherman M4A2 75 early.
+éléments d'interface du Sherman M4A2 75 early sous les cinq identifiants
+possibles : entité jouable, modèle visuel, proxy court, variante `_x` et
+carcasse `_xx`. Le générateur conserve les fichiers libres et crée aussi
+`resource/interface/s2g_vehicle_view.pak`, chargé selon le même mécanisme que
+le `scene.pak` natif.
+Les définitions `_x`/`_xx`, l'os `basis` et les ancrages `FXfire1`, `FXfire3`,
+`FXfire3_2`, `FXfire4`, `FXfire5` et `FXsmoke1…4` permettent au script natif de
+passer au squelette détruit et de jouer les incendies de caisse et de tourelle.
 
 ## Porte de validation dans GEM Editor
 
@@ -61,6 +92,10 @@ Le moteur, la transmission, deux casiers à munitions et trois réservoirs sont
 8. lire `game.log` après le test.
 9. rouler lentement sur un terrain irrégulier et vérifier le déplacement vertical
    des quatre bogies de chaque côté sans perte de rotation des roues.
+10. pénétrer caisse et tourelle pour vérifier les pertes d'équipage et le panneau
+    de dégâts, puis détruire le véhicule pour vérifier feu, fumée et absence
+    d'erreur `SetSkeleton()`.
+11. rouler suffisamment longtemps et vérifier que la jauge de carburant diminue.
 
 Les roues utilisent les drivers rotatifs GoH et les roues porteuses sont enfants
 de suspensions prismatiques générées. Les maillons utilisent maintenant le

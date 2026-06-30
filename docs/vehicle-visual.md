@@ -35,8 +35,21 @@ node src/s2g/cli.js calibrate-scale `
 - duplication par face pour conserver des normales franches ;
 - correction des normales orientées vers le centre de chaque structure ;
 - winding horaire GEM ;
-- UV planaires temporaires ;
-- matériau vanilla du M24 utilisé comme placeholder.
+- UV planaires appliqués à la peinture Sprocket exportée ;
+- matériau local éditable, sans texture de carrosserie vanilla.
+
+## Peintures et emblèmes éditables
+
+Le premier `paintJob` du blueprint fournit la texture principale. Le générateur
+conserve son PNG original sous `textures/editable/s2g_vehicle_paint_source.png`
+et écrit la texture runtime `textures/runtime/s2g_vehicle_diffuse.tga`. Le
+matériau `s2g_vehicle.mtl` référence cette copie locale.
+
+Chaque objet `decal`/`decalTransform` résolu produit un petit mesh projeté,
+attaché à `body`, `turret` ou `gun` selon sa hiérarchie. Les images d'emblème
+sont dédupliquées, copiées en PNG éditable et converties en TGA avec alpha. Le
+M6A1 de contrôle exporte 25 instances pour 6 emblèmes uniques ; l'AV-3 actuel
+n'a aucun décal placé et exporte seulement son camouflage.
 
 Résultat AV-3 :
 
@@ -136,7 +149,7 @@ chenille de `0,376 m` et une garde au sol de caisse de `0,211 m`. Le placement
 anti-collision mesure le demi-châssis (`0,831 m`) et déplace automatiquement les
 centres à `±1,039 m`, avec `2 cm` entre le flanc et le bord intérieur.
 L'entité anti-cache est
-`s2g_av_3_f_1939_visual_scale25_sprocketnative23rg`.
+`s2g_av_3_f_1939_visual_scale25_sprocketnative24rg`.
 
 Le canon de 75 mm est maintenant un EPLY distinct construit depuis les quatre
 segments et leurs épaisseurs Sprocket. Il est référencé par le bone revolute
@@ -149,7 +162,7 @@ conservant sa position et sa rotation. Sur l'AV-3, son enveloppe source passe de
 
 ## Rig primaire automatique
 
-Le profil `sprocketnative23` sépare les plaques sans modifier leur topologie :
+Le profil `sprocketnative24` sépare les plaques sans modifier leur topologie :
 
 - `body.ply` : 450 sommets, 216 triangles ;
 - `turret.ply` : 542 sommets, 234 triangles ;
@@ -170,6 +183,9 @@ toute arête ouverte ou non-manifold avant installation.
 Les noms des volumes commencent par `body`, `turret` ou `mantlet` et chaque
 volume est attaché à l'os destructible homonyme afin d'activer le routage des
 dégâts natif de GoH.
+Le squelette possède aussi la racine native `basis` et les ancrages de feu,
+fumée, échappement et traces dérivés des limites du véhicule et de la position
+du moteur Sprocket.
 
 ## Limites
 
