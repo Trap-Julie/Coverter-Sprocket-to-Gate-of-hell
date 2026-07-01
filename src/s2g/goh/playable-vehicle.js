@@ -815,49 +815,52 @@ ${armorVolume('mantlet_s2g', mantlet, 'mantlet')}
 }
 
 function cannonWeaponDefinition(cannons) {
-  return cannons.filter((cannon) => !cannon.linkedToPlace).map((cannon, index) => `    {place "${cannon.place}"
+  return cannons.map((cannon, index) => `    {place "${cannon.place}"
       ${index === 0 || cannon.independentRig ? '{RestoreIKAfterAim}' : '{type "coaxial"}'}
       {weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
         ? `filling "${cannon.ammunition.initialItem}" 1`
         : 'filled'}}
-      ${cannon.barrelCount > 1 ? `{Barrels ${cannon.barrelCount}}` : ''}
       {foresight "${cannon.foresightBone}"}
       {gunner "${cannon.gunnerPlace || 'gunner'}"}
       {charger "${cannon.chargerPlace || 'charger'}"}
       ("abm_dymamic" zeroing(3) dispersion(0.3))
-      ${cannon.auxiliaryTurret ? '{basic}\n      {ai_in_manual}' : ''}
+      ${cannon.aiInManual ? '{basic}\n      {ai_in_manual}' : ''}
     }`).join('\n');
 }
 
-function linkCannonsByTurret(cannons) {
-  const leaders = new Map();
-  const counts = new Map();
-  const linked = cannons.map((cannon) => {
+function linkCannonsByTurret(cannons, crew = null) {
+  const groups = new Map();
+  for (const cannon of cannons) {
     const key = [cannon.turretBone || 'fixed', cannon.gunId, cannon.ammunition && cannon.ammunition.initialItem].join('|');
-    const leader = leaders.get(key);
-    if (!leader) {
-      leaders.set(key, cannon.place);
-      counts.set(cannon.place, 1);
-      return { ...cannon, fireGroup: cannon.place };
-    }
-    counts.set(leader, counts.get(leader) + 1);
-    return { ...cannon, fireGroup: leader, linkedToPlace: leader };
-  });
-  const primaryTurret = linked.find((cannon) => !cannon.linkedToPlace) &&
-    linked.find((cannon) => !cannon.linkedToPlace).turretBone;
-  const grouped = new Map();
-  for (const cannon of linked) {
-    if (!grouped.has(cannon.fireGroup)) grouped.set(cannon.fireGroup, []);
-    grouped.get(cannon.fireGroup).push(cannon);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(cannon);
   }
-  return linked.map((cannon) => ({
-    ...cannon,
-    ...(cannon.linkedToPlace ? {} : { barrelCount: counts.get(cannon.place) || 1 }),
-    auxiliaryTurret: Boolean(cannon.turretBone && cannon.turretBone !== primaryTurret),
-    shooterBone: grouped.get(cannon.fireGroup).length > 1
-      ? `shooter${String(grouped.get(cannon.fireGroup).indexOf(cannon)).padStart(2, '0')}`
-      : null
-  }));
+  const primaryTurret = cannons[0] && cannons[0].turretBone;
+  const reservedGunners = new Set(cannons.map((cannon) => cannon.gunnerPlace).filter(Boolean));
+  const companionOperators = (crew && crew.slots || []).filter((slot) =>
+    slot !== 'driver' && !reservedGunners.has(slot)
+  ).sort((left, right) => {
+    const priority = (slot) => slot === 'commander' ? 0 : /^gunner/.test(slot) ? 1 : 2;
+    return priority(left) - priority(right);
+  });
+  let companionOperatorIndex = 0;
+  return cannons.map((cannon, index) => {
+    const key = [cannon.turretBone || 'fixed', cannon.gunId, cannon.ammunition && cannon.ammunition.initialItem].join('|');
+    const group = groups.get(key);
+    const synchronizedCompanion = group.length > 1 && group.indexOf(cannon) > 0;
+    const companionGunner = synchronizedCompanion
+      ? companionOperators[companionOperatorIndex++] || cannon.chargerPlace || cannon.gunnerPlace
+      : cannon.gunnerPlace;
+    return {
+      ...cannon,
+      gunnerPlace: companionGunner,
+      chargerPlace: synchronizedCompanion ? companionGunner : cannon.chargerPlace,
+      auxiliaryTurret: Boolean(cannon.turretBone && cannon.turretBone !== primaryTurret),
+      synchronizedCompanion,
+      synchronizedGroupSize: group.length,
+      aiInManual: index > 0
+    };
+  });
 }
 
 function assignCannonCrew(cannons, crew) {
@@ -945,7 +948,7 @@ function playableDefinition(ir, context) {
     gunId: context.guns[index].matchedGunId,
     gunMatchScore: context.guns[index].gunMatchScore,
     ammunition: cannonAmmunition[index]
-  })), crew));
+  })), crew), crew);
   const mainAmmunition = cannonAmmunition[0];
   const crewCount = crew.count;
   const massKg = Number(ir.physical.massKg);
@@ -1178,31 +1181,25 @@ function validatePlayableVehicle(modRoot) {
       }
     }
     for (const cannon of manifest.weapon && manifest.weapon.cannons || []) {
-      if (!cannon.linkedToPlace) {
-        for (const token of [
-          `{place "${cannon.place}"`,
-          `{weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
-            ? `filling "${cannon.ammunition.initialItem}" 1`
-            : 'filled'}}`,
-          `{foresight "${cannon.foresightBone}"}`,
-          cannon.barrelCount > 1 ? `{Barrels ${cannon.barrelCount}}` : null
-        ].filter(Boolean)) {
-          if (!definition.includes(token)) errors.push(`Cannon ${cannon.place} lacks ${token}.`);
-        }
-        if (cannon.auxiliaryTurret) {
-          for (const token of ['{basic}', '{ai_in_manual}']) {
-            const start = definition.indexOf(`{place "${cannon.place}"`);
-            const end = start < 0 ? -1 : definition.indexOf('\n    }', start);
-            const block = start < 0 || end < 0 ? '' : definition.slice(start, end);
-            if (!block.includes(token)) errors.push(`Auxiliary cannon ${cannon.place} lacks ${token}.`);
-          }
+      for (const token of [
+        `{place "${cannon.place}"`,
+        `{weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
+          ? `filling "${cannon.ammunition.initialItem}" 1`
+          : 'filled'}}`,
+        `{foresight "${cannon.foresightBone}"}`
+      ]) {
+        if (!definition.includes(token)) errors.push(`Cannon ${cannon.place} lacks ${token}.`);
+      }
+      if (cannon.aiInManual) {
+        for (const token of ['{basic}', '{ai_in_manual}']) {
+          const start = definition.indexOf(`{place "${cannon.place}"`);
+          const end = start < 0 ? -1 : definition.indexOf('\n    }', start);
+          const block = start < 0 || end < 0 ? '' : definition.slice(start, end);
+          if (!block.includes(token)) errors.push(`Autonomous cannon ${cannon.place} lacks ${token}.`);
         }
       }
       if (!visualModel.includes(`{bone "${cannon.foresightBone}"`)) {
         errors.push(`Cannon ${cannon.place} lacks visual foresight ${cannon.foresightBone}.`);
-      }
-      if (cannon.shooterBone && !visualModel.includes(`{bone "${cannon.shooterBone}"`)) {
-        errors.push(`Linked cannon ${cannon.place} lacks firing point ${cannon.shooterBone}.`);
       }
       if (cannon.gunBone) {
         if (!definition.includes(`{bone "${cannon.gunBone}"`)) {

@@ -462,15 +462,15 @@ test('maps independent turret cannons and shares same-caliber vehicle ammunition
     ...cannon,
     gunId: index < 2 ? '47mm' : '75mm',
     ammunition: { initialItem: index < 2 ? '47mm ap' : '75mm ap' }
-  })));
-  assert.strictEqual(linked[0].barrelCount, 2);
-  assert.strictEqual(linked[1].linkedToPlace, 'gun');
-  assert.strictEqual(linked[2].barrelCount, 1);
-  assert.strictEqual(linked[0].shooterBone, 'shooter00');
-  assert.strictEqual(linked[1].shooterBone, 'shooter01');
+  })), { slots: ['gunner', 'driver', 'charger', 'charger2', 'gunner3', 'commander'] });
+  assert.strictEqual(linked[0].synchronizedGroupSize, 2);
+  assert.strictEqual(linked[1].synchronizedCompanion, true);
+  assert.strictEqual(linked[1].aiInManual, true);
+  assert.strictEqual(linked[1].gunnerPlace, 'commander');
   assert.strictEqual(linked[2].auxiliaryTurret, true);
-  assert.ok(cannonWeaponDefinition(linked).includes('{Barrels 2}'));
-  assert.ok(!cannonWeaponDefinition(linked).includes('{place "gun1"'));
+  assert.ok(cannonWeaponDefinition(linked).includes('{place "gun"'));
+  assert.ok(cannonWeaponDefinition(linked).includes('{place "gun1"'));
+  assert.ok(cannonWeaponDefinition(linked).includes('{place "gun2"'));
   assert.ok(cannonWeaponDefinition(linked).includes('{ai_in_manual}'));
 });
 

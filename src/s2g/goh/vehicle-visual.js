@@ -701,20 +701,12 @@ function multiRiggedHullFragment(
     const turretPart = parts.get(`turret_${turret.index}`);
     const turretRole = `turret_${turret.index}`;
     const gunBlocks = turret.guns.map((gun) => {
-      const linkedGroup = turret.guns.filter((candidate) =>
-        candidate.name === gun.name && Number(candidate.caliberMm) === Number(gun.caliberMm)
-      );
-      const linkedLeader = linkedGroup[0] || gun;
-      const controlId = linkedLeader.modelBone;
-      const shooterBone = linkedGroup.length > 1
-        ? `shooter${String(linkedGroup.indexOf(gun)).padStart(2, '0')}`
-        : null;
       const gunPart = parts.get(`gun_mount_${gun.globalIndex}`);
       const weapon = weaponByIndex.get(Number(gun.globalIndex));
       const gunRole = `gun_${gun.globalIndex}`;
       return [
         `  {bone revolute "${gun.bone}"`,
-        `    {parameters "id=${controlId};"}`,
+        `    {parameters "id=${gun.modelBone};"}`,
         `    {limits ${gun.elevationDeg.min} ${gun.elevationDeg.max}}`,
         '    {speed 0.008}',
         '    {matrix34',
@@ -730,10 +722,9 @@ function multiRiggedHullFragment(
           ? `    {VolumeView "${sprocketAccessories.internalAssets[gunRole].fileName}"}` : null,
         secondaryWeaponForesightFragment(sprocketAccessories, gunRole),
         weapon ? `    {bone "${gun.modelBone}"` : null,
-        weapon ? `      {parameters "id=${controlId};"}` : null,
+        weapon ? `      {parameters "id=${gun.modelBone};"}` : null,
         weapon ? `      {VolumeView "${weapon.fileName}"}` : null,
         weapon ? `      {bone "${gun.foresightBone}" {Position ${weapon.muzzlePositionGem.join(' ')}}}` : null,
-        weapon && shooterBone ? `      {bone "${shooterBone}" {Position ${weapon.muzzlePositionGem.join(' ')}}}` : null,
         weapon ? '    }' : null,
         '  }'
       ].filter(Boolean).join('\n');
