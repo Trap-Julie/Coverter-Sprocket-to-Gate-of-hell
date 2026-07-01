@@ -147,7 +147,6 @@ function appendLocalFrustum(mesh, localToGem, startZ, endZ, startRadius, endRadi
 function expandedArrayPositions(entry, contactLengthM) {
   if (!entry || !entry.array) return [];
   const count = Math.max(1, Math.round(Number(entry.array.count) || 1));
-  const perGroup = Math.max(1, Math.round(Number(entry.array.perGroup) || 1));
   const start = Number(entry.transform.positionM[2]);
   const offset = Number(entry.array.xOffsetM);
   const arrayLength = Number(entry.array.lengthM) || Number(contactLengthM);
@@ -155,13 +154,9 @@ function expandedArrayPositions(entry, contactLengthM) {
     ? (arrayLength / 2) - offset
     : -start;
   const groupStep = count > 1 ? (end - start) / (count - 1) : 0;
-  const spacing = Number(entry.array.spacingM) || 0;
   const positions = [];
   for (let group = 0; group < count; group += 1) {
-    const center = start + group * groupStep;
-    for (let item = 0; item < perGroup; item += 1) {
-      positions.push(center + (item - (perGroup - 1) / 2) * spacing);
-    }
+    positions.push(start + group * groupStep);
   }
   return positions;
 }

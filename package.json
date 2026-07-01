@@ -8,6 +8,7 @@
     "test": "node tests/run.js",
     "inspect": "node src/s2g/cli.js inspect",
     "validate-source": "node src/s2g/cli.js validate-source",
+    "plan-rigs": "node src/s2g/cli.js plan-rigs",
     "convert": "node src/s2g/cli.js convert",
     "validate-conversion": "node src/s2g/cli.js validate-conversion",
     "install-mod": "node src/s2g/cli.js install-mod",

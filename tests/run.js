@@ -47,6 +47,7 @@ const {
   secondaryWeaponForesightFragment
 } = require('../src/s2g/goh/vehicle-visual');
 const { expandedArrayPositions } = require('../src/s2g/geometry/procedural-parts');
+const { addMeshTangents } = require('../src/s2g/geometry/mesh-tangents');
 const { parseObj, ensureGemWinding } = require('../src/s2g/geometry/obj-mesh');
 const {
   supportTrackPath,
@@ -62,7 +63,11 @@ const {
 } = require('../src/s2g/geometry/sprocket-running-gear');
 const { readCatalogObject } = require('../src/s2g/sprocket/addressables-catalog');
 const { parsePartJson } = require('../src/s2g/sprocket/part-registry');
-const { buildSprocketWeaponAssets } = require('../src/s2g/geometry/sprocket-weapons');
+const {
+  buildSprocketWeaponAssets,
+  casemateExposureAdjustment,
+  ensureGemClockwiseWinding
+} = require('../src/s2g/geometry/sprocket-weapons');
 const {
   decodePng,
   encodePng,
@@ -73,7 +78,9 @@ const {
 } = require('../src/s2g/geometry/raster');
 const {
   resolvePrimaryTurretRig,
-  splitMeshForPrimaryRig
+  resolveWeaponRigPlan,
+  splitMeshForPrimaryRig,
+  splitMeshForWeaponRigPlan
 } = require('../src/s2g/geometry/sprocket-rig');
 const {
   collectPartModels,
@@ -105,19 +112,25 @@ const {
   resolvePlayableGun,
   resolvePlayableGuns,
   sharedMountCannonProfile,
+  shareEmptyCannonAmmunition,
   sprocketFuelProfile,
   gearedSpeedKph,
   sprocketMobilityProfile,
   crewTemplateForRoles,
   sprocketCrewProfile,
   sprocketSecondaryWeaponProfile,
+  sprocketSmokeLauncherProfile,
+  smokeScreenDefinition,
   secondaryWeaponDefinition,
   secondaryAmmoInventory,
   secondaryWeaponControllerDefinition,
   selectGohAmmoType,
   sprocketMainAmmunitionProfile,
   vehicleAmmoInventory,
-  cannonWeaponDefinition
+  cannonWeaponDefinition,
+  assignCannonCrew,
+  linkCannonsByTurret,
+  cannonControllerDefinition
 } = require('../src/s2g/goh/playable-vehicle');
 
 const root = path.resolve(__dirname, '..');
@@ -235,9 +248,9 @@ test('packs Sprocket cannon rounds and maps their projectile type to GoH ammunit
   });
   assert.strictEqual(profile.operable, true);
   assert.strictEqual(profile.totalRounds, 36);
-  assert.strictEqual(profile.initialItem, 'ammo bulletusa_75x350 ap');
+  assert.strictEqual(profile.initialItem, 'bulletusa_75x350 ap');
   assert.ok(vehicleAmmoInventory(profile, { weapons: [] })
-    .includes('{item "ammo bulletusa_75x350 ap" 36}'));
+    .includes('{item "bulletusa_75x350 ap" 36}'));
   const mismatched = analyzeBlueprint(fixture);
   mismatched.weapons[0].shell.blueprintId = 9999;
   const fallback = sprocketMainAmmunitionProfile(mismatched, {
@@ -267,6 +280,37 @@ test('builds a playable casemate rig without a turret ring or trunnion object', 
   assert.strictEqual(rig.pivotSource, 'fixed cannon origin fallback');
   assert.deepStrictEqual(rig.traverseDeg, { min: -3, max: 3 });
   assert.deepStrictEqual(rig.elevationDeg, { min: -5, max: 15 });
+});
+
+test('plans independent bones for multiple turret rings and gun mounts', () => {
+  const transform = (positionM) => ({
+    positionM, rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1
+  });
+  const plan = resolveWeaponRigPlan({
+    scene: { nodes: [
+      { objectVuid: 0, parentVuid: -1, tags: [], transform: transform([0, 0, 0]) },
+      { objectVuid: 10, parentVuid: 0, tags: ['turretRing'], transform: transform([0, 0, 1]) },
+      { objectVuid: 11, parentVuid: 10, tags: ['trunnions'], transform: transform([0, 0, 0.5]) },
+      { objectVuid: 12, parentVuid: 11, tags: ['cannon'], transform: transform([0, 0, 0]) },
+      { objectVuid: 13, parentVuid: 10, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 20, parentVuid: 0, tags: ['turretRing'], transform: transform([1, 0, 1]) },
+      { objectVuid: 21, parentVuid: 20, tags: ['trunnions'], transform: transform([0, 0, 0.5]) },
+      { objectVuid: 22, parentVuid: 21, tags: ['cannon'], transform: transform([0, 0, 0]) },
+      { objectVuid: 23, parentVuid: 20, tags: ['plateStructure'], transform: transform([0, 0, 0]) }
+    ] },
+    structures: [{ objectVuid: 13 }, { objectVuid: 23 }],
+    weapons: [
+      { objectVuid: 12, name: 'A', caliberMm: 47, mountProfile: 'TURRET_MAIN', turretTraverseDeg: { ringObjectVuid: 10, min: -90, max: 90 } },
+      { objectVuid: 22, name: 'B', caliberMm: 75, mountProfile: 'SECONDARY_TURRET', turretTraverseDeg: { ringObjectVuid: 20, min: -180, max: 180 } }
+    ]
+  }, 20);
+  assert.strictEqual(plan.profile, 'MULTI_TURRET');
+  assert.strictEqual(plan.turretCount, 2);
+  assert.strictEqual(plan.turretGunCount, 2);
+  assert.strictEqual(plan.requiresIndependentTurretBones, true);
+  assert.deepStrictEqual(plan.turrets.map((turret) => turret.structureVuids), [[13], [23]]);
+  assert.deepStrictEqual(plan.turrets.map((turret) => turret.bone), ['turret', 'aux_turret1']);
+  assert.deepStrictEqual(plan.turrets.flatMap((turret) => turret.guns.map((gun) => gun.bone)), ['gun_rot', 'gun_rot1']);
 });
 
 test('converts editable PNG textures to uncompressed GoH TGA textures', () => {
@@ -346,7 +390,7 @@ test('maps multiple cannons sharing one turret mount to separate GoH places', ()
   };
   const mount = sharedMountCannonProfile(ir, visual);
   assert.strictEqual(mount.supported, true);
-  assert.deepStrictEqual(mount.weapons.map((weapon) => weapon.place), ['gun', 'gun2']);
+  assert.deepStrictEqual(mount.weapons.map((weapon) => weapon.place), ['gun', 'gun1']);
   const index = { guns: [{
     id: '75mm_m3', caliberMm: 75, barrelLengthInCalibers: 40,
     role: 'tank_gun', filling: 'bulletusa_75x350',
@@ -356,11 +400,92 @@ test('maps multiple cannons sharing one turret mount to separate GoH places', ()
   const definition = cannonWeaponDefinition(mount.weapons.map((weapon) => ({
     ...weapon,
     gunId: '75mm_m3',
-    ammunition: { initialItem: 'ammo bulletusa_75x350 ap' }
+    ammunition: { initialItem: 'bulletusa_75x350 ap' }
   })));
-  assert.ok(definition.includes('{place "gun2"'));
+  assert.ok(definition.includes('{place "gun1"'));
   assert.ok(definition.includes('{foresight "foresight2"}'));
   assert.ok(definition.includes('{type "coaxial"}'));
+});
+
+test('maps independent turret cannons and shares same-caliber vehicle ammunition', () => {
+  const ir = { weapons: [
+    { objectVuid: 1, caliberMm: 47, mountProfile: 'TURRET_MAIN' },
+    { objectVuid: 2, caliberMm: 47, mountProfile: 'SECONDARY_TURRET' }
+  ] };
+  const visual = {
+    riggedVisual: {
+      primaryRig: { weaponObjectVuid: 1 },
+      weaponRigPlan: {
+        profile: 'MULTI_TURRET',
+        turretCount: 2,
+        turrets: [
+          { index: 1, bone: 'turret', guns: [{ weaponObjectVuid: 1, place: 'gun', foresightBone: 'foresight1', bone: 'gun_rot', modelBone: 'gun' }] },
+          { index: 2, bone: 'aux_turret1', guns: [{ weaponObjectVuid: 2, place: 'gun1', foresightBone: 'foresight2', bone: 'gun_rot1', modelBone: 'gun1' }] }
+        ]
+      }
+    },
+    sprocketWeapons: { muzzles: [
+      { objectVuid: 1, foresightBone: 'foresight1' },
+      { objectVuid: 2, foresightBone: 'foresight2' }
+    ] }
+  };
+  const mount = sharedMountCannonProfile(ir, visual);
+  assert.strictEqual(mount.supported, true);
+  assert.strictEqual(mount.independentTurrets, true);
+  assert.deepStrictEqual(mount.weapons.map((weapon) => weapon.turretBone), ['turret', 'aux_turret1']);
+  const shared = shareEmptyCannonAmmunition(ir, [
+    { gunId: '47mm', initialItem: 'ammo 47 ap', availableTypes: ['ap'], totalRounds: 72 },
+    { gunId: '47mm', initialItem: null, availableTypes: [], totalRounds: 0 }
+  ]);
+  assert.strictEqual(shared[1].initialItem, 'ammo 47 ap');
+  assert.strictEqual(shared[1].totalRounds, 0);
+  assert.strictEqual(shared[1].sharedPoolWeaponIndex, 0);
+  const controllers = cannonControllerDefinition([
+    { gunBone: 'gun_rot', turretBone: 'turret', elevationDeg: { min: -10, max: 20 }, traverseDeg: { min: -126, max: 126 } },
+    { gunBone: 'gun_rot1', turretBone: 'aux_turret1', elevationDeg: { min: -7.5, max: 20 }, traverseDeg: { min: -180, max: 180 } }
+  ]);
+  assert.ok(controllers.includes('{bone "gun_rot1"'));
+  assert.ok(controllers.includes('{limits -7.5 20}'));
+  assert.ok(controllers.includes('{bone "aux_turret1"'));
+  assert.ok(controllers.includes('{limits -180 180}'));
+  const crewed = assignCannonCrew([
+    { place: 'gun', turretBone: 'turret' },
+    { place: 'gun1', turretBone: 'turret' },
+    { place: 'gun2', turretBone: 'aux_turret1' }
+  ], { slots: ['gunner', 'driver', 'charger', 'charger2', 'gunner3', 'commander'] });
+  assert.deepStrictEqual(crewed.map((cannon) => [cannon.gunnerPlace, cannon.chargerPlace]), [
+    ['gunner', 'charger'],
+    ['gunner', 'charger'],
+    ['gunner3', 'charger2']
+  ]);
+  const linked = linkCannonsByTurret(crewed.map((cannon, index) => ({
+    ...cannon,
+    gunId: index < 2 ? '47mm' : '75mm',
+    ammunition: { initialItem: index < 2 ? '47mm ap' : '75mm ap' }
+  })));
+  assert.strictEqual(linked[0].barrelCount, 2);
+  assert.strictEqual(linked[1].linkedToPlace, 'gun');
+  assert.strictEqual(linked[2].barrelCount, 1);
+  assert.strictEqual(linked[0].shooterBone, 'shooter00');
+  assert.strictEqual(linked[1].shooterBone, 'shooter01');
+  assert.strictEqual(linked[2].auxiliaryTurret, true);
+  assert.ok(cannonWeaponDefinition(linked).includes('{Barrels 2}'));
+  assert.ok(!cannonWeaponDefinition(linked).includes('{place "gun1"'));
+  assert.ok(cannonWeaponDefinition(linked).includes('{ai_in_manual}'));
+});
+
+test('maps each Sprocket smoke-launcher object to three native grenades', () => {
+  const smoke = sprocketSmokeLauncherProfile({
+    sprocketAccessories: { instances: [
+      { objectVuid: 1, partName: 'germanSmokeLauncher', role: 'turret_1' },
+      { objectVuid: 2, partName: 'germanSmokeLauncher', role: 'turret_2' }
+    ] }
+  });
+  assert.strictEqual(smoke.launcherCount, 2);
+  assert.strictEqual(smoke.totalGrenades, 6);
+  assert.strictEqual(smoke.item, 'nbks grenade');
+  assert.ok(smokeScreenDefinition(smoke).includes('{itemTags "grenade nbks"}'));
+  assert.ok(vehicleAmmoInventory([], { weapons: [] }, smoke).includes('{item "nbks grenade" 6}'));
 });
 
 test('treats a limited turret ring as a casemate', () => {
@@ -814,7 +939,7 @@ test('maps Sprocket plate structures into a clockwise GEM EPLY mesh', () => {
   const mesh = buildGemVehicleMesh(ir);
   const resized = buildGemVehicleMesh(ir, 's2g_vehicle.mtl', { targetHullHeightM: 2 });
   const parsed = parseEply(encodeEply(mesh));
-  assert.deepStrictEqual(sprocketToGem([1, 2, 3]), [60, 20, 40]);
+  assert.deepStrictEqual(sprocketToGem([1, 2, 3]), [60, -20, 40]);
   assert.strictEqual(mesh.statistics.structureCount, 2);
   assert.strictEqual(mesh.statistics.vertexCount, 8);
   assert.strictEqual(mesh.statistics.triangleCount, 4);
@@ -859,14 +984,14 @@ test('splits turret geometry around Sprocket-derived rotation pivots', () => {
   assert.deepStrictEqual(split.parts[1].mesh.statistics.bounds.max, [20, 16, 16]);
 });
 
-test('expands grouped Sprocket wheel arrays symmetrically', () => {
+test('expands Sprocket wheel arrays by longitudinal axle groups', () => {
   const positions = expandedArrayPositions({
     transform: { positionM: [0, 0.025, -1.715] },
     array: { count: 4, perGroup: 2, spacingM: 0.135, lengthM: 5.412, xOffsetM: 0.991 }
   }, 5.412);
-  assert.strictEqual(positions.length, 8);
-  assert.ok(Math.abs(positions[0] + 1.7825) < 1e-9);
-  assert.ok(Math.abs(positions[7] - 1.7825) < 1e-9);
+  assert.strictEqual(positions.length, 4);
+  assert.ok(Math.abs(positions[0] + 1.715) < 1e-9);
+  assert.ok(Math.abs(positions[3] - 1.715) < 1e-9);
 });
 
 test('preserves Sprocket wheel dimensions and part GUIDs', () => {
@@ -1010,14 +1135,62 @@ test('collects and transforms nested Sprocket part model components', () => {
     partScale: 0.5,
     material: 'fixture.mtl'
   });
-  assert.deepStrictEqual(mesh.vertices[0].position, [10, 15, 10]);
+  assert.deepStrictEqual(mesh.vertices[0].position, [10, -15, 10]);
   const offsetMesh = transformPartModelMesh(source, models[1], {
     gemScale: 10,
     partScale: 0.5,
     gemOffset: [0, 2, 0],
     material: 'fixture.mtl'
   });
-  assert.deepStrictEqual(offsetMesh.vertices[0].position, [10, 17, 10]);
+  assert.deepStrictEqual(offsetMesh.vertices[0].position, [10, -13, 10]);
+  const unityMesh = transformPartModelMesh(source, models[1], {
+    gemScale: 10,
+    partScale: 0.5,
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(unityMesh.vertices[0].position, [20, -5, 10]);
+});
+
+test('rotates rear-facing wheel mounts around their axle', () => {
+  const source = {
+    vertices: [
+      { position: [1, 2, 3], normal: [0, 1, 0], uv: [0, 0] },
+      { position: [0, 2, 3], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [0, 2, 2], normal: [0, 1, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const mesh = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 1,
+    rearFacing: true,
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(mesh.vertices[0].position, [-3, -1, -2]);
+  const uprightEndpoint = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 1,
+    rearFacing: true,
+    rearFacingAxis: 'vertical',
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(uprightEndpoint.vertices[0].position, [-3, 1, 2]);
+});
+
+test('ensures a minimum visible casemate barrel length', () => {
+  const adjustment = casemateExposureAdjustment({
+    weapons: [{ barrelLengthMm: 1000, caliberMm: 50 }]
+  }, {
+    casemate: true,
+    gunPivotGem: [40, 0, 0]
+  }, {
+    max: [58, 10, 10]
+  }, 20, [20, 0, 0]);
+  assert.strictEqual(adjustment.applied, true);
+  assert.strictEqual(adjustment.extensionGem, 5);
+  assert.strictEqual(adjustment.forwardScale, 1.25);
+  assert.strictEqual(adjustment.resultingVisibleGem, 7);
 });
 
 test('classifies placed Sprocket accessories by rig ancestry', () => {
@@ -1061,7 +1234,7 @@ test('places Sprocket accessory meshes through the vehicle scene transform', () 
     rig: {},
     material: 'fixture.mtl'
   });
-  assert.deepStrictEqual(mesh.vertices[0].position, [60, 20, 40]);
+  assert.deepStrictEqual(mesh.vertices[0].position, [60, -20, 40]);
   const mirroredNode = {
     ...node,
     sourceFlags: 6,
@@ -1130,8 +1303,22 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(envelope.heightMin + 0.114) < 1e-9);
   assert.ok(Math.abs(envelope.heightMax - 0.893) < 1e-9);
   const lateral = resolveLateralPlacement(ir, 0.831, 0.02);
-  assert.ok(Math.abs(lateral.trackCenterM - 1.039) < 1e-9);
-  assert.ok(Math.abs(lateral.outwardShiftM - 0.308) < 1e-9);
+  assert.ok(Math.abs(lateral.trackCenterM - 0.731) < 1e-9);
+  assert.strictEqual(lateral.outwardShiftM, 0);
+  assert.strictEqual(lateral.exactSourcePlacement, true);
+});
+
+test('writes generated cannon faces with GEM clockwise exterior winding', () => {
+  const mesh = {
+    vertices: [
+      { position: [0, 0, 0], normal: [0, 0, 1] },
+      { position: [1, 0, 0], normal: [0, 0, 1] },
+      { position: [0, 1, 0], normal: [0, 0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  assert.strictEqual(ensureGemClockwiseWinding(mesh), 1);
+  assert.deepStrictEqual(mesh.indices, [0, 2, 1]);
 });
 
 test('maps Sprocket suspension settings to bounded GoH prismatic motion', () => {
@@ -1188,21 +1375,21 @@ test('scales generic Sprocket axle rods to the authored roadwheel dimensions', (
   assert.ok(Math.abs(finalSize[2] - 0.03456) < 1e-12);
 });
 
-test('aligns Sprocket axle rods entirely inward from the wheel center', () => {
+test('aligns Sprocket wheel mounts entirely inward from the wheel center', () => {
   const mesh = (minimum, maximum) => ({
     vertices: [
       { position: [0, minimum, 0] },
       { position: [0, maximum, 0] }
     ]
   });
-  const left = mesh(-10, -5);
-  const right = mesh(5, 10);
+  const left = mesh(5, 10);
+  const right = mesh(-10, -5);
   const leftResult = alignAxleRodInward(left, 'left');
   const rightResult = alignAxleRodInward(right, 'right');
-  assert.deepStrictEqual(leftResult.bounds.min, [0, 0, 0]);
-  assert.deepStrictEqual(leftResult.bounds.max, [0, 5, 0]);
-  assert.deepStrictEqual(rightResult.bounds.min, [0, -5, 0]);
-  assert.deepStrictEqual(rightResult.bounds.max, [0, 0, 0]);
+  assert.deepStrictEqual(leftResult.bounds.min, [0, -5, 0]);
+  assert.deepStrictEqual(leftResult.bounds.max, [0, 0, 0]);
+  assert.deepStrictEqual(rightResult.bounds.min, [0, 0, 0]);
+  assert.deepStrictEqual(rightResult.bounds.max, [0, 5, 0]);
 });
 
 test('parses AssetStudio OBJ decimal commas and enforces GEM winding', () => {
@@ -1248,9 +1435,9 @@ test('maps wheel meshes into the GoH revolute-bone frame without changing their 
     'wheel.mtl'
   );
   const local = result.mesh.vertices[0].position;
-  assert.deepStrictEqual(local, [20, -40, -10]);
+  assert.deepStrictEqual(local, [20, -40, 10]);
   const reconstructedBody = [local[0], local[2], -local[1]];
-  assert.deepStrictEqual(reconstructedBody, [20, -10, 40]);
+  assert.deepStrictEqual(reconstructedBody, [20, 10, 40]);
 });
 
 test('decodes optimized Addressables ASCII catalog keys', () => {
@@ -1467,8 +1654,8 @@ test('generates a statically valid native playable bridge', () => {
   assert.strictEqual(validated.manifest.visual.runningGearSuspension.groupCount, 2);
   assert.strictEqual(validated.manifest.weapon.primaryAmmunition.totalRounds, 36);
   const definition = fs.readFileSync(validated.paths.defPath, 'utf8');
-  assert.ok(definition.includes('{weapon "75mm_m3" filling "ammo bulletusa_75x350 ap" 1}'));
-  assert.ok(definition.includes('{item "ammo bulletusa_75x350 ap" 36}'));
+  assert.ok(definition.includes('{weapon "75mm_m3" filling "bulletusa_75x350 ap" 1}'));
+  assert.ok(definition.includes('{item "bulletusa_75x350 ap" 36}'));
   const extension = fs.readFileSync(validated.paths.extPath, 'utf8');
   assert.ok(extension.includes('{component "body"}'));
   assert.ok(extension.includes('{component "turret"}'));

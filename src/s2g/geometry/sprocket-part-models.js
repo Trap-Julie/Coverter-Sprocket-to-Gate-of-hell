@@ -80,23 +80,37 @@ function objToUnity(point) {
   return [Number(point[2]), Number(point[1]), Number(point[0])];
 }
 
+function sourceToUnity(point, convention) {
+  if (convention === 'unity') return vector(point, [0, 0, 0]);
+  return objToUnity(point);
+}
+
 function unityToGem(point) {
-  return [Number(point[2]), Number(point[0]), Number(point[1])];
+  // Unity/Sprocket is left-handed (X right, Y up, Z forward), while GEM uses
+  // X forward, Y left, Z up. Negating Unity X avoids mirroring asymmetric
+  // parts when changing the axis order.
+  return [Number(point[2]), -Number(point[0]), Number(point[1])];
 }
 
 function applyChain(point, chain) {
   return (chain || []).reduce((value, transform) => applyLocalTransform(value, transform), [...point]);
 }
 
-function applyRearFacing(point, rearFacing) {
-  return rearFacing ? [-point[0], point[1], -point[2]] : point;
+function applyRearFacing(point, rearFacing, axis = 'axle') {
+  if (!rearFacing) return point;
+  // Suspension arms reverse around the axle. Endpoint support plates remain
+  // upright and reverse around Unity Y so their upper/lower profile is not
+  // moved to the opposite side of the wheel.
+  return axis === 'vertical'
+    ? [-point[0], point[1], -point[2]]
+    : [point[0], -point[1], -point[2]];
 }
 
-function transformDirection(direction, chain, rearFacing) {
+function transformDirection(direction, chain, rearFacing, rearFacingAxis) {
   const origin = applyChain([0, 0, 0], chain);
   const endpoint = applyChain(direction, chain);
   const transformed = endpoint.map((value, axis) => value - origin[axis]);
-  return applyRearFacing(transformed, rearFacing);
+  return applyRearFacing(transformed, rearFacing, rearFacingAxis);
 }
 
 function transformPartModelMesh(source, model, options = {}) {
@@ -106,12 +120,14 @@ function transformPartModelMesh(source, model, options = {}) {
     throw new Error('Sprocket part model requires positive GEM and part scales.');
   }
   const rearFacing = Boolean(options.rearFacing);
+  const rearFacingAxis = options.rearFacingAxis || 'axle';
   const sourceBounds = options.sourceBounds || null;
   const sourceAxisScale = vector(options.sourceAxisScale, [1, 1, 1]);
   const sourceCenter = sourceBounds
     ? sourceBounds.min.map((value, axis) => (Number(value) + Number(sourceBounds.max[axis])) / 2)
     : [0, 0, 0];
   const gemOffset = vector(options.gemOffset, [0, 0, 0]);
+  const sourceAxisConvention = options.sourceAxisConvention || 'assetstudio_lateral_driver';
   const mesh = {
     material: options.material,
     vertices: source.vertices.map((vertex) => {
@@ -122,14 +138,16 @@ function transformPartModelMesh(source, model, options = {}) {
         Number(value) / sourceAxisScale[axis]
       ));
       const unityPosition = applyRearFacing(
-        applyChain(objToUnity(scaledSourcePosition), model.transformChain),
-        rearFacing
+        applyChain(sourceToUnity(scaledSourcePosition, sourceAxisConvention), model.transformChain),
+        rearFacing,
+        rearFacingAxis
       );
       if (options.mirrorLateral) unityPosition[0] *= -1;
       const unityNormal = normalize(transformDirection(
-        objToUnity(scaledSourceNormal),
+        sourceToUnity(scaledSourceNormal, sourceAxisConvention),
         model.transformChain,
-        rearFacing
+        rearFacing,
+        rearFacingAxis
       ));
       if (options.mirrorLateral) unityNormal[0] *= -1;
       return {
@@ -161,6 +179,7 @@ module.exports = {
   partObjectTransform,
   collectPartModels,
   objToUnity,
+  sourceToUnity,
   unityToGem,
   applyChain,
   transformDirection,

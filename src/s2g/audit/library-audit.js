@@ -5,6 +5,7 @@ const path = require('path');
 const { analyzeBlueprint } = require('../sprocket');
 const { matchVehicleGuns } = require('../balance/gun-matcher');
 const { selectProxyProfile } = require('../goh/proxy-profiles');
+const { resolveWeaponRigPlan } = require('../geometry/sprocket-rig');
 
 function vehicleBlueprintFiles(root) {
   const absoluteRoot = path.resolve(root);
@@ -47,8 +48,14 @@ function auditVehicle(filePath, referenceIndex = null) {
     if (!ir.structures.length) issues.push(issue('NO_ARMOR_STRUCTURE', 'blocked', 'Aucune structure blindée exportable.'));
     if (!ir.weapons.length) issues.push(issue('NO_CANNON', 'blocked', 'Aucun canon principal.'));
     const cannonLayout = multiCannonLayout(ir);
+    const rigPlan = resolveWeaponRigPlan(ir, 1);
     if (cannonLayout === 'independent_mounts') {
-      issues.push(issue('MULTIPLE_CANNONS', 'blocked', `${ir.weapons.length} canons : le rig multi-canon reste à implémenter.`));
+      const supportedMultiTurret = rigPlan.profile === 'MULTI_TURRET' && rigPlan.fixedGunCount === 0;
+      issues.push(issue(
+        supportedMultiTurret ? 'MULTI_TURRET_RIG' : 'MULTIPLE_CANNONS',
+        supportedMultiTurret ? 'partial' : 'blocked',
+        `${ir.weapons.length} canons sur ${rigPlan.turretCount} tourelle(s) et ${rigPlan.fixedGunCount} montage(s) fixe(s) : rig indépendant requis.`
+      ));
     }
     if (!(ir.crew && ir.crew.occupiedSeatCount > 0)) issues.push(issue('NO_CREW', 'blocked', 'Aucun siège occupé.'));
     const gear = ir.mobility && ir.mobility.runningGear;
@@ -104,6 +111,7 @@ function auditVehicle(filePath, referenceIndex = null) {
       massKg: ir.physical.massKg,
       cannonCount: ir.weapons.length,
       cannonLayout,
+      rigPlan,
       primaryCaliberMm: ir.weapons[0] && ir.weapons[0].caliberMm || null,
       crewCount: ir.crew.occupiedSeatCount,
       rackCount: ir.ammunition.totalRackCount,

@@ -153,21 +153,32 @@ function automaticWheelInstances(ir) {
       const lengths = definition.array
         ? expandedArrayPositions(definition, track.contactLengthM)
         : [Number(definition.transform.positionM[2])];
-      lengths.forEach((length, index) => result.push({
-        kind,
-        objectVuid: definition.objectVuid,
-        partGuid: definition.partGuid || null,
-        mountPartGuid: definition.mountPartGuid || null,
-        mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
-        mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
-        mountRearFacing: Boolean(definition.mountRearFacing),
-        side: sideName,
-        index,
-        sourcePosition: [width, height, length],
-        diameterM: Number(definition.diameterM),
-        widthM: Number(definition.widthM),
-        array: definition.array ? { ...definition.array } : null
-      }));
+      const perGroup = definition.array
+        ? Math.max(1, Math.round(Number(definition.array.perGroup) || 1))
+        : 1;
+      const axleSpacing = definition.array ? Number(definition.array.spacingM) || 0 : 0;
+      lengths.forEach((length, groupIndex) => {
+        for (let axleIndex = 0; axleIndex < perGroup; axleIndex += 1) {
+          const lateralOffset = (axleIndex - (perGroup - 1) / 2) * axleSpacing;
+          result.push({
+            kind,
+            objectVuid: definition.objectVuid,
+            partGuid: definition.partGuid || null,
+            mountPartGuid: definition.mountPartGuid || null,
+            mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
+            mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
+            mountRearFacing: Boolean(definition.mountRearFacing),
+            side: sideName,
+            index: groupIndex * perGroup + axleIndex,
+            groupIndex,
+            axleIndex,
+            sourcePosition: [width + sideSign * lateralOffset, height, length],
+            diameterM: Number(definition.diameterM),
+            widthM: Number(definition.widthM),
+            array: definition.array ? { ...definition.array } : null
+          });
+        }
+      });
     }
   }
   return result;

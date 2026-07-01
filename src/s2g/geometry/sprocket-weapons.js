@@ -5,11 +5,72 @@ const path = require('path');
 const { encodeEply } = require('../goh/eply');
 const { calculateBounds } = require('../sprocket/geometry');
 const { appendCannons } = require('./procedural-parts');
-const { bodyMeshToGunLocal, bodyPointToGunLocal } = require('./sprocket-rig');
+const { GUN_LOCAL_AXES, bodyMeshToGunLocal, bodyPointToGunLocal } = require('./sprocket-rig');
 const { addMeshTangents } = require('./mesh-tangents');
 
 function indent(source, prefix) {
   return source.split(/\r?\n/).map((line) => `${prefix}${line}`).join('\n');
+}
+
+function ensureGemClockwiseWinding(mesh) {
+  let flipped = 0;
+  for (let index = 0; index + 2 < mesh.indices.length; index += 3) {
+    const a = mesh.vertices[mesh.indices[index]];
+    const b = mesh.vertices[mesh.indices[index + 1]];
+    const c = mesh.vertices[mesh.indices[index + 2]];
+    const ab = b.position.map((value, axis) => value - a.position[axis]);
+    const ac = c.position.map((value, axis) => value - a.position[axis]);
+    const geometric = [
+      ab[1] * ac[2] - ab[2] * ac[1],
+      ab[2] * ac[0] - ab[0] * ac[2],
+      ab[0] * ac[1] - ab[1] * ac[0]
+    ];
+    const normal = a.normal.map((value, axis) => value + b.normal[axis] + c.normal[axis]);
+    const alignment = geometric.reduce((sum, value, axis) => sum + value * normal[axis], 0);
+    // GEM/DirectX treats clockwise triangles as front-facing, which is the
+    // opposite sign of the right-handed geometric normal used above.
+    if (alignment > 0) {
+      [mesh.indices[index + 1], mesh.indices[index + 2]] =
+        [mesh.indices[index + 2], mesh.indices[index + 1]];
+      flipped += 1;
+    }
+  }
+  return flipped;
+}
+
+function casemateExposureAdjustment(ir, rig, hullBounds, scale, muzzleLocalGem) {
+  const weapon = ir && ir.weapons && ir.weapons[0];
+  const muzzleForwardGem = Number(muzzleLocalGem && muzzleLocalGem[0]);
+  if (!rig || !rig.casemate || !weapon || (ir.weapons || []).length !== 1 ||
+      !hullBounds || !Number.isFinite(muzzleForwardGem) || muzzleForwardGem <= 0) {
+    return { applied: false, forwardScale: 1, extensionGem: 0 };
+  }
+  const barrelLengthGem = Number(weapon.barrelLengthMm) / 1000 * Number(scale);
+  const caliberGem = Number(weapon.caliberMm) / 1000 * Number(scale);
+  if (![barrelLengthGem, caliberGem].every((value) => Number.isFinite(value) && value > 0)) {
+    return { applied: false, forwardScale: 1, extensionGem: 0 };
+  }
+  const hullFrontGem = Number(hullBounds.max && hullBounds.max[0]);
+  const pivotForwardGem = Number(rig.gunPivotGem && rig.gunPivotGem[0]);
+  if (![hullFrontGem, pivotForwardGem].every(Number.isFinite)) {
+    return { applied: false, forwardScale: 1, extensionGem: 0 };
+  }
+  const visibleGem = pivotForwardGem + muzzleForwardGem - hullFrontGem;
+  const targetVisibleGem = Math.max(caliberGem * 6, barrelLengthGem * 0.35);
+  const requestedExtensionGem = Math.max(0, targetVisibleGem - visibleGem);
+  const extensionGem = Math.min(requestedExtensionGem, barrelLengthGem * 0.35);
+  const forwardScale = (muzzleForwardGem + extensionGem) / muzzleForwardGem;
+  return {
+    applied: extensionGem > 1e-6,
+    method: 'minimum casemate barrel exposure from hull bounds',
+    forwardScale,
+    extensionGem,
+    sourceVisibleGem: visibleGem,
+    targetVisibleGem,
+    resultingVisibleGem: visibleGem + extensionGem,
+    hullFrontGem,
+    pivotForwardGem
+  };
 }
 
 function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
@@ -20,13 +81,29 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
   const statistics = appendCannons(mesh, ir, scale, { ignoreHierarchyScale: true });
   if (!mesh.vertices.length || !mesh.indices.length) return null;
   if (options.rig) bodyMeshToGunLocal(mesh, options.rig);
+  const sourceMuzzles = (statistics.muzzles || []).map((muzzle) =>
+    bodyPointToGunLocal(muzzle.positionGem, options.rig)
+  );
+  const exposure = casemateExposureAdjustment(
+    ir,
+    options.rig,
+    options.hullBounds,
+    scale,
+    sourceMuzzles[0]
+  );
+  if (exposure.applied) {
+    for (const vertex of mesh.vertices) vertex.position[0] *= exposure.forwardScale;
+  }
+  statistics.correctedTriangleWinding = ensureGemClockwiseWinding(mesh);
   addMeshTangents(mesh);
   const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
   const muzzles = (statistics.muzzles || []).map((muzzle, index) => ({
     index: index + 1,
     objectVuid: muzzle.objectVuid,
     foresightBone: `foresight${index + 1}`,
-    positionGem: bodyPointToGunLocal(muzzle.positionGem, options.rig)
+    positionGem: sourceMuzzles[index].map((value, axis) =>
+      axis === 0 ? value * exposure.forwardScale : value
+    )
   }));
   const firstMuzzle = muzzles[0];
   const muzzlePositionGem = firstMuzzle
@@ -72,6 +149,7 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
       recoilBoneReady: Boolean(options.rig),
       muzzleBoneReady: Boolean(options.rig),
       bounds,
+      exposure,
       ...statistics,
       muzzlePositionGem,
       muzzles,
@@ -83,4 +161,91 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
   };
 }
 
-module.exports = { buildSprocketWeaponAssets, indent };
+function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
+  const plan = options.rigPlan;
+  if (!plan || !Array.isArray(plan.turrets) || plan.profile !== 'MULTI_TURRET') return null;
+  const scale = Number(options.gemScale);
+  const references = [];
+  const weapons = [];
+  const muzzles = [];
+  let vertexCount = 0;
+  let triangleCount = 0;
+  fs.mkdirSync(entityDirectory, { recursive: true });
+  for (const turret of plan.turrets) {
+    for (const gun of turret.guns) {
+      const weapon = (ir.weapons || []).find((candidate) =>
+        Number(candidate.objectVuid) === Number(gun.weaponObjectVuid)
+      );
+      if (!weapon) throw new Error(`Missing Sprocket weapon ${gun.weaponObjectVuid} for multi-turret rig.`);
+      const mesh = { vertices: [], indices: [], material: 's2g_vehicle.mtl' };
+      const statistics = appendCannons(mesh, { ...ir, weapons: [weapon] }, scale, {
+        ignoreHierarchyScale: true
+      });
+      const rig = { gunPivotGem: gun.pivotGem, gunLocalAxes: GUN_LOCAL_AXES };
+      bodyMeshToGunLocal(mesh, rig);
+      statistics.correctedTriangleWinding = ensureGemClockwiseWinding(mesh);
+      addMeshTangents(mesh);
+      const fileName = `s2g_cannon_${gun.globalIndex}.ply`;
+      fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
+      const muzzleSource = statistics.muzzles && statistics.muzzles[0];
+      const muzzlePositionGem = muzzleSource
+        ? bodyPointToGunLocal(muzzleSource.positionGem, rig)
+        : [Number(weapon.barrelLengthMm) / 1000 * scale, 0, 0];
+      const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
+      const profile = {
+        index: gun.globalIndex,
+        turretIndex: turret.index,
+        objectVuid: weapon.objectVuid,
+        name: weapon.name,
+        caliberMm: weapon.caliberMm,
+        breechLengthMm: weapon.breechLengthMm,
+        barrelLengthMm: weapon.barrelLengthMm,
+        mountProfile: weapon.mountProfile,
+        turretBone: turret.bone,
+        gunBone: gun.bone,
+        modelBone: gun.modelBone,
+        place: gun.place,
+        foresightBone: gun.foresightBone,
+        fileName,
+        bounds,
+        muzzlePositionGem
+      };
+      weapons.push(profile);
+      muzzles.push({
+        index: gun.globalIndex,
+        objectVuid: weapon.objectVuid,
+        turretIndex: turret.index,
+        gunBone: gun.bone,
+        modelBone: gun.modelBone,
+        foresightBone: gun.foresightBone,
+        positionGem: muzzlePositionGem
+      });
+      references.push(fileName);
+      vertexCount += mesh.vertices.length;
+      triangleCount += mesh.indices.length / 3;
+    }
+  }
+  return {
+    fragment: '',
+    references,
+    profile: {
+      sourceGeometry: 'independent Sprocket cannon barrel segments by turret and trunnion',
+      multiRig: true,
+      gemScale: scale,
+      turretCount: plan.turretCount,
+      cannonCount: weapons.length,
+      vertexCount,
+      triangleCount,
+      weapons,
+      muzzles
+    }
+  };
+}
+
+module.exports = {
+  buildSprocketWeaponAssets,
+  buildSprocketMultiWeaponAssets,
+  casemateExposureAdjustment,
+  ensureGemClockwiseWinding,
+  indent
+};

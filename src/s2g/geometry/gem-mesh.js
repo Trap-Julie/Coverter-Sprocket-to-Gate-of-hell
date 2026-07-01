@@ -10,9 +10,10 @@ const { APPLIED_HUMAN_SCALE } = require('./human-scale');
 const SPROCKET_TO_GEM_SCALE = APPLIED_HUMAN_SCALE;
 
 function sprocketToGem(point, scale = SPROCKET_TO_GEM_SCALE) {
+  const lateral = -Number(point[0]) * scale;
   return [
     Number(point[2]) * scale,
-    Number(point[0]) * scale,
+    lateral || 0,
     Number(point[1]) * scale
   ];
 }

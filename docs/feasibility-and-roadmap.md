@@ -469,6 +469,15 @@ chaque pièce Sprocket et exporte ses BaseColour, Normal, ARM et DPMask, puis le
 paint job Powertrain. Les textures sources, aperçus bakés et paramètres JSON
 restent séparés afin de permettre une modification ultérieure.
 
+Les normal maps générées utilisent désormais DDS BC3/DXT5 avec mipmaps. Les
+meshes statiques bump emploient le stride EPLY vanilla de 48 octets et des
+tangentes ; les tracks skinnées conservent leur stride de 56 octets.
+
+Le casemate `B4 Bratten` passe la conversion statique complète avec un rig de
+canon fixe, quatre équipiers, trois MG34 et 144 obus de 30 mm. `Nova-2A` sert de
+fixture multi-tourelle : le plan détecte deux anneaux, trois canons, deux
+tourillons indépendants sur la première tourelle et un sur la seconde.
+
 ### Jalon 7 — Conversion gameplay complète
 
 - blindage par zones à partir des faces et normales ;

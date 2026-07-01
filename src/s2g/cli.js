@@ -12,6 +12,7 @@ const { loadOrBuildReferenceIndex } = require('./goh/reference-index');
 const { matchVehicleGuns } = require('./balance/gun-matcher');
 const { writeGltf } = require('./geometry/gltf-exporter');
 const { calibrateHumanScale } = require('./geometry/human-scale');
+const { resolveWeaponRigPlan } = require('./geometry/sprocket-rig');
 const { generateMeshSpike, validateMeshSpike } = require('./goh/mesh-spike');
 const { generateVehicleVisual, validateVehicleVisual } = require('./goh/vehicle-visual');
 const { generatePlayableVehicle, validatePlayableVehicle } = require('./goh/playable-vehicle');
@@ -35,6 +36,7 @@ function printUsage() {
     '  node src/s2g/cli.js inspect <vehicle.blueprint> [--output <directory>]',
     '  node src/s2g/cli.js validate-source <vehicle.blueprint> [--json]',
     '  node src/s2g/cli.js audit-library <factions-directory> [--goh <goh-install>] [--output <directory>]',
+    '  node src/s2g/cli.js plan-rigs <vehicle.blueprint> [--output <directory>] [--scale <factor>]',
     '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>]',
     '  node src/s2g/cli.js validate-conversion <mod-directory>',
     '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
@@ -56,6 +58,7 @@ function printUsage() {
     '  inspect          Generate vehicle.json and analysis.md.',
     '  validate-source  Validate and summarize a Sprocket blueprint.',
     '  audit-library    Audit every vehicle blueprint before automatic conversion.',
+    '  plan-rigs        Build the independent turret/gun hierarchy required by the native rig.',
     '  convert          Run the complete native conversion pipeline in staging.',
     '  validate-conversion  Validate visual, playable entity and conversion manifest.',
     '  install-mod      Explicitly install a validated native conversion into GoH/mods.',
@@ -213,6 +216,25 @@ function auditLibraryCommand(root, options) {
     ''
   ].join('\n'));
   return report;
+}
+
+function planRigsCommand(source, options) {
+  const ir = analyzeBlueprint(source);
+  const plan = resolveWeaponRigPlan(ir, options.scale || 20);
+  const outputDirectory = path.resolve(options.output || path.join('out', slugify(ir.identity.name)));
+  const outputPath = path.join(outputDirectory, 'rig-plan.json');
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  fs.writeFileSync(outputPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+  process.stdout.write([
+    `Vehicule : ${ir.identity.name}`,
+    `Profil : ${plan.profile}`,
+    `Tourelles : ${plan.turretCount}`,
+    `Canons en tourelle : ${plan.turretGunCount}`,
+    `Canons fixes : ${plan.fixedGunCount}`,
+    `Plan : ${outputPath}`,
+    ''
+  ].join('\n'));
+  return plan;
 }
 
 function convertCommand(source, options) {
@@ -531,6 +553,7 @@ function main(argv = process.argv.slice(2)) {
     if (command === 'inspect') inspect(source, parsed.options);
     else if (command === 'validate-source') validateSource(source, parsed.options);
     else if (command === 'audit-library') auditLibraryCommand(source, parsed.options);
+    else if (command === 'plan-rigs') planRigsCommand(source, parsed.options);
     else if (command === 'convert') convertCommand(source, parsed.options);
     else if (command === 'validate-conversion') validateConversionCommand(source);
     else if (command === 'install-mod') installModCommand(source, parsed.options);
@@ -565,6 +588,7 @@ module.exports = {
   inspect,
   validateSource,
   auditLibraryCommand,
+  planRigsCommand,
   convertCommand,
   validateConversionCommand,
   installModCommand,

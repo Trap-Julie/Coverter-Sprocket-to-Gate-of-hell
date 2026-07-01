@@ -90,13 +90,23 @@ function resolvePlayableGuns(ir, proxy = {}, referenceIndex = null) {
   return report.weapons.map((weaponReport, index) => {
     const match = weaponReport.matches[0];
     if (!match) throw new Error(`No GoH gun match for Sprocket cannon ${index + 1}.`);
+    const filling = match.reference.filling;
+    const indexedShellIds = (referenceIndex.shells || [])
+      .map((shell) => shell.id)
+      .filter((id) => filling && String(id).startsWith(`${filling}.`));
+    const shellIds = match.reference.shellIds && match.reference.shellIds.length
+      ? match.reference.shellIds
+      : indexedShellIds;
+    const ammunitionTypes = shellIds.length
+      ? [...new Set(shellIds.map((id) => String(id).split('.').pop()))]
+      : match.reference.ammunitionTypes;
     return {
       matchedGunId: match.gunId,
       matchedGun: {
         id: match.reference.id,
-        filling: match.reference.filling,
-        ammunitionTypes: match.reference.ammunitionTypes,
-        shellIds: match.reference.shellIds
+        filling,
+        ammunitionTypes,
+        shellIds
       },
       gunMatchScore: match.score,
       fallbackMethod: 'direct native gun match without a vanilla vehicle proxy'
@@ -107,8 +117,41 @@ function resolvePlayableGuns(ir, proxy = {}, referenceIndex = null) {
 function sharedMountCannonProfile(ir, visual) {
   const weapons = ir.weapons || [];
   const rig = visual && visual.riggedVisual && visual.riggedVisual.primaryRig;
+  const rigPlan = visual && visual.riggedVisual && visual.riggedVisual.weaponRigPlan;
   const muzzles = visual && visual.sprocketWeapons && visual.sprocketWeapons.muzzles || [];
   if (!weapons.length || !rig) return { supported: false, reason: 'primary rig unavailable', weapons: [] };
+  if (rigPlan && rigPlan.profile === 'MULTI_TURRET') {
+    const plannedByObject = new Map(rigPlan.turrets.flatMap((turret) =>
+      turret.guns.map((gun) => [Number(gun.weaponObjectVuid), { turret, gun }])
+    ));
+    const profiles = weapons.map((weapon, index) => {
+      const planned = plannedByObject.get(Number(weapon.objectVuid));
+      const muzzle = muzzles.find((entry) => Number(entry.objectVuid) === Number(weapon.objectVuid));
+      return {
+        index: index + 1,
+        objectVuid: weapon.objectVuid,
+        place: planned && planned.gun.place || (index === 0 ? 'gun' : `gun${index + 1}`),
+        foresightBone: planned && planned.gun.foresightBone || muzzle && muzzle.foresightBone || `foresight${index + 1}`,
+        mountProfile: weapon.mountProfile,
+        independentRig: true,
+        turretIndex: planned && planned.turret.index || null,
+        turretBone: planned && planned.turret.bone || null,
+        traverseDeg: planned && planned.turret.traverseDeg || null,
+        gunBone: planned && planned.gun.bone || null,
+        modelBone: planned && planned.gun.modelBone || null,
+        elevationDeg: planned && planned.gun.elevationDeg || null
+      };
+    });
+    return {
+      supported: profiles.every((profile) => plannedByObject.has(Number(profile.objectVuid)) &&
+        muzzles.some((entry) => Number(entry.objectVuid) === Number(profile.objectVuid))),
+      reason: `${rigPlan.turretCount} independent turret rigs with ${profiles.length} cannon places`,
+      ringObjectVuid: null,
+      independentTurrets: true,
+      turretCount: rigPlan.turretCount,
+      weapons: profiles
+    };
+  }
   const primary = weapons.find((weapon) => Number(weapon.objectVuid) === Number(rig.weaponObjectVuid));
   if (!primary) return { supported: false, reason: 'primary cannon differs from the visual rig', weapons: [] };
   const primaryRing = primary.turretTraverseDeg && primary.turretTraverseDeg.ringObjectVuid;
@@ -121,7 +164,7 @@ function sharedMountCannonProfile(ir, visual) {
     return {
       index: index + 1,
       objectVuid: weapon.objectVuid,
-      place: index === 0 ? 'gun' : `gun${index + 1}`,
+      place: index === 0 ? 'gun' : `gun${index}`,
       foresightBone: muzzle && muzzle.foresightBone || `foresight${index + 1}`,
       mountProfile: weapon.mountProfile
     };
@@ -441,6 +484,36 @@ function sprocketSecondaryWeaponProfile(visual, crew) {
   };
 }
 
+function sprocketSmokeLauncherProfile(visual) {
+  const launchers = (visual && visual.sprocketAccessories && visual.sprocketAccessories.instances || [])
+    .filter((instance) => /smoke.*launcher|launcher.*smoke/i.test(String(instance.partName || '')));
+  const german = launchers.some((instance) => /german/i.test(String(instance.partName || '')));
+  const grenadesPerLauncher = 3;
+  return {
+    enabled: launchers.length > 0,
+    method: 'Sprocket smoke-launcher accessory objects mapped to native GoH smokescreen inventory',
+    launcherCount: launchers.length,
+    grenadesPerLauncher,
+    totalGrenades: launchers.length * grenadesPerLauncher,
+    item: german ? 'nbks grenade' : 'no8_smoke grenade',
+    itemTags: german ? 'grenade nbks' : 'grenade no8_smoke',
+    cooldownSeconds: 5,
+    launchers: launchers.map((instance) => ({
+      objectVuid: instance.objectVuid,
+      partName: instance.partName,
+      rigRole: instance.role
+    }))
+  };
+}
+
+function smokeScreenDefinition(profile) {
+  if (!profile || !profile.enabled) return '';
+  return `  {extender "smokescreen"
+    {cooldown ${profile.cooldownSeconds}}
+    {itemTags "${profile.itemTags}"}
+  }`;
+}
+
 function secondaryWeaponDefinition(profile) {
   return profile.weapons.filter((weapon) => weapon.operable).map((weapon) => {
     const filling = weapon.initialFilling
@@ -511,7 +584,7 @@ function selectGohAmmoType(shell, availableTypes) {
       : functions.has('he')
         ? ['he', 'he_frag']
         : functions.has('ap')
-          ? ['ap', 'apcbche', 'apcbc', 'apcr', 'hvap']
+          ? ['ap', 'apcbche', 'aphebc', 'apcbc', 'apc', 'apcr', 'hvap']
           : ['ap', 'apcbche', 'he', 'heat'];
   return preferences.find((type) => available.has(type)) || [...available][0] || null;
 }
@@ -535,13 +608,18 @@ function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
   const racks = selectedRacks
     .map((rack) => {
       const ammoType = selectGohAmmoType(rack.shell || mainWeapon && mainWeapon.shell, gun.ammunitionTypes);
+      const shellId = (gun.shellIds || []).find((id) =>
+        String(id).split('.').pop().toLowerCase() === String(ammoType || '').toLowerCase()
+      );
       const rounds = Math.max(0, Math.floor(Number(rack.roundCapacity) || 0));
       return {
         objectVuid: rack.objectVuid,
         shellBlueprintId: rack.shellBlueprintId,
         sourceFunctions: [...projectileFunctionSet(rack.shell || mainWeapon && mainWeapon.shell)],
         ammoType,
-        item: filling && ammoType ? `ammo ${filling} ${ammoType}` : null,
+        item: shellId
+          ? String(shellId).replace(/\./g, ' ')
+          : filling && ammoType ? `${filling} ${ammoType}` : null,
         rounds
       };
     });
@@ -565,7 +643,7 @@ function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
   };
 }
 
-function vehicleAmmoInventory(mainAmmunition, secondaryWeapons) {
+function vehicleAmmoInventory(mainAmmunition, secondaryWeapons, smokeLaunchers = null) {
   const totals = new Map();
   const cannonAmmunition = Array.isArray(mainAmmunition) ? mainAmmunition : [mainAmmunition];
   for (const profile of cannonAmmunition.filter(Boolean)) {
@@ -579,6 +657,9 @@ function vehicleAmmoInventory(mainAmmunition, secondaryWeapons) {
       weapon.ammoInventoryItem,
       (totals.get(weapon.ammoInventoryItem) || 0) + Number(weapon.reserveRounds)
     );
+  }
+  if (smokeLaunchers && smokeLaunchers.enabled && smokeLaunchers.item && smokeLaunchers.totalGrenades > 0) {
+    totals.set(smokeLaunchers.item, (totals.get(smokeLaunchers.item) || 0) + smokeLaunchers.totalGrenades);
   }
   if (!totals.size) return '';
   const items = [...totals.entries()]
@@ -734,34 +815,137 @@ ${armorVolume('mantlet_s2g', mantlet, 'mantlet')}
 }
 
 function cannonWeaponDefinition(cannons) {
-  return cannons.map((cannon, index) => `    {place "${cannon.place}"
-      ${index === 0 ? '{RestoreIKAfterAim}' : '{type "coaxial"}'}
+  return cannons.filter((cannon) => !cannon.linkedToPlace).map((cannon, index) => `    {place "${cannon.place}"
+      ${index === 0 || cannon.independentRig ? '{RestoreIKAfterAim}' : '{type "coaxial"}'}
       {weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
         ? `filling "${cannon.ammunition.initialItem}" 1`
         : 'filled'}}
+      ${cannon.barrelCount > 1 ? `{Barrels ${cannon.barrelCount}}` : ''}
       {foresight "${cannon.foresightBone}"}
-      {gunner "gunner"}
-      {charger "charger"}
+      {gunner "${cannon.gunnerPlace || 'gunner'}"}
+      {charger "${cannon.chargerPlace || 'charger'}"}
       ("abm_dymamic" zeroing(3) dispersion(0.3))
+      ${cannon.auxiliaryTurret ? '{basic}\n      {ai_in_manual}' : ''}
     }`).join('\n');
+}
+
+function linkCannonsByTurret(cannons) {
+  const leaders = new Map();
+  const counts = new Map();
+  const linked = cannons.map((cannon) => {
+    const key = [cannon.turretBone || 'fixed', cannon.gunId, cannon.ammunition && cannon.ammunition.initialItem].join('|');
+    const leader = leaders.get(key);
+    if (!leader) {
+      leaders.set(key, cannon.place);
+      counts.set(cannon.place, 1);
+      return { ...cannon, fireGroup: cannon.place };
+    }
+    counts.set(leader, counts.get(leader) + 1);
+    return { ...cannon, fireGroup: leader, linkedToPlace: leader };
+  });
+  const primaryTurret = linked.find((cannon) => !cannon.linkedToPlace) &&
+    linked.find((cannon) => !cannon.linkedToPlace).turretBone;
+  const grouped = new Map();
+  for (const cannon of linked) {
+    if (!grouped.has(cannon.fireGroup)) grouped.set(cannon.fireGroup, []);
+    grouped.get(cannon.fireGroup).push(cannon);
+  }
+  return linked.map((cannon) => ({
+    ...cannon,
+    ...(cannon.linkedToPlace ? {} : { barrelCount: counts.get(cannon.place) || 1 }),
+    auxiliaryTurret: Boolean(cannon.turretBone && cannon.turretBone !== primaryTurret),
+    shooterBone: grouped.get(cannon.fireGroup).length > 1
+      ? `shooter${String(grouped.get(cannon.fireGroup).indexOf(cannon)).padStart(2, '0')}`
+      : null
+  }));
+}
+
+function assignCannonCrew(cannons, crew) {
+  const slots = crew && crew.slots || [];
+  const gunnerSlots = slots.filter((slot) => slot === 'gunner' || /^gunner\d+$/.test(slot));
+  const chargerSlots = slots.filter((slot) => slot === 'charger' || /^charger\d+$/.test(slot));
+  const fallback = slots.filter((slot) => slot !== 'driver');
+  const turretAssignments = new Map();
+  let turretIndex = 0;
+  return cannons.map((cannon) => {
+    const key = cannon.turretBone || `fixed:${cannon.gunBone || cannon.place}`;
+    if (!turretAssignments.has(key)) {
+      const gunnerPlace = gunnerSlots[turretIndex] || fallback[turretIndex] || gunnerSlots[0] || 'gunner';
+      const chargerPlace = chargerSlots[turretIndex] ||
+        fallback.find((slot) => slot !== gunnerPlace) || gunnerPlace;
+      turretAssignments.set(key, { gunnerPlace, chargerPlace });
+      turretIndex += 1;
+    }
+    return { ...cannon, ...turretAssignments.get(key) };
+  });
+}
+
+function cannonControllerDefinition(cannons, fallbackElevation, fallbackTraverse) {
+  const gunBones = cannons.map((cannon) => {
+    const elevation = cannon.elevationDeg || fallbackElevation || { min: -10, max: 20 };
+    return `  {bone "${cannon.gunBone || 'gun_rot'}"
+    {limits ${elevation.min} ${elevation.max}}
+    {speed2 5}
+  }`;
+  });
+  const turretBones = [];
+  const seen = new Set();
+  for (const cannon of cannons) {
+    const bone = cannon.turretBone || 'turret';
+    if (seen.has(bone)) continue;
+    seen.add(bone);
+    const traverse = cannon.traverseDeg || fallbackTraverse || { min: -180, max: 180 };
+    turretBones.push(`  {bone "${bone}"
+    {limits ${traverse.min} ${traverse.max}}
+    ("turret_medium" power_traverse(24))
+  }`);
+  }
+  return [...gunBones, ...turretBones].join('\n');
+}
+
+function shareEmptyCannonAmmunition(ir, profiles) {
+  return profiles.map((profile, index) => {
+    if (profile && profile.initialItem) return profile;
+    const caliber = Number(ir.weapons[index] && ir.weapons[index].caliberMm);
+    const donorIndex = profiles.findIndex((candidate, candidateIndex) =>
+      candidateIndex !== index && candidate && candidate.initialItem &&
+      Number(ir.weapons[candidateIndex] && ir.weapons[candidateIndex].caliberMm) === caliber
+    );
+    if (donorIndex < 0) return profile;
+    const donor = profiles[donorIndex];
+    return {
+      ...profile,
+      method: 'shared vehicle ammunition pool from same-caliber Sprocket cannon',
+      rackMatchMethod: 'same-caliber shared inventory',
+      operable: true,
+      gunId: donor.gunId,
+      availableTypes: [...(donor.availableTypes || [])],
+      racks: [],
+      loadout: [],
+      totalRounds: 0,
+      initialItem: donor.initialItem,
+      sharedPoolWeaponIndex: donorIndex
+    };
+  });
 }
 
 function playableDefinition(ir, context) {
   const crew = sprocketCrewProfile(ir);
   const secondaryWeapons = sprocketSecondaryWeaponProfile(context.visual, crew);
+  const smokeLaunchers = sprocketSmokeLauncherProfile(context.visual);
   const sharedMountCannons = sharedMountCannonProfile(ir, context.visual);
   if (!sharedMountCannons.supported) {
     throw new Error(`Unsupported cannon layout: ${sharedMountCannons.reason}.`);
   }
-  const cannonAmmunition = context.guns.map((gun, index) =>
+  const cannonAmmunition = shareEmptyCannonAmmunition(ir, context.guns.map((gun, index) =>
     sprocketMainAmmunitionProfile(ir, gun, index)
-  );
-  const cannons = sharedMountCannons.weapons.map((weapon, index) => ({
+  ));
+  const cannons = linkCannonsByTurret(assignCannonCrew(sharedMountCannons.weapons.map((weapon, index) => ({
     ...weapon,
     gunId: context.guns[index].matchedGunId,
     gunMatchScore: context.guns[index].gunMatchScore,
     ammunition: cannonAmmunition[index]
-  }));
+  })), crew));
   const mainAmmunition = cannonAmmunition[0];
   const crewCount = crew.count;
   const massKg = Number(ir.physical.massKg);
@@ -777,6 +961,7 @@ function playableDefinition(ir, context) {
     crewCount,
     crew,
     secondaryWeapons,
+    smokeLaunchers,
     cannons,
     sharedMountCannons,
     cannonAmmunition,
@@ -802,7 +987,9 @@ function playableDefinition(ir, context) {
 
   ("${crew.template}")
 
-${vehicleAmmoInventory(cannonAmmunition, secondaryWeapons)}
+${smokeScreenDefinition(smokeLaunchers)}
+
+${vehicleAmmoInventory(cannonAmmunition, secondaryWeapons, smokeLaunchers)}
 
   {Weaponry
     ("restore_ik_time")
@@ -826,14 +1013,7 @@ ${secondaryWeaponDefinition(secondaryWeapons)}
     )
   }
 
-  {bone "gun_rot"
-    {limits ${elevation.min} ${elevation.max}}
-    {speed2 5}
-  }
-  {bone "turret"
-    {limits ${traverse.min} ${traverse.max}}
-    ("turret_medium" power_traverse(24))
-  }
+${cannonControllerDefinition(cannons, elevation, traverse)}
 ${secondaryWeaponControllerDefinition(secondaryWeapons)}
 }
 `
@@ -998,17 +1178,47 @@ function validatePlayableVehicle(modRoot) {
       }
     }
     for (const cannon of manifest.weapon && manifest.weapon.cannons || []) {
-      for (const token of [
-        `{place "${cannon.place}"`,
-        `{weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
-          ? `filling "${cannon.ammunition.initialItem}" 1`
-          : 'filled'}}`,
-        `{foresight "${cannon.foresightBone}"}`
-      ]) {
-        if (!definition.includes(token)) errors.push(`Cannon ${cannon.place} lacks ${token}.`);
+      if (!cannon.linkedToPlace) {
+        for (const token of [
+          `{place "${cannon.place}"`,
+          `{weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
+            ? `filling "${cannon.ammunition.initialItem}" 1`
+            : 'filled'}}`,
+          `{foresight "${cannon.foresightBone}"}`,
+          cannon.barrelCount > 1 ? `{Barrels ${cannon.barrelCount}}` : null
+        ].filter(Boolean)) {
+          if (!definition.includes(token)) errors.push(`Cannon ${cannon.place} lacks ${token}.`);
+        }
+        if (cannon.auxiliaryTurret) {
+          for (const token of ['{basic}', '{ai_in_manual}']) {
+            const start = definition.indexOf(`{place "${cannon.place}"`);
+            const end = start < 0 ? -1 : definition.indexOf('\n    }', start);
+            const block = start < 0 || end < 0 ? '' : definition.slice(start, end);
+            if (!block.includes(token)) errors.push(`Auxiliary cannon ${cannon.place} lacks ${token}.`);
+          }
+        }
       }
       if (!visualModel.includes(`{bone "${cannon.foresightBone}"`)) {
         errors.push(`Cannon ${cannon.place} lacks visual foresight ${cannon.foresightBone}.`);
+      }
+      if (cannon.shooterBone && !visualModel.includes(`{bone "${cannon.shooterBone}"`)) {
+        errors.push(`Linked cannon ${cannon.place} lacks firing point ${cannon.shooterBone}.`);
+      }
+      if (cannon.gunBone) {
+        if (!definition.includes(`{bone "${cannon.gunBone}"`)) {
+          errors.push(`Cannon ${cannon.place} lacks gameplay controller ${cannon.gunBone}.`);
+        }
+        if (!visualModel.includes(`{bone revolute "${cannon.gunBone}"`)) {
+          errors.push(`Cannon ${cannon.place} lacks revolute visual bone ${cannon.gunBone}.`);
+        }
+      }
+      if (cannon.turretBone) {
+        if (!definition.includes(`{bone "${cannon.turretBone}"`)) {
+          errors.push(`Cannon ${cannon.place} lacks gameplay turret controller ${cannon.turretBone}.`);
+        }
+        if (!visualModel.includes(`{bone revolute "${cannon.turretBone}"`)) {
+          errors.push(`Cannon ${cannon.place} lacks revolute visual turret ${cannon.turretBone}.`);
+        }
       }
       for (const entry of cannon.ammunition.loadout || []) {
         if (!definition.includes(`{item "${entry.item}" ${entry.rounds}}`)) {
@@ -1044,6 +1254,19 @@ function validatePlayableVehicle(modRoot) {
       }
       if (!visualModel.includes(`{bone "${weapon.foresightBone}"`)) {
         errors.push(`Secondary weapon ${weapon.place} lacks visual foresight ${weapon.foresightBone}.`);
+      }
+    }
+    const smoke = manifest.weapon && manifest.weapon.smokeLaunchers;
+    if (smoke && smoke.enabled) {
+      for (const token of [
+        '{extender "smokescreen"',
+        `{itemTags "${smoke.itemTags}"}`,
+        `{item "${smoke.item}" ${smoke.totalGrenades}}`
+      ]) {
+        if (!definition.includes(token)) errors.push(`Smoke-launcher profile lacks ${token}.`);
+      }
+      if (smoke.totalGrenades !== smoke.launcherCount * smoke.grenadesPerLauncher) {
+        errors.push('Smoke-launcher ammunition does not provide three grenades per Sprocket object.');
       }
     }
     const profile = manifest.mobility && manifest.mobility.profile;
@@ -1286,7 +1509,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       primaryAmmunition: definition.mainAmmunition,
       sharedMount: definition.sharedMountCannons,
       cannons: definition.cannons,
-      secondary: definition.secondaryWeapons
+      secondary: definition.secondaryWeapons,
+      smokeLaunchers: definition.smokeLaunchers
     },
     crew: {
       ...definition.crew,
@@ -1320,6 +1544,7 @@ module.exports = {
   resolvePlayableGun,
   resolvePlayableGuns,
   sharedMountCannonProfile,
+  shareEmptyCannonAmmunition,
   armorProfile,
   sprocketFuelProfile,
   gearedSpeedKph,
@@ -1327,6 +1552,8 @@ module.exports = {
   crewTemplateForRoles,
   sprocketCrewProfile,
   sprocketSecondaryWeaponProfile,
+  sprocketSmokeLauncherProfile,
+  smokeScreenDefinition,
   secondaryWeaponDefinition,
   secondaryWeaponControllerDefinition,
   secondaryAmmoInventory,
@@ -1334,6 +1561,9 @@ module.exports = {
   sprocketMainAmmunitionProfile,
   vehicleAmmoInventory,
   cannonWeaponDefinition,
+  assignCannonCrew,
+  linkCannonsByTurret,
+  cannonControllerDefinition,
   playableExtension,
   playableDefinition,
   destroyedVariantDefinition,

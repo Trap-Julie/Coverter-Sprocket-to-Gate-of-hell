@@ -39,6 +39,17 @@ utilisent maintenant les vraies textures `BaseColour`, `Normal`, `ARM` et
 Le paint job `Powertrain` est appliqué par-dessus le masque de peinture ; les
 anciens matériaux visuels M24 et Sherman ne sont plus utilisés.
 
+Les normal maps runtime sont maintenant encodées en DDS BC3/DXT5 avec mipmaps.
+Les meshes bump utilisent le layout EPLY vanilla de 48 octets avec tangentes,
+ce qui corrige les messages `Uncompressed normal map` et `Using bump material
+on non-bump geometry` observés dans `game.log`.
+
+Le profil casemate est généré avec `B4 Bratten` : canon fixe 30 mm, débattement
+de repli `-3°/+3°`, élévation `-5°/+15°`, quatre équipiers et 144 obus. Pour
+`Nova-2A`, `plan-rigs` identifie deux anneaux et trois canons puis écrit leur
+hiérarchie indépendante dans `rig-plan.json`; la génération jouable
+multi-tourelle reste bloquée tant que ces bones ne sont pas produits.
+
 ## Environnement analysé
 
 | Élément | Chemin |
@@ -59,6 +70,10 @@ Prérequis : Node.js 16 ou supérieur.
 
 ```powershell
 npm test
+
+node src/s2g/cli.js plan-rigs `
+  "E:\Documents\My Games\Sprocket\Factions\Nova\Blueprints\Vehicles\Nova-2A.blueprint" `
+  --output "out\nova_2a"
 
 # Conversion native complete en une commande (staging uniquement)
 node src/s2g/cli.js convert `

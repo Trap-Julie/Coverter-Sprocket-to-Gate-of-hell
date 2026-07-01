@@ -17,6 +17,7 @@ const {
 } = require('./sprocket-part-models');
 const { addMeshTangents } = require('./mesh-tangents');
 const { encodeEply } = require('../goh/eply');
+const { GUN_LOCAL_AXES } = require('./sprocket-rig');
 
 const ALREADY_CONVERTED_COMPONENT_KEYS = new Set([
   'plateStructure',
@@ -113,6 +114,30 @@ function accessoryRigRole(node, nodesById) {
   return 'body';
 }
 
+function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
+  if (rigPlan && rigPlan.profile === 'MULTI_TURRET') {
+    const ancestors = new Set(ancestry(node, nodesById).map((entry) => Number(entry.objectVuid)));
+    for (const turret of rigPlan.turrets) {
+      for (const gun of turret.guns) {
+        if (ancestors.has(Number(gun.trunnionsObjectVuid)) || ancestors.has(Number(gun.weaponObjectVuid))) {
+          return {
+            role: `gun_${gun.globalIndex}`,
+            rig: { gunPivotGem: gun.pivotGem, gunLocalAxes: GUN_LOCAL_AXES }
+          };
+        }
+      }
+      if (ancestors.has(Number(turret.ringObjectVuid))) {
+        return {
+          role: `turret_${turret.index}`,
+          rig: { turretPivotGem: turret.pivotGem }
+        };
+      }
+    }
+    return { role: 'body', rig };
+  }
+  return { role: accessoryRigRole(node, nodesById), rig };
+}
+
 function isExternalAccessoryNode(node) {
   return !(node.componentKeys || []).some((key) => EXCLUDED_COMPONENT_KEYS.has(key));
 }
@@ -125,13 +150,13 @@ function accessoryExportCategory(node) {
 }
 
 function roleTransform(position, normal, role, rig) {
-  if (role === 'turret') {
+  if (role === 'turret' || role.startsWith('turret_')) {
     return {
       position: subtract(position, rig.turretPivotGem),
       normal
     };
   }
-  if (role === 'gun') {
+  if (role === 'gun' || role.startsWith('gun_')) {
     return {
       position: toBasis(subtract(position, rig.gunPivotGem), rig.gunLocalAxes),
       normal: normalize(toBasis(normal, rig.gunLocalAxes))
@@ -145,7 +170,7 @@ function secondaryWeaponPartProfile(part, role) {
   if (!profile) return null;
   const mount = profile.mounting === 'roof'
     ? 'roof'
-    : role === 'body' ? 'hull' : role === 'gun' ? 'coaxial' : 'turret';
+    : role === 'body' ? 'hull' : role === 'gun' || role.startsWith('gun_') ? 'coaxial' : 'turret';
   return {
     ...profile,
     rigRole: role,
@@ -161,7 +186,7 @@ function placedPartAnchor(node, nodesById, role, rig, gemScale, unityEuler = fal
   const forwardPoint = worldTransform([0, 0, 1], node.objectVuid, nodesById);
   const worldForward = normalize(subtract(forwardPoint, origin));
   const bodyPosition = sprocketToGem(origin, gemScale);
-  const bodyForward = normalize([worldForward[2], worldForward[0], worldForward[1]]);
+  const bodyForward = normalize([worldForward[2], -worldForward[0], worldForward[1]]);
   const transformed = roleTransform(bodyPosition, bodyForward, role, rig);
   return {
     worldPositionM: origin,
@@ -223,7 +248,7 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
       const normalEndpoint = worldTransform(localNormal, node.objectVuid, nodesById);
       const worldNormal = normalize(subtract(normalEndpoint, objectOrigin));
       const bodyPosition = sprocketToGem(worldPosition, gemScale);
-      const bodyNormal = normalize([worldNormal[2], worldNormal[0], worldNormal[1]]);
+      const bodyNormal = normalize([worldNormal[2], -worldNormal[0], worldNormal[1]]);
       const transformed = roleTransform(bodyPosition, bodyNormal, role, rig);
       return {
         position: transformed.position,
@@ -238,7 +263,7 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
 }
 
 function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
-  if (!options.rig) return null;
+  if (!options.rig && !options.rigPlan) return null;
   const sprocketInstall = options.sprocketInstall;
   const gemScale = Number(options.gemScale);
   const dataDirectory = sprocketDataDirectory(sprocketInstall);
@@ -254,8 +279,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     })
     .sort((left, right) => Number(left.objectVuid) - Number(right.objectVuid))
     .map((node, index) => [node.objectVuid, index + 1]));
-  const meshesByRole = { body: [], turret: [], gun: [] };
-  const internalMeshesByRole = { body: [], turret: [], gun: [] };
+  const meshesByRole = { body: [] };
+  const internalMeshesByRole = { body: [] };
   const instances = [];
   const internalInstances = [];
   const skipped = [];
@@ -277,7 +302,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       });
       continue;
     }
-    const role = accessoryRigRole(node, nodesById);
+    const binding = accessoryRigBinding(node, nodesById, options.rig, options.rigPlan);
+    const role = binding.role;
     const fuelTank = (part.components || []).find((component) => component.type === 'fuelTank');
     const secondaryWeapon = secondaryWeaponPartProfile(part, role);
     const unityEuler = Boolean(
@@ -286,6 +312,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       part.transform && part.transform.placementMode === 'forwardFaceNormal'
     );
     const targetMeshes = category === 'internal' ? internalMeshesByRole : meshesByRole;
+    if (!targetMeshes[role]) targetMeshes[role] = [];
     const convertedModels = [];
     const convertedMeshes = [];
     for (const model of models) {
@@ -299,7 +326,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         const mesh = transformPlacedPartModelMesh(source, model, node, nodesById, {
           gemScale,
           role,
-          rig: options.rig,
+          rig: binding.rig,
           material,
           unityEuler
         });
@@ -326,7 +353,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     // Fuel metadata remains useful for gameplay even when its decorative mesh
     // cannot be extracted from the Sprocket asset bundle.
     const weaponAnchor = secondaryWeapon
-      ? placedPartAnchor(node, nodesById, role, options.rig, gemScale, unityEuler)
+      ? placedPartAnchor(node, nodesById, role, binding.rig, gemScale, unityEuler)
       : null;
     if (weaponAnchor && convertedMeshes.length) {
       const positions = convertedMeshes.flatMap((mesh) => mesh.vertices.map((vertex) => vertex.position));
@@ -383,7 +410,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     ['accessories', meshesByRole, assets],
     ['internal', internalMeshesByRole, internalAssets]
   ]) {
-    for (const role of ['body', 'turret', 'gun']) {
+    for (const role of Object.keys(meshes).sort()) {
       if (!meshes[role].length) continue;
       const mesh = mergePartModelMeshes(meshes[role], material);
       addMeshTangents(mesh);
@@ -442,6 +469,7 @@ module.exports = {
   INTERNAL_COMPONENT_KEYS,
   ancestry,
   accessoryRigRole,
+  accessoryRigBinding,
   accessoryExportCategory,
   secondaryWeaponPartProfile,
   placedPartAnchor,

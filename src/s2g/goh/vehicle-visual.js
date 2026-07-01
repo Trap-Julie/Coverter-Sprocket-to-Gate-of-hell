@@ -21,13 +21,18 @@ const {
 } = require('./vanilla-running-gear');
 const { buildSprocketRunningGearAssets } = require('../geometry/sprocket-running-gear');
 const { addMeshTangents } = require('../geometry/mesh-tangents');
-const { buildSprocketWeaponAssets } = require('../geometry/sprocket-weapons');
+const {
+  buildSprocketWeaponAssets,
+  buildSprocketMultiWeaponAssets
+} = require('../geometry/sprocket-weapons');
 const { buildSprocketAccessoryAssets } = require('../geometry/sprocket-accessories');
 const { exportSprocketTextures } = require('../geometry/sprocket-textures');
 const { buildSprocketArmorVolumes } = require('../geometry/sprocket-armor-volumes');
 const {
   resolvePrimaryTurretRig,
-  splitMeshForPrimaryRig
+  resolveWeaponRigPlan,
+  splitMeshForPrimaryRig,
+  splitMeshForWeaponRigPlan
 } = require('../geometry/sprocket-rig');
 
 function visualEntityId(
@@ -73,8 +78,14 @@ function visualPaths(modRoot, entityId) {
   };
 }
 
-function visualDefinition(entityId, rig = null) {
-  const controllers = rig ? `
+function visualDefinition(entityId, rig = null, rigPlan = null) {
+  const controllers = rigPlan && rigPlan.profile === 'MULTI_TURRET'
+    ? `
+${rigPlan.turrets.flatMap((turret) => [
+    `  {bone "${turret.bone}"\n    {limits ${turret.traverseDeg.min} ${turret.traverseDeg.max}}\n    {speed2 24}\n  }`,
+    ...turret.guns.map((gun) => `  {bone "${gun.bone}"\n    {limits ${gun.elevationDeg.min} ${gun.elevationDeg.max}}\n    {speed2 5}\n  }`)
+  ]).join('\n')}`
+    : rig ? `
   {bone "gun_rot"
     {limits ${rig.elevationDeg.min} ${rig.elevationDeg.max}}
     {speed2 5}
@@ -186,7 +197,7 @@ function riggedVolumeFragment(
     volumes.push({ name, bone, shape: 'box', role, bounds });
   };
   const addArmor = (partId, name, bone, bounds, role) => {
-    const polyhedron = armorPolyhedra[partId];
+    const polyhedron = armorPolyhedra && armorPolyhedra[partId];
     if (!polyhedron) {
       addBox(name, bone, bounds, role);
       return;
@@ -215,6 +226,12 @@ function riggedVolumeFragment(
     if (hull) addArmor('hull', 'body_s2g', 'body', hull.mesh.statistics.bounds, 'armor_hull');
     if (turret) addArmor('turret', 'turret_s2g', 'turret', turret.mesh.statistics.bounds, 'armor_turret');
     if (gunMount) addArmor('gun_mount', 'mantlet_s2g', 'gun_rot', gunMount.mesh.statistics.bounds, 'armor_mantlet');
+    for (const part of riggedGeometry.parts.filter((entry) => /^turret_\d+$/.test(entry.id))) {
+      addBox(part.id === 'turret_1' ? 'turret_s2g' : `${part.id}_s2g`, part.bone, part.mesh.statistics.bounds, 'armor_turret');
+    }
+    for (const part of riggedGeometry.parts.filter((entry) => /^gun_mount_\d+$/.test(entry.id))) {
+      addBox(part.id === 'gun_mount_1' ? 'mantlet_s2g' : `${part.id}_s2g`, part.bone, part.mesh.statistics.bounds, 'armor_mantlet');
+    }
   }
 
   const track = runningGear && runningGear.profile && runningGear.profile.track;
@@ -240,14 +257,23 @@ function riggedVolumeFragment(
   }
 
   if (sprocketWeapons) {
-    const bounds = sprocketWeapons.profile.bounds;
+    const weaponVolumes = sprocketWeapons.profile.multiRig
+      ? sprocketWeapons.profile.weapons
+      : [{
+          ...sprocketWeapons.profile.weapons[0],
+          index: 1,
+          modelBone: 'gun',
+          bounds: sprocketWeapons.profile.bounds
+        }];
+    for (const weaponVolume of weaponVolumes) {
+    const bounds = weaponVolume.bounds;
     const center = boundsCenter(bounds);
     const length = Number(bounds.size[0]);
     const radius = Math.max(Number(bounds.size[1]), Number(bounds.size[2])) / 2;
     definitions.push([
-      '{volume "barrel1"',
+      `{volume "barrel${weaponVolume.index}"`,
       `  {cylinder ${radius} ${length}}`,
-      '  {bone "gun"}',
+      `  {bone "${weaponVolume.modelBone}"}`,
       '  {matrix34',
       '    0 0 -1',
       '    0 1 0',
@@ -256,8 +282,8 @@ function riggedVolumeFragment(
       '  }',
       '}'
     ].join('\n'));
-    volumes.push({ name: 'barrel1', bone: 'gun', shape: 'cylinder', role: 'barrel', radius, length, center });
-    const weapon = sprocketWeapons.profile.weapons[0] || {};
+    volumes.push({ name: `barrel${weaponVolume.index}`, bone: weaponVolume.modelBone, shape: 'cylinder', role: 'barrel', radius, length, center });
+    const weapon = weaponVolume || {};
     const gemScale = Number(sprocketWeapons.profile.gemScale);
     const breechLength = Math.max(1, Number(weapon.breechLengthMm || 400) / 1000 * gemScale);
     const breechWidth = Math.max(1, Number(weapon.caliberMm || 75) / 1000 * gemScale * 3);
@@ -266,7 +292,8 @@ function riggedVolumeFragment(
       max: [bounds.min[0], breechWidth / 2, breechWidth / 2]
     };
     breechBounds.size = breechBounds.max.map((value, axis) => value - breechBounds.min[axis]);
-    addBox('breech', 'gun', breechBounds, 'breech');
+    addBox(weaponVolume.index === 1 ? 'breech' : `breech${weaponVolume.index}`, weaponVolume.modelBone, breechBounds, 'breech');
+    }
   }
   return { fragment: definitions.join('\n'), volumes };
 }
@@ -453,6 +480,30 @@ function buildDamageModules(ir, mesh, riggedGeometry, sprocketAccessories, hullL
       sourceObjectVuid: instance.objectVuid
     });
   }
+  const representedFuelObjects = new Set(modules
+    .filter((module) => module.component === 'fuel')
+    .map((module) => Number(module.sourceObjectVuid)));
+  for (const tank of ir.mobility && ir.mobility.fuelTanks || []) {
+    if (representedFuelObjects.has(Number(tank.objectVuid))) continue;
+    const node = nodesById.get(Number(tank.objectVuid));
+    if (!node) continue;
+    fuelIndex += 1;
+    const sourceScale = Array.isArray(tank.transformScale) ? tank.transformScale.map(Number) : [1, 1, 1];
+    const sizeGem = [
+      Math.max(6, sourceScale[2] * 4),
+      Math.max(6, sourceScale[0] * 8),
+      Math.max(6, sourceScale[1] * 8)
+    ];
+    modules.push({
+      name: `fuel${fuelIndex}`,
+      bone: `fuel${fuelIndex}`,
+      component: 'fuel',
+      positionGem: clampModuleCenter(nodeCenter(node), sizeGem, hullBounds),
+      sizeGem,
+      sourceObjectVuid: tank.objectVuid,
+      fallbackGeometry: 'Sprocket fuel-tank transform scale'
+    });
+  }
 
   const fragment = modules.map((module) => [
     `{bone "${module.bone}"`,
@@ -630,6 +681,91 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
   ].filter((line) => line !== '' && line !== null).join('\n');
 }
 
+function multiRiggedHullFragment(
+  rigPlan,
+  riggedGeometry,
+  sprocketWeapons,
+  sprocketAccessories = null,
+  sprocketTextures = null
+) {
+  if (!rigPlan || !riggedGeometry || !sprocketWeapons) return '';
+  const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
+  const hull = parts.get('hull');
+  if (!hull) return '';
+  const weaponByIndex = new Map((sprocketWeapons.profile.weapons || [])
+    .map((weapon) => [Number(weapon.index), weapon]));
+  const bodyDecals = (sprocketTextures && sprocketTextures.instances || [])
+    .filter((instance) => instance.role === 'body')
+    .map((instance) => `{VolumeView "${instance.fileName}"}`).join('\n');
+  const turretBlocks = rigPlan.turrets.map((turret) => {
+    const turretPart = parts.get(`turret_${turret.index}`);
+    const turretRole = `turret_${turret.index}`;
+    const gunBlocks = turret.guns.map((gun) => {
+      const linkedGroup = turret.guns.filter((candidate) =>
+        candidate.name === gun.name && Number(candidate.caliberMm) === Number(gun.caliberMm)
+      );
+      const linkedLeader = linkedGroup[0] || gun;
+      const controlId = linkedLeader.modelBone;
+      const shooterBone = linkedGroup.length > 1
+        ? `shooter${String(linkedGroup.indexOf(gun)).padStart(2, '0')}`
+        : null;
+      const gunPart = parts.get(`gun_mount_${gun.globalIndex}`);
+      const weapon = weaponByIndex.get(Number(gun.globalIndex));
+      const gunRole = `gun_${gun.globalIndex}`;
+      return [
+        `  {bone revolute "${gun.bone}"`,
+        `    {parameters "id=${controlId};"}`,
+        `    {limits ${gun.elevationDeg.min} ${gun.elevationDeg.max}}`,
+        '    {speed 0.008}',
+        '    {matrix34',
+        '      1 0 0',
+        '      0 0 1',
+        '      0 -1 0',
+        `      ${gun.pivotInTurretGem.join(' ')}`,
+        '    }',
+        gunPart ? `    {VolumeView "${gunPart.fileName}"}` : null,
+        sprocketAccessories && sprocketAccessories.assets[gunRole]
+          ? `    {VolumeView "${sprocketAccessories.assets[gunRole].fileName}"}` : null,
+        sprocketAccessories && sprocketAccessories.internalAssets[gunRole]
+          ? `    {VolumeView "${sprocketAccessories.internalAssets[gunRole].fileName}"}` : null,
+        secondaryWeaponForesightFragment(sprocketAccessories, gunRole),
+        weapon ? `    {bone "${gun.modelBone}"` : null,
+        weapon ? `      {parameters "id=${controlId};"}` : null,
+        weapon ? `      {VolumeView "${weapon.fileName}"}` : null,
+        weapon ? `      {bone "${gun.foresightBone}" {Position ${weapon.muzzlePositionGem.join(' ')}}}` : null,
+        weapon && shooterBone ? `      {bone "${shooterBone}" {Position ${weapon.muzzlePositionGem.join(' ')}}}` : null,
+        weapon ? '    }' : null,
+        '  }'
+      ].filter(Boolean).join('\n');
+    }).join('\n');
+    return [
+      `{bone revolute "${turret.bone}"`,
+      `  {parameters "id=${turret.bone};"}`,
+      `  {limits ${turret.traverseDeg.min} ${turret.traverseDeg.max}}`,
+      '  {speed 0.007}',
+      `  {Position ${turret.pivotGem.join(' ')}}`,
+      turretPart ? `  {VolumeView "${turretPart.fileName}"}` : null,
+      sprocketAccessories && sprocketAccessories.assets[turretRole]
+        ? `  {VolumeView "${sprocketAccessories.assets[turretRole].fileName}"}` : null,
+      sprocketAccessories && sprocketAccessories.internalAssets[turretRole]
+        ? `  {VolumeView "${sprocketAccessories.internalAssets[turretRole].fileName}"}` : null,
+      secondaryWeaponForesightFragment(sprocketAccessories, turretRole),
+      gunBlocks,
+      '}'
+    ].filter(Boolean).join('\n');
+  }).join('\n');
+  return [
+    `{VolumeView "${hull.fileName}"}`,
+    sprocketAccessories && sprocketAccessories.assets.body
+      ? `{VolumeView "${sprocketAccessories.assets.body.fileName}"}` : null,
+    sprocketAccessories && sprocketAccessories.internalAssets.body
+      ? `{VolumeView "${sprocketAccessories.internalAssets.body.fileName}"}` : null,
+    secondaryWeaponForesightFragment(sprocketAccessories, 'body'),
+    bodyDecals,
+    turretBlocks
+  ].filter(Boolean).join('\n');
+}
+
 function visualMaterial() {
   return `{material bump
   {diffuse "$/_vehicle/m24_chaffee"}
@@ -760,9 +896,37 @@ function validateVehicleVisual(modRoot) {
   for (const filePath of referencedPaths.filter((candidate) => candidate.endsWith('.ply'))) {
     if (!fs.existsSync(filePath)) continue;
     try {
-      parseEply(fs.readFileSync(filePath));
+      const parsed = parseEply(fs.readFileSync(filePath));
+      for (const material of parsed.materials) {
+        const materialPath = path.join(paths.entityDirectory, material.name);
+        if (!fs.existsSync(materialPath)) continue;
+        const materialSource = fs.readFileSync(materialPath, 'utf8');
+        if (/\{material\s+bump\b/i.test(materialSource) &&
+          parsed.vertices.some((vertex) => !Array.isArray(vertex.tangent))) {
+          errors.push(`Bump-mapped EPLY lacks tangent vectors in ${path.basename(filePath)}.`);
+        }
+      }
     } catch (error) {
       errors.push(`Invalid referenced EPLY in ${filePath}: ${error.message}`);
+    }
+  }
+  for (const material of manifest.sprocketRunningGear && manifest.sprocketRunningGear.materials || []) {
+    if (!material.bumpVfs) continue;
+    const ddsPath = path.join(paths.entityDirectory, `${material.bumpVfs}.dds`);
+    if (!fs.existsSync(ddsPath)) {
+      errors.push(`Sprocket normal map is missing its DDS file: ${material.bumpVfs}.dds.`);
+      continue;
+    }
+    const dds = fs.readFileSync(ddsPath);
+    if (dds.toString('ascii', 0, 4) !== 'DDS ' || dds.toString('ascii', 84, 88) !== 'DXT5') {
+      errors.push(`Sprocket normal map is not BC3/DXT5-compressed: ${material.bumpVfs}.dds.`);
+    }
+  }
+  if (manifest.sprocketTextures && manifest.sprocketTextures.vehicleNormal) {
+    const ddsPath = path.join(paths.entityDirectory, `${manifest.sprocketTextures.vehicleNormal}.dds`);
+    const dds = fs.existsSync(ddsPath) ? fs.readFileSync(ddsPath) : null;
+    if (!dds || dds.toString('ascii', 0, 4) !== 'DDS ' || dds.toString('ascii', 84, 88) !== 'DXT5') {
+      errors.push('Vehicle normal map is missing or is not BC3/DXT5-compressed.');
     }
   }
   for (const volume of (manifest.physicalVolumes || []).filter((entry) => entry.shape === 'polyhedron')) {
@@ -935,10 +1099,18 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   );
   if (includeProceduralParts) appendProceduralParts(mesh, vehicleIr);
   fs.mkdirSync(paths.entityDirectory, { recursive: true });
+  const weaponRigPlan = includeProceduralParts
+    ? null
+    : resolveWeaponRigPlan(vehicleIr, mesh.statistics.scale);
+  const multiRigPlan = weaponRigPlan && weaponRigPlan.profile === 'MULTI_TURRET'
+    ? weaponRigPlan
+    : null;
   const primaryRig = includeProceduralParts
     ? null
     : resolvePrimaryTurretRig(vehicleIr, mesh.statistics.scale);
-  const riggedGeometry = primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig) : null;
+  const riggedGeometry = multiRigPlan
+    ? splitMeshForWeaponRigPlan(mesh, multiRigPlan)
+    : primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig) : null;
   if (riggedGeometry) {
     for (const part of riggedGeometry.parts) addMeshTangents(part.mesh);
   } else addMeshTangents(mesh);
@@ -962,17 +1134,24 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       : null;
   const runningGear = sprocketRunningGear || vanillaRunningGear;
   const sprocketWeapons = includeSprocketRunningGear
-    ? buildSprocketWeaponAssets(vehicleIr, paths.entityDirectory, {
+    ? multiRigPlan
+      ? buildSprocketMultiWeaponAssets(vehicleIr, paths.entityDirectory, {
+        gemScale: mesh.statistics.scale,
+        rigPlan: multiRigPlan
+      })
+      : buildSprocketWeaponAssets(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
       hullLiftGem: runningGear ? runningGear.hullLiftGem : 0,
-      rig: primaryRig
-    })
+      rig: primaryRig,
+      hullBounds: mesh.statistics.bounds
+      })
     : null;
   const sprocketAccessories = includeSprocketRunningGear && primaryRig
     ? buildSprocketAccessoryAssets(vehicleIr, paths.entityDirectory, {
       sprocketInstall: options.sprocketInstall,
       gemScale: mesh.statistics.scale,
       rig: primaryRig,
+      rigPlan: multiRigPlan,
       cacheDirectory: options.sprocketCacheDirectory,
       material: 's2g_vehicle.mtl'
     })
@@ -985,7 +1164,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       cacheDirectory: options.sprocketCacheDirectory
     })
     : null;
-  const armorPolyhedra = riggedGeometry
+  const armorPolyhedra = riggedGeometry && !multiRigPlan
     ? buildSprocketArmorVolumes(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
       rig: primaryRig,
@@ -1023,11 +1202,13 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     crewEntries && crewEntries.fragment,
     damageEffects && damageEffects.fragment
   ].filter(Boolean).join('\n');
-  fs.writeFileSync(paths.defPath, visualDefinition(entityId, primaryRig), 'utf8');
+  fs.writeFileSync(paths.defPath, visualDefinition(entityId, primaryRig, multiRigPlan), 'utf8');
   fs.writeFileSync(paths.mdlPath, visualModel(
     additionalBones,
     runningGear ? runningGear.hullLiftGem : 0,
-    riggedHullFragment(primaryRig, riggedGeometry, sprocketWeapons, sprocketAccessories, sprocketTextures),
+    multiRigPlan
+      ? multiRiggedHullFragment(multiRigPlan, riggedGeometry, sprocketWeapons, sprocketAccessories, sprocketTextures)
+      : riggedHullFragment(primaryRig, riggedGeometry, sprocketWeapons, sprocketAccessories, sprocketTextures),
     physicalVolumes.fragment
   ), 'utf8');
   if (riggedGeometry) {
@@ -1070,6 +1251,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     riggedVisual: riggedGeometry ? {
       sourceGeometry: 'Sprocket plate structures split by semantic role',
       primaryRig,
+      weaponRigPlan,
       topologyPreserved: true,
       references: riggedGeometry.parts.map((part) => part.fileName),
       parts: riggedGeometry.parts.map((part) => ({

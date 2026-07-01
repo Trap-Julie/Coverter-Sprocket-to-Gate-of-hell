@@ -91,12 +91,12 @@ function wheelMeshFromObj(source, wheel, partInfo, gemScale, material) {
     vertices: source.vertices.map((vertex) => {
       const bodyPosition = [
         vertex.position[0] * radialScale * gemScale,
-        (vertex.position[2] - widthCenter) * widthScale * gemScale,
+        -(vertex.position[2] - widthCenter) * widthScale * gemScale,
         vertex.position[1] * radialScale * gemScale
       ];
       const bodyNormal = normalize([
         vertex.normal[0] / radialScale,
-        vertex.normal[2] / widthScale,
+        -vertex.normal[2] / widthScale,
         vertex.normal[1] / radialScale
       ]);
       return {
@@ -199,7 +199,10 @@ function wheelMountSourceAxisScale(model, sourceBounds, wheel) {
 
 function alignAxleRodInward(mesh, side) {
   const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
-  const lateralOffsetGem = side === 'left' ? -bounds.min[1] : -bounds.max[1];
+  // After the Unity -> GEM handedness conversion, the vehicle's left side is
+  // positive GEM Y. Inward therefore points towards negative Y on the left
+  // and positive Y on the right.
+  const lateralOffsetGem = side === 'left' ? -bounds.max[1] : -bounds.min[1];
   for (const vertex of mesh.vertices) vertex.position[1] += lateralOffsetGem;
   return { lateralOffsetGem, bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position)) };
 }
@@ -209,7 +212,7 @@ function transformedTrackLink(source, placement, scales, gemScale, material) {
   const mesh = {
     material,
     vertices: source.vertices.map((vertex) => {
-      const width = vertex.position[0] * scales.width;
+      const width = -vertex.position[0] * scales.width;
       const outwardDistance = vertex.position[1] * scales.thickness;
       const length = vertex.position[2] * scales.length;
       return {
@@ -221,7 +224,7 @@ function transformedTrackLink(source, placement, scales, gemScale, material) {
         normal: normalize([
           tangent[0] * (vertex.normal[2] / scales.length) +
             outward[0] * (vertex.normal[1] / scales.thickness),
-          vertex.normal[0] / scales.width,
+          -vertex.normal[0] / scales.width,
           tangent[1] * (vertex.normal[2] / scales.length) +
             outward[1] * (vertex.normal[1] / scales.thickness)
         ]),
@@ -369,15 +372,20 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02) {
   const measuredHullHalfWidthM = Number.isFinite(Number(hullHalfWidthM))
     ? Number(hullHalfWidthM)
     : Number(ir.physical.dimensionsM.width) / 2;
+  // Sprocket's track-side transform is authoritative. Expanding the track
+  // centre to clear the widest rendered hull plate moves tracks away from
+  // authored suspension arms/fenders and is especially wrong on wide hulls.
   const minimumOutsideCenterM = measuredHullHalfWidthM + beltHalfWidthM + Number(clearanceM);
-  const trackCenterM = Math.max(sourceTrackCenterM, minimumOutsideCenterM);
+  const trackCenterM = sourceTrackCenterM;
   return {
     sourceTrackCenterM,
     hullHalfWidthM: measuredHullHalfWidthM,
     beltHalfWidthM,
     clearanceM: Number(clearanceM),
     trackCenterM,
-    outwardShiftM: trackCenterM - sourceTrackCenterM
+    outwardShiftM: 0,
+    exactSourcePlacement: true,
+    suggestedOutsideCenterM: minimumOutsideCenterM
   };
 }
 
@@ -462,34 +470,53 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         const source = parseObjFile(extracted.objPath, wheelMaterialName);
         const sourceBounds = calculateBounds(source.vertices.map((vertex) => vertex.position));
         const dynamicScale = wheelMountSourceAxisScale(model, sourceBounds, wheel);
-        const sourceAxisScale = dynamicScale.scale;
+        const endpointSupport = model.type === 'wheelMountModel';
+        const sourceAxisScale = [...dynamicScale.scale];
+        // The leading endpoint uses the same support mesh from the opposite
+        // vertical orientation. Reflect around the source bounds centre so
+        // its placement and overall height remain unchanged.
+        if (endpointSupport && wheel.kind === 'idler' && !wheel.mountRearFacing) {
+          sourceAxisScale[1] *= -1;
+        }
+        const sourceAxisConvention = dynamicScale.role === 'scaled_axle_rod' ||
+          (model.drivenBy || []).some((driver) => driver.type === 'torsionBar')
+          ? 'assetstudio_lateral_driver'
+          : 'unity';
         const gemOffset = [0, 0, 0];
         const transformed = transformPartModelMesh(source, model, {
           gemScale,
           partScale: wheel.mountScale || 1,
           rearFacing: wheel.mountRearFacing,
+          rearFacingAxis: endpointSupport ? 'vertical' : 'axle',
           mirrorLateral: side === 'right',
           material: wheelMaterialName,
           sourceBounds,
           sourceAxisScale,
+          sourceAxisConvention,
           gemOffset
         });
-        if (dynamicScale.role === 'scaled_axle_rod') {
-          gemOffset[1] = alignAxleRodInward(transformed, side).lateralOffsetGem;
-        }
+        // Every wheel-mount model is authored from the wheel hub towards the
+        // hull. Axis conversion or rear-facing mirroring can otherwise leave
+        // the whole arm/torsion bar outside the track. Anchor the outermost
+        // point at the hub so all of the mount geometry points inward.
+        gemOffset[1] = alignAxleRodInward(transformed, side).lateralOffsetGem;
         meshes.push(transformed);
         modelDetails.push({
           fileId: model.fileId,
           objectFileId: model.objectFileId,
           meshGuid: model.meshGuid,
           role: dynamicScale.role,
+          endpointOrientation: endpointSupport
+            ? wheel.kind === 'idler' && !wheel.mountRearFacing
+              ? 'upright front support, vertically reflected around model centre'
+              : 'upright rear support, reversed around vehicle vertical axis'
+            : 'suspension component reversed around wheel axle',
+          sourceAxisConvention,
           sourceAxisScale,
           gemOffset,
           targetLengthM: dynamicScale.targetLengthM || null,
           targetDiameterM: dynamicScale.targetDiameterM || null,
-          alignment: dynamicScale.role === 'scaled_axle_rod'
-            ? 'outer endpoint at wheel center; full rod points inward'
-            : null,
+          alignment: 'outer endpoint at wheel center; full mount points inward',
           bounds: calculateBounds(transformed.vertices.map((vertex) => vertex.position))
         });
         extraction.push({
@@ -500,6 +527,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           fileId: model.fileId,
           objectFileId: model.objectFileId,
           role: dynamicScale.role,
+          sourceAxisConvention,
           sourceAxisScale,
           gemOffset,
           meshGuid: model.meshGuid,
@@ -555,7 +583,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const blocks = [];
   for (const side of ir.mobility.runningGear.trackSides) {
     const sideName = Number(side.transform.positionM[0]) < 0 ? 'left' : 'right';
-    const lateral = (sideName === 'left' ? -1 : 1) * lateralPlacement.trackCenterM * gemScale;
+    const lateral = (sideName === 'left' ? 1 : -1) * lateralPlacement.trackCenterM * gemScale;
     const canonicalName = sideName === 'left' ? 'trackl' : 'trackr';
     trackFiles[sideName].forEach((fileName, index) => blocks.push([
       `{bone "${canonicalName}${index ? `_${index}` : ''}"`,
@@ -572,7 +600,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     const sideSign = wheel.side === 'left' ? -1 : 1;
     return [
       wheel.sourcePosition[2] * gemScale,
-      (wheel.sourcePosition[0] + sideSign * lateralPlacement.outwardShiftM) * gemScale,
+      -(wheel.sourcePosition[0] + sideSign * lateralPlacement.outwardShiftM) * gemScale,
       wheel.sourcePosition[1] * gemScale + tracks.groundOffsetGem
     ];
   };
