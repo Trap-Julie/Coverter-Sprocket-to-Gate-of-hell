@@ -20,6 +20,7 @@ const {
   buildAutomaticVanillaRunningGearFragment
 } = require('./vanilla-running-gear');
 const { buildSprocketRunningGearAssets } = require('../geometry/sprocket-running-gear');
+const { addMeshTangents } = require('../geometry/mesh-tangents');
 const { buildSprocketWeaponAssets } = require('../geometry/sprocket-weapons');
 const { buildSprocketAccessoryAssets } = require('../geometry/sprocket-accessories');
 const { exportSprocketTextures } = require('../geometry/sprocket-textures');
@@ -303,18 +304,24 @@ function damageEffectsFragment(mesh, riggedGeometry, rig, damageModules, hullLif
   const lift = Number(hullLiftGem) || 0;
   const hull = riggedGeometry.parts.find((part) => part.id === 'hull');
   const turret = riggedGeometry.parts.find((part) => part.id === 'turret');
-  if (!hull || !turret) return null;
+  if (!hull) return null;
   const hullBounds = hull.mesh.statistics.bounds;
-  const turretBounds = turret.mesh.statistics.bounds;
+  const turretBounds = turret ? turret.mesh.statistics.bounds : null;
   const engine = (damageModules && damageModules.modules || []).find((module) => module.component === 'engine');
   const hullCenter = boundsCenter(hullBounds);
-  const turretLocalCenter = boundsCenter(turretBounds);
-  const turretCenter = turretLocalCenter.map((value, axis) =>
-    Number(value) + Number(rig.turretPivotGem[axis]) + (axis === 2 ? lift : 0)
-  );
+  const turretLocalCenter = turretBounds ? boundsCenter(turretBounds) : [0, 0, 0];
+  const turretCenter = turret
+    ? turretLocalCenter.map((value, axis) =>
+      Number(value) + Number(rig.turretPivotGem[axis]) + (axis === 2 ? lift : 0)
+    )
+    : rig.turretPivotGem.map((value, axis) => Number(value) + (axis === 2 ? lift : 0));
   const ring = rig.turretPivotGem.map((value, axis) => Number(value) + (axis === 2 ? lift : 0));
-  const turretTop = Number(rig.turretPivotGem[2]) + Number(turretBounds.max[2]) + lift;
-  const turretHalfWidth = Number(turretBounds.size[1]) / 2;
+  const turretTop = turretBounds
+    ? Number(rig.turretPivotGem[2]) + Number(turretBounds.max[2]) + lift
+    : Number(rig.gunPivotGem[2]) + Math.max(2, Number(hullBounds.size[2]) * 0.12) + lift;
+  const turretHalfWidth = turretBounds
+    ? Number(turretBounds.size[1]) / 2
+    : Math.max(2, Number(hullBounds.size[1]) * 0.12);
   const enginePoint = engine
     ? [...engine.positionGem]
     : [Number(hullBounds.min[0]) + Number(hullBounds.size[0]) * 0.2, hullCenter[1], Number(hullBounds.max[2]) + lift];
@@ -539,7 +546,7 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
   const hull = parts.get('hull');
   const turret = parts.get('turret');
   const gunMount = parts.get('gun_mount');
-  if (!hull || !turret) return '';
+  if (!hull) return '';
   const cannonForesights = sprocketWeapons
     ? (sprocketWeapons.profile.muzzles || [{
         foresightBone: 'foresight1',
@@ -591,6 +598,7 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
     .filter((instance) => instance.role === 'turret')
     .map((instance) => `  {VolumeView "${instance.fileName}"}`).join('\n');
   const gunPosition = rig.gunPositionInTurretGem;
+  const turretView = turret ? `  {VolumeView "${turret.fileName}"}` : null;
   return [
     `{VolumeView "${hull.fileName}"}`,
     bodyAccessories,
@@ -601,7 +609,7 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
     '  {parameters "id=turret;"}',
     '  {speed 0.007}',
     `  {Position ${rig.turretPivotGem.join(' ')}}`,
-    `  {VolumeView "${turret.fileName}"}`,
+    turretView,
     turretAccessories,
     turretInternals,
     turretSecondaryWeapons,
@@ -912,8 +920,9 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   );
   const paths = visualPaths(modRoot, entityId);
   const proxyManifest = path.join(paths.root, 's2g-proxy-manifest.json');
-  if (!fs.existsSync(proxyManifest)) {
-    const error = new Error(`Vehicle visual requires a converter-managed proxy mod: ${paths.root}`);
+  const conversionManifest = path.join(paths.root, 's2g-conversion-manifest.json');
+  if (!fs.existsSync(proxyManifest) && !fs.existsSync(conversionManifest)) {
+    const error = new Error(`Vehicle visual requires a converter-managed mod: ${paths.root}`);
     error.code = 'GOH_VISUAL_MOD_UNMANAGED';
     throw error;
   }
@@ -930,6 +939,9 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     ? null
     : resolvePrimaryTurretRig(vehicleIr, mesh.statistics.scale);
   const riggedGeometry = primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig) : null;
+  if (riggedGeometry) {
+    for (const part of riggedGeometry.parts) addMeshTangents(part.mesh);
+  } else addMeshTangents(mesh);
   const sprocketRunningGear = includeSprocketRunningGear
     ? buildSprocketRunningGearAssets(vehicleIr, paths.entityDirectory, {
       sprocketInstall: options.sprocketInstall,
@@ -968,7 +980,9 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   const sprocketTextures = includeSprocketRunningGear
     ? exportSprocketTextures(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
-      rig: primaryRig
+      rig: primaryRig,
+      sprocketInstall: options.sprocketInstall,
+      cacheDirectory: options.sprocketCacheDirectory
     })
     : null;
   const armorPolyhedra = riggedGeometry

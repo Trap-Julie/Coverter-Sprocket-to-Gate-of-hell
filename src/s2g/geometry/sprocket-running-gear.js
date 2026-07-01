@@ -14,27 +14,8 @@ const {
   transformPartModelMesh,
   mergePartModelMeshes
 } = require('./sprocket-part-models');
-
-function trackMaterial() {
-  return `{material bump
-  {diffuse "$/_vehicle/tracks/sherman_track_75"}
-  {bump "$/_vehicle/tracks/sherman_track_75_bp"}
-  {specular "$/_vehicle/tracks/sherman_track_75_sp"}
-  {color "190 190 180 255"}
-  {blend test}
-}
-`;
-}
-
-function wheelMaterial() {
-  return `{material bump
-  {diffuse "$/_vehicle/m24_chaffee"}
-  {bump "$/_vehicle/m24_chaffee_bp"}
-  {specular "$/_vehicle/m24_chaffee_sp"}
-  {color "150 160 115 255"}
-}
-`;
-}
+const { exportSprocketPartMaterial } = require('./sprocket-materials');
+const { addMeshTangents } = require('./mesh-tangents');
 
 function supportTrackPath(circles, sampleCount = 1440) {
   if (!Array.isArray(circles) || circles.length < 2) {
@@ -129,6 +110,7 @@ function wheelMeshFromObj(source, wheel, partInfo, gemScale, material) {
     indices: [...source.indices]
   };
   ensureGemWinding(mesh);
+  addMeshTangents(mesh);
   return { mesh, radialScale, widthScale, sourceBounds: bounds };
 }
 
@@ -317,48 +299,6 @@ function trackSkinInfluence(pointM, groups, pitchM) {
   };
 }
 
-function normalizedCross(left, right) {
-  return normalize([
-    left[1] * right[2] - left[2] * right[1],
-    left[2] * right[0] - left[0] * right[2],
-    left[0] * right[1] - left[1] * right[0]
-  ]);
-}
-
-function addMeshTangents(mesh) {
-  const sums = Array.from({ length: mesh.vertices.length }, () => [0, 0, 0]);
-  for (let index = 0; index < mesh.indices.length; index += 3) {
-    const triangle = mesh.indices.slice(index, index + 3);
-    const [a, b, c] = triangle.map((vertexIndex) => mesh.vertices[vertexIndex]);
-    const edge1 = b.position.map((value, axis) => value - a.position[axis]);
-    const edge2 = c.position.map((value, axis) => value - a.position[axis]);
-    const du1 = b.uv[0] - a.uv[0];
-    const dv1 = b.uv[1] - a.uv[1];
-    const du2 = c.uv[0] - a.uv[0];
-    const dv2 = c.uv[1] - a.uv[1];
-    const denominator = du1 * dv2 - du2 * dv1;
-    if (Math.abs(denominator) < 1e-12) continue;
-    const scale = 1 / denominator;
-    const tangent = edge1.map((value, axis) => (value * dv2 - edge2[axis] * dv1) * scale);
-    for (const vertexIndex of triangle) {
-      sums[vertexIndex] = sums[vertexIndex].map((value, axis) => value + tangent[axis]);
-    }
-  }
-  mesh.vertices.forEach((vertex, index) => {
-    const normal = normalize(vertex.normal);
-    const dot = sums[index].reduce((sum, value, axis) => sum + value * normal[axis], 0);
-    const projected = sums[index].map((value, axis) => value - normal[axis] * dot);
-    let tangent;
-    if (Math.hypot(...projected) < 1e-8) {
-      tangent = normalizedCross(Math.abs(normal[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0], normal);
-    } else {
-      tangent = normalize(projected);
-    }
-    vertex.tangent = [...tangent, 1];
-  });
-  return mesh;
-}
-
 function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material, roadwheelGroups = []) {
   const scales = {
     width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
@@ -448,8 +388,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const catalog = loadCatalog(path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json'));
   const registry = loadPartRegistry(sprocketInstall);
   const cacheDirectory = path.resolve(options.cacheDirectory || path.join('out', 'cache', 'sprocket-addressables'));
-  const wheelMaterialName = 's2g_sprocket_wheel.mtl';
-  const trackMaterialName = 's2g_sprocket_track.mtl';
+  const powertrainPaint = (ir.appearance && ir.appearance.paintJobs || []).find((paint) =>
+    String(paint.name || '').toLowerCase() === 'powertrain'
+  ) || (ir.appearance && ir.appearance.paintJobs || [])[1] || null;
   const instances = automaticWheelInstances(ir);
   if (!instances.length) throw new Error('Sprocket blueprint has no convertible running gear.');
   const leftInstances = instances.filter((wheel) => wheel.side === 'left');
@@ -462,19 +403,45 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   );
   const wheelAssets = {};
   const mountAssets = {};
+  const materialsByGuid = new Map();
   const extraction = [];
   const belt = ir.mobility.trackBelts[0];
   fs.mkdirSync(entityDirectory, { recursive: true });
 
+  const requireMaterial = (materialGuid, id) => {
+    const key = String(materialGuid || '');
+    if (!key) throw new Error(`Sprocket running-gear material GUID is missing for ${id}.`);
+    if (!materialsByGuid.has(key)) {
+      materialsByGuid.set(key, exportSprocketPartMaterial({
+        id,
+        materialGuid: key,
+        paintJob: powertrainPaint,
+        sprocketInstall,
+        entityDirectory,
+        cacheDirectory,
+        catalog
+      }));
+    }
+    return materialsByGuid.get(key);
+  };
+
   for (const kind of [...new Set(instances.map((wheel) => wheel.kind))]) {
     const wheel = instances.find((candidate) => candidate.kind === kind);
     const { part, info } = requirePart(registry, wheel.partGuid, 'trackWheel');
+    const materialAsset = requireMaterial(info.materialGuid, `s2g_powertrain_${kind}`);
     const extracted = extractAddressableMesh(sprocketInstall, info.meshGuid, cacheDirectory, { catalog });
-    const source = parseObjFile(extracted.objPath, wheelMaterialName);
-    const converted = wheelMeshFromObj(source, wheel, info, gemScale, wheelMaterialName);
+    const source = parseObjFile(extracted.objPath, materialAsset.materialName);
+    const converted = wheelMeshFromObj(source, wheel, info, gemScale, materialAsset.materialName);
     const fileName = `s2g_${kind}.ply`;
     fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(converted.mesh));
-    wheelAssets[kind] = { fileName, partGuid: part.guid, partName: part.name, meshGuid: info.meshGuid, ...converted };
+    wheelAssets[kind] = {
+      fileName,
+      partGuid: part.guid,
+      partName: part.name,
+      meshGuid: info.meshGuid,
+      material: materialAsset,
+      ...converted
+    };
     extraction.push({ kind, partGuid: part.guid, meshGuid: info.meshGuid, bundleName: extracted.bundleName, objPath: extracted.objPath });
   }
 
@@ -486,6 +453,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     const models = collectPartModels(part);
     if (!models.length) continue;
     mountAssets[kind] = {};
+    const wheelMaterialName = wheelAssets[kind].material.materialName;
     for (const side of ['left', 'right']) {
       const meshes = [];
       const modelDetails = [];
@@ -540,6 +508,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         });
       }
       const mesh = mergePartModelMeshes(meshes, wheelMaterialName);
+      addMeshTangents(mesh);
       const fileName = `s2g_${kind}_mount_${side}.ply`;
       fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
       mountAssets[kind][side] = {
@@ -554,6 +523,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   }
 
   const { part: beltPart, info: beltInfo } = requirePart(registry, belt.segmentPartGuid, 'trackBeltSegment');
+  const trackMaterialAsset = requireMaterial(beltInfo.materialGuid, 's2g_powertrain_track');
+  const trackMaterialName = trackMaterialAsset.materialName;
   const extractedBelt = extractAddressableMesh(sprocketInstall, beltInfo.meshGuid, cacheDirectory, { catalog });
   const beltSource = parseObjFile(extractedBelt.objPath, trackMaterialName);
   const tracks = trackMeshesFromObj(
@@ -581,9 +552,6 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       trackFiles[sideName].push(fileName);
     });
   }
-  fs.writeFileSync(path.join(entityDirectory, wheelMaterialName), wheelMaterial(), 'utf8');
-  fs.writeFileSync(path.join(entityDirectory, trackMaterialName), trackMaterial(), 'utf8');
-
   const blocks = [];
   for (const side of ir.mobility.runningGear.trackSides) {
     const sideName = Number(side.transform.positionM[0]) < 0 ? 'left' : 'right';
@@ -696,8 +664,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       ...trackFiles.right,
       ...Object.values(wheelAssets).map((asset) => asset.fileName),
       ...Object.values(mountAssets).flatMap((sides) => Object.values(sides).map((asset) => asset.fileName)),
-      wheelMaterialName,
-      trackMaterialName
+      ...[...materialsByGuid.values()].flatMap((material) => material.references)
     ],
     profile: {
       id: 'sprocketnative4',
@@ -708,6 +675,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       hullLiftGem,
       groundOffsetGem: tracks.groundOffsetGem,
       wheelCount: instances.length,
+      materials: [...materialsByGuid.values()],
       wheelMounts: mountAssets,
       animation: {
         wheelBones: 'revolute',

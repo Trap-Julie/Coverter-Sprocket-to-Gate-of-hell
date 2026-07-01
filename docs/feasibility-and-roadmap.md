@@ -457,6 +457,18 @@ Les objets `decal` sont convertis en plans texturés hiérarchiques avec alpha ;
 les fichiers d'emblème restent séparés pour modification. Le M6A1 résout 25
 instances et 6 images uniques, tandis que l'AV-3 ne contient aucun décal placé.
 
+La commande unifiée `convert` exécute maintenant l'audit, le matching, le visuel
+natif, l'apparence, la définition jouable et toutes les validations dans un seul
+dossier de staging. Elle ne dépend plus de la création préalable d'un proxy
+vanilla. `validate-conversion` et `install-mod` constituent l'API stable que
+l'interface graphique appellera.
+
+Le bake d'apparence applique désormais teinte, saturation, condition, grime,
+roughness et metallic. Le train de roulement résout aussi le `materialGuid` de
+chaque pièce Sprocket et exporte ses BaseColour, Normal, ARM et DPMask, puis le
+paint job Powertrain. Les textures sources, aperçus bakés et paramètres JSON
+restent séparés afin de permettre une modification ultérieure.
+
 ### Jalon 7 — Conversion gameplay complète
 
 - blindage par zones à partir des faces et normales ;

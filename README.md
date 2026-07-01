@@ -30,6 +30,15 @@ projetés attachés au bon bone ; chaque image conserve également son PNG
 éditable. L'AV-3 exporte son camouflage `Bundfarbenanstrich_2.png`. Le contrôle
 M6A1 exporte 25 décals utilisant 6 images uniques, sans ressource non résolue.
 
+La texture runtime n'est plus une simple copie du PNG. Le convertisseur bake
+la teinte RGB, la saturation, l'état, la saleté, la rugosité et le metallic du
+paint job Sprocket, tout en conservant le PNG source, un aperçu PNG du résultat
+et les paramètres JSON modifiables. Les roues, barbotins, tendeurs et maillons
+utilisent maintenant les vraies textures `BaseColour`, `Normal`, `ARM` et
+`DPMask` extraites des matériaux Addressables des pièces choisies dans Sprocket.
+Le paint job `Powertrain` est appliqué par-dessus le masque de peinture ; les
+anciens matériaux visuels M24 et Sherman ne sont plus utilisés.
+
 ## Environnement analysé
 
 | Élément | Chemin |
@@ -50,6 +59,22 @@ Prérequis : Node.js 16 ou supérieur.
 
 ```powershell
 npm test
+
+# Conversion native complete en une commande (staging uniquement)
+node src/s2g/cli.js convert `
+  "E:\Documents\My Games\Sprocket\Factions\Avilone\Blueprints\Vehicles\Autosave.blueprint" `
+  --sprocket "E:\SteamLibrary\steamapps\common\Sprocket" `
+  --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell" `
+  --output "out\mods\sprocket_to_goh" `
+  --scale 25
+
+node src/s2g/cli.js validate-conversion "out\mods\sprocket_to_goh"
+
+# L'installation reste une action explicite
+node src/s2g/cli.js install-mod `
+  "out\mods\sprocket_to_goh" `
+  --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell" `
+  --dry-run
 
 node src/s2g/cli.js validate-source `
   "E:\Documents\My Games\Sprocket\Factions\Avilone\Blueprints\Vehicles\Autosave.blueprint"
@@ -116,6 +141,13 @@ La commande `inspect` produit :
 La commande `index-goh` construit un cache local depuis `gamelogic.pak`.
 `match-gun` produit `gun-matches.json` et `gun-matches.md` avec les références
 GoH les plus proches et les munitions recommandées.
+
+`convert` est le point d'entrée destiné à la future interface graphique. Il
+enchaîne l'audit, l'index GoH, la génération du visuel natif, les textures et
+emblèmes éditables, le véhicule jouable et les validateurs. Il écrit
+`s2g-conversion-manifest.json` et `conversion-report.md` sans toucher au dossier
+du jeu. `install-mod` refuse toute conversion invalide et tout mod installé qui
+n'est pas géré par le convertisseur.
 
 `generate-proxy` crée un mod isolé dans `out/`. `validate-proxy` vérifie sa
 structure, ses définitions SDL et ses références vanilla. `install-proxy`

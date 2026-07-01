@@ -357,6 +357,8 @@ function generateProxyMod(vehicleIr, matchReport, referenceIndex, gohInstall, mo
 module.exports = {
   entitySlug,
   requireModFolderName,
+  installedTemplateVersions,
+  modInfo,
   patchProxyDefinition,
   validateGeneratedProxy,
   validateProxyModDirectory,

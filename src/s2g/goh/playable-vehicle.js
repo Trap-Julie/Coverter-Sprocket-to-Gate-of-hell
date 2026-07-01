@@ -112,7 +112,7 @@ function sharedMountCannonProfile(ir, visual) {
   const primary = weapons.find((weapon) => Number(weapon.objectVuid) === Number(rig.weaponObjectVuid));
   if (!primary) return { supported: false, reason: 'primary cannon differs from the visual rig', weapons: [] };
   const primaryRing = primary.turretTraverseDeg && primary.turretTraverseDeg.ringObjectVuid;
-  const sameMount = weapons.every((weapon) =>
+  const sameMount = weapons.length === 1 || weapons.every((weapon) =>
     Number(weapon.turretTraverseDeg && weapon.turretTraverseDeg.ringObjectVuid) === Number(primaryRing)
   );
   if (!sameMount) return { supported: false, reason: 'independent cannon mounts require separate rigs', weapons: [] };
@@ -521,10 +521,18 @@ function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
   const filling = gun.filling || null;
   const mainWeapon = ir.weapons && ir.weapons[weaponIndex] || null;
   const caliber = Number(mainWeapon && mainWeapon.caliberMm);
-  const racks = (ir.ammunition && ir.ammunition.racks || [])
-    .filter((rack) => mainWeapon && mainWeapon.shell && mainWeapon.shell.blueprintId !== null
-      ? Number(rack.shellBlueprintId) === Number(mainWeapon.shell.blueprintId)
-      : !(caliber > 0) || Math.abs(Number(rack.caliberMm) - caliber) < 0.5)
+  const allRacks = ir.ammunition && ir.ammunition.racks || [];
+  const exactRacks = mainWeapon && mainWeapon.shell && mainWeapon.shell.blueprintId !== null
+    ? allRacks.filter((rack) => Number(rack.shellBlueprintId) === Number(mainWeapon.shell.blueprintId))
+    : [];
+  const caliberRacks = allRacks.filter((rack) =>
+    !(caliber > 0) || Math.abs(Number(rack.caliberMm) - caliber) < 0.5
+  );
+  const rackMatchMethod = exactRacks.length
+    ? 'shell blueprint id'
+    : (ir.weapons || []).length === 1 ? 'single-cannon caliber fallback' : 'no unambiguous rack match';
+  const selectedRacks = exactRacks.length ? exactRacks : (ir.weapons || []).length === 1 ? caliberRacks : [];
+  const racks = selectedRacks
     .map((rack) => {
       const ammoType = selectGohAmmoType(rack.shell || mainWeapon && mainWeapon.shell, gun.ammunitionTypes);
       const rounds = Math.max(0, Math.floor(Number(rack.roundCapacity) || 0));
@@ -543,7 +551,8 @@ function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
   }
   const loadout = [...totals.entries()].map(([item, rounds]) => ({ item, rounds }));
   return {
-    method: 'Sprocket rack orthogonal capacity and projectile-function mapping to matched GoH ammunition',
+    method: `Sprocket rack orthogonal capacity (${rackMatchMethod}) and projectile-function mapping to matched GoH ammunition`,
+    rackMatchMethod,
     operable: Boolean(filling && loadout.length),
     gunId: proxy && proxy.matchedGunId || null,
     weaponIndex,

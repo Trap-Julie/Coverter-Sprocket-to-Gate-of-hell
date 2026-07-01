@@ -63,7 +63,14 @@ const {
 const { readCatalogObject } = require('../src/s2g/sprocket/addressables-catalog');
 const { parsePartJson } = require('../src/s2g/sprocket/part-registry');
 const { buildSprocketWeaponAssets } = require('../src/s2g/geometry/sprocket-weapons');
-const { decodePng, encodeTga } = require('../src/s2g/geometry/raster');
+const {
+  decodePng,
+  encodePng,
+  encodeTga,
+  encodeDdsBc3,
+  applyPaintJob,
+  blendWithPaintMask
+} = require('../src/s2g/geometry/raster');
 const {
   resolvePrimaryTurretRig,
   splitMeshForPrimaryRig
@@ -87,6 +94,10 @@ const {
   sprocketTrackEnvelope
 } = require('../src/s2g/goh/vanilla-running-gear');
 const { patchProxyDefinition, requireModFolderName } = require('../src/s2g/goh/proxy-generator');
+const {
+  initializeNativeMod,
+  renderConversionReport
+} = require('../src/s2g/conversion-pipeline');
 const {
   generatePlayableVehicle,
   validatePlayableVehicle,
@@ -227,6 +238,35 @@ test('packs Sprocket cannon rounds and maps their projectile type to GoH ammunit
   assert.strictEqual(profile.initialItem, 'ammo bulletusa_75x350 ap');
   assert.ok(vehicleAmmoInventory(profile, { weapons: [] })
     .includes('{item "ammo bulletusa_75x350 ap" 36}'));
+  const mismatched = analyzeBlueprint(fixture);
+  mismatched.weapons[0].shell.blueprintId = 9999;
+  const fallback = sprocketMainAmmunitionProfile(mismatched, {
+    matchedGunId: '75mm_m3',
+    matchedGun: {
+      filling: 'bulletusa_75x350',
+      ammunitionTypes: ['ap', 'he']
+    }
+  });
+  assert.strictEqual(fallback.rackMatchMethod, 'single-cannon caliber fallback');
+  assert.strictEqual(fallback.totalRounds, 36);
+});
+
+test('builds a playable casemate rig without a turret ring or trunnion object', () => {
+  const transform = (positionM) => ({
+    positionM, rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1
+  });
+  const rig = resolvePrimaryTurretRig({
+    scene: { nodes: [
+      { objectVuid: 0, parentVuid: -1, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 46, parentVuid: 0, tags: ['cannon'], transform: transform([0.4, 0.8, 2.4]) }
+    ] },
+    weapons: [{ objectVuid: 46, mountProfile: 'FIXED_HULL_GUN', turretTraverseDeg: null, layingDrive: null }]
+  }, 20);
+  assert.strictEqual(rig.casemate, true);
+  assert.strictEqual(rig.ringObjectVuid, null);
+  assert.strictEqual(rig.pivotSource, 'fixed cannon origin fallback');
+  assert.deepStrictEqual(rig.traverseDeg, { min: -3, max: 3 });
+  assert.deepStrictEqual(rig.elevationDeg, { min: -5, max: 15 });
 });
 
 test('converts editable PNG textures to uncompressed GoH TGA textures', () => {
@@ -239,6 +279,37 @@ test('converts editable PNG textures to uncompressed GoH TGA textures', () => {
   assert.strictEqual(tga.readUInt16LE(12), 1);
   assert.strictEqual(tga.readUInt16LE(14), 1);
   assert.strictEqual(tga[16], 32);
+  const roundTrip = decodePng(encodePng(image));
+  assert.deepStrictEqual(roundTrip, image);
+  const dds = encodeDdsBc3({
+    width: 4,
+    height: 4,
+    rgba: Buffer.from(Array.from({ length: 16 }, () => [128, 128, 255, 255]).flat())
+  });
+  assert.strictEqual(dds.toString('ascii', 0, 4), 'DDS ');
+  assert.strictEqual(dds.toString('ascii', 84, 88), 'DXT5');
+  assert.strictEqual(dds.readUInt32LE(28), 3);
+});
+
+test('bakes Sprocket saturation tint condition and grime into editable paint', () => {
+  const source = { width: 1, height: 1, rgba: Buffer.from([200, 100, 50, 255]) };
+  const clean = applyPaintJob(source, {
+    tint: [1, 1, 1], saturation: 1, condition: 1, grime: 0
+  });
+  assert.deepStrictEqual([...clean.rgba], [...source.rgba]);
+  const painted = applyPaintJob(source, {
+    tint: [0.5, 0.75, 1], saturation: 0, condition: 0.5, grime: 1
+  });
+  assert.strictEqual(painted.rgba[3], 255);
+  assert.ok(painted.rgba[0] < painted.rgba[1]);
+  assert.ok(painted.rgba[1] < painted.rgba[2]);
+  assert.ok(painted.rgba[2] < source.rgba[0]);
+  const masked = blendWithPaintMask(
+    { width: 2, height: 1, rgba: Buffer.from([100, 100, 100, 255, 100, 100, 100, 255]) },
+    { width: 2, height: 1, rgba: Buffer.from([20, 40, 60, 255, 20, 40, 60, 255]) },
+    { width: 2, height: 1, rgba: Buffer.from([0, 0, 0, 255, 0, 255, 0, 255]) }
+  );
+  assert.deepStrictEqual([...masked.rgba], [100, 100, 100, 255, 20, 40, 60, 255]);
 });
 
 test('audits a Sprocket vehicle library for automatic-conversion blockers', () => {
@@ -593,6 +664,32 @@ test('patches a proxy definition without copying model assets', () => {
   assert.strictEqual(requireModFolderName(path.join(root, 'out', 'sprocket_to_goh')), 'sprocket_to_goh');
 });
 
+test('initializes a native converter-managed mod without a vanilla proxy profile', () => {
+  const modRoot = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 's2g-native-init-')), 'native_vehicle');
+  const gohRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-fake-goh-'));
+  const initialized = initializeNativeMod(analyzeBlueprint(fixture), gohRoot, modRoot);
+  assert.strictEqual(initialized.modName, 'native_vehicle');
+  assert.ok(fs.existsSync(path.join(modRoot, 'mod.info')));
+  assert.ok(fs.readFileSync(path.join(modRoot, 'mod.info'), 'utf8').includes('Fixture Medium'));
+  assert.strictEqual(fs.existsSync(path.join(modRoot, 's2g-proxy-manifest.json')), false);
+});
+
+test('renders a complete native conversion report including editable appearance', () => {
+  const report = renderConversionReport({
+    status: 'ready',
+    source: { path: fixture, sha256: 'abc' },
+    vehicle: { name: 'Fixture Medium' },
+    output: { modRoot: 'out/native', visualEntityId: 'visual', playableEntityId: 'playable' },
+    audit: { status: 'ready' },
+    gunMatches: [{ index: 1, sourceName: '75 mm', caliberMm: 75, gunId: '75mm_m3', score: 0.95 }],
+    appearance: { editablePaint: true, decalCount: 2, uniqueEmblemCount: 1 },
+    stages: [{ name: 'visual', valid: true }, { name: 'playable', valid: true }]
+  });
+  assert.ok(report.includes('Peinture editable : oui'));
+  assert.ok(report.includes('Emblemes : 2 instance(s), 1 image(s)'));
+  assert.ok(report.includes('75mm_m3'));
+});
+
 test('exports plate structures and pivot hierarchy as embedded glTF', () => {
   const ir = analyzeBlueprint(fixture);
   const result = buildGltf(ir);
@@ -631,6 +728,16 @@ test('encodes the installed EPLY vertex and index layout', () => {
   assert.deepStrictEqual(parsed.indices.slice(0, 6), [2, 1, 0, 0, 3, 2]);
   assert.deepStrictEqual(parsed.bounds.min, [-10, -10, 0]);
   assert.deepStrictEqual(parsed.bounds.max, [10, 10, 20]);
+});
+
+test('encodes vanilla-compatible static bump tangents', () => {
+  const mesh = cubeMesh();
+  addMeshTangents(mesh);
+  const parsed = parseEply(encodeEply(mesh));
+  assert.strictEqual(parsed.vertexStride, 48);
+  assert.strictEqual(parsed.materials[0].materialFlags, 0x704);
+  assert.deepStrictEqual(parsed.materials[0].color, [230, 230, 230, 25]);
+  assert.ok(parsed.vertices.every((vertex) => Array.isArray(vertex.tangent) && vertex.tangent.length === 4));
 });
 
 test('round-trips the vanilla GoH EPLY skin and two-bone influence layout', () => {

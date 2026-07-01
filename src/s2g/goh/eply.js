@@ -4,7 +4,9 @@ const { calculateBounds } = require('../sprocket/geometry');
 
 const EPLY_MESH_FLAGS = 0x112;
 const EPLY_MATERIAL_FLAGS = 0x404;
+const EPLY_TANGENT_MATERIAL_FLAGS = 0x704;
 const EPLY_VERTEX_STRIDE = 32;
+const EPLY_TANGENT_VERTEX_STRIDE = 48;
 const EPLY_SKINNED_MESH_FLAGS = 0x1118;
 const EPLY_SKINNED_MATERIAL_FLAGS = 0xf15;
 const EPLY_SKINNED_VERTEX_STRIDE = 56;
@@ -107,6 +109,10 @@ function validateMesh(mesh) {
 
 function encodeEply(mesh) {
   const { material, skin } = validateMesh(mesh);
+  const tangents = !skin && mesh.vertices.every((vertex) =>
+    Array.isArray(vertex.tangent) && vertex.tangent.length === 4 &&
+    vertex.tangent.every((value) => Number.isFinite(Number(value)))
+  );
   const positions = mesh.vertices.map((vertex) => vertex.position.map(Number));
   const bounds = calculateBounds(positions);
   const materialBytes = Buffer.from(material, 'ascii');
@@ -120,6 +126,13 @@ function encodeEply(mesh) {
         float32(vertex.normal),
         float32(vertex.uv),
         float32(vertex.tangent || [1, 0, 0, 1])
+      ]));
+    } else if (tangents) {
+      vertexBytes.push(float32([
+        ...vertex.position,
+        ...vertex.normal,
+        ...vertex.uv,
+        ...vertex.tangent
       ]));
     } else {
       vertexBytes.push(float32([
@@ -147,14 +160,14 @@ function encodeEply(mesh) {
     uint32(skin ? EPLY_SKINNED_MESH_FLAGS : EPLY_MESH_FLAGS),
     uint32(0),
     uint32(mesh.indices.length / 3),
-    uint32(skin ? EPLY_SKINNED_MATERIAL_FLAGS : EPLY_MATERIAL_FLAGS),
-    ...(skin ? [Buffer.from(EPLY_SKINNED_COLOR)] : []),
+    uint32(skin ? EPLY_SKINNED_MATERIAL_FLAGS : tangents ? EPLY_TANGENT_MATERIAL_FLAGS : EPLY_MATERIAL_FLAGS),
+    ...(skin || tangents ? [Buffer.from(EPLY_SKINNED_COLOR)] : []),
     Buffer.from([materialBytes.length]),
     materialBytes,
     ...(skin ? [Buffer.from([palette.length]), Buffer.from(palette)] : []),
     tag('VERT'),
     uint32(mesh.vertices.length),
-    uint16(skin ? EPLY_SKINNED_VERTEX_STRIDE : EPLY_VERTEX_STRIDE),
+    uint16(skin ? EPLY_SKINNED_VERTEX_STRIDE : tangents ? EPLY_TANGENT_VERTEX_STRIDE : EPLY_VERTEX_STRIDE),
     uint16(EPLY_VERTEX_FLAGS),
     ...vertexBytes,
     tag('INDX'),
@@ -288,6 +301,9 @@ function parseEply(buffer) {
         ? [reader.float32(), reader.float32(), reader.float32()]
         : null;
       uv = vertexStride >= 32 ? [reader.float32(), reader.float32()] : null;
+      tangent = vertexStride >= EPLY_TANGENT_VERTEX_STRIDE
+        ? [reader.float32(), reader.float32(), reader.float32(), reader.float32()]
+        : null;
     }
     reader.offset = start + vertexStride;
     reader.require(0);
@@ -357,7 +373,9 @@ function cubeMesh(halfSize = 10, material = 's2g_spike.mtl', center = [0, 0, 10]
 module.exports = {
   EPLY_MESH_FLAGS,
   EPLY_MATERIAL_FLAGS,
+  EPLY_TANGENT_MATERIAL_FLAGS,
   EPLY_VERTEX_STRIDE,
+  EPLY_TANGENT_VERTEX_STRIDE,
   EPLY_SKINNED_MESH_FLAGS,
   EPLY_SKINNED_MATERIAL_FLAGS,
   EPLY_SKINNED_VERTEX_STRIDE,

@@ -7,7 +7,10 @@ const { applyWorldTransform } = require('./coordinate-system');
 const { sprocketToGem } = require('./gem-mesh');
 const { accessoryRigRole } = require('./sprocket-accessories');
 const { bodyMeshToGunLocal } = require('./sprocket-rig');
-const { decodePng, encodeTga } = require('./raster');
+const { addMeshTangents } = require('./mesh-tangents');
+const { decodePng, encodePng, encodeTga, encodeDdsBc3, applyPaintJob, solidImage } = require('./raster');
+const { loadPartRegistry } = require('../sprocket/part-registry');
+const { extractAddressableTextures } = require('../sprocket/assetstudio-extractor');
 
 function slug(value) {
   return String(value || 'texture').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
@@ -40,13 +43,45 @@ function resolveUserTexture(sourcePath, imageUrl) {
   return null;
 }
 
-function textureMaterial(diffuse, blend = 'test') {
-  return `{material bump
-  {diffuse "${diffuse}"}
-  {blend ${blend}}
-  {color "255 255 255 255"}
+function resolvePaintTexture(ir, imageUrl, options = {}) {
+  const user = resolveUserTexture(ir.source.path, imageUrl);
+  if (user) return { source: user, method: 'Sprocket user texture' };
+  if (!options.sprocketInstall || !imageUrl) return null;
+  const registry = loadPartRegistry(options.sprocketInstall);
+  const part = registry.byGuid.get(String(imageUrl));
+  const texture = part && (part.components || []).find((component) =>
+    component && component.type === 'texture' && component.info && component.info.guid
+  );
+  if (!texture) return null;
+  const cacheDirectory = path.resolve(options.cacheDirectory || path.join('out', 'cache', 'sprocket-addressables'));
+  const extracted = extractAddressableTextures(
+    options.sprocketInstall,
+    texture.info.guid,
+    cacheDirectory
+  );
+  const source = extracted.textures.find((filePath) => /(?:basecolou?r|paint|diffuse|albedo)/i.test(path.basename(filePath))) ||
+    extracted.textures[0];
+  return {
+    source,
+    method: 'Sprocket paint-job part and Addressables Texture2D',
+    paintPartGuid: String(imageUrl),
+    textureGuid: String(texture.info.guid),
+    assetPath: extracted.assetPath,
+    bundleName: extracted.bundleName
+  };
 }
-`;
+
+function textureMaterial(diffuse, blend = 'test', options = {}) {
+  return [
+    `{material ${options.bump ? 'bump' : 'simple'}`,
+    `  {diffuse "${diffuse}"}`,
+    ...(options.bump ? [`  {bump "${options.bump}"}`] : []),
+    ...(options.specular ? [`  {specular "${options.specular}"}`] : []),
+    `  {blend ${blend}}`,
+    '  {color "255 255 255 255"}',
+    '}',
+    ''
+  ].join('\n');
 }
 
 function vectorSubtract(a, b) {
@@ -85,6 +120,7 @@ function decalMesh(ir, decal, rig, gemScale, material) {
     mesh.vertices.push({ position: positions[index], normal: normal.map((value) => -value), uv: uvs[index] });
   }
   if (role === 'gun' && rig) bodyMeshToGunLocal(mesh, rig);
+  addMeshTangents(mesh);
   return { mesh, role };
 }
 
@@ -97,15 +133,48 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const references = [];
   const unresolved = [];
   const primaryPaint = appearance.paintJobs[0] || null;
-  const paintSource = resolveUserTexture(ir.source.path, primaryPaint && primaryPaint.colourMapUrl);
+  const paintResolution = primaryPaint
+    ? resolvePaintTexture(ir, primaryPaint.colourMapUrl, options)
+    : null;
+  const paintSource = paintResolution && paintResolution.source;
   let vehicleDiffuse = null;
+  let vehicleSpecular = null;
+  let vehicleNormal = null;
   if (paintSource && path.extname(paintSource).toLowerCase() === '.png') {
     const editableName = 's2g_vehicle_paint_source.png';
+    const bakedName = 's2g_vehicle_paint_baked.png';
+    const parametersName = 's2g_vehicle_paint_parameters.json';
     const runtimeName = 's2g_vehicle_diffuse.tga';
+    const specularName = 's2g_vehicle_specular.tga';
+    const normalName = 's2g_vehicle_normal_bc3.dds';
     fs.copyFileSync(paintSource, path.join(editableDirectory, editableName));
-    fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(decodePng(fs.readFileSync(paintSource))));
-    references.push(`textures/editable/${editableName}`, `textures/runtime/${runtimeName}`);
+    fs.writeFileSync(
+      path.join(editableDirectory, parametersName),
+      `${JSON.stringify(primaryPaint, null, 2)}\n`,
+      'utf8'
+    );
+    const bakedPaint = applyPaintJob(decodePng(fs.readFileSync(paintSource)), primaryPaint);
+    fs.writeFileSync(path.join(editableDirectory, bakedName), encodePng(bakedPaint));
+    fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
+    const roughness = Number.isFinite(Number(primaryPaint.roughness)) ? Number(primaryPaint.roughness) : 1;
+    const metallic = Number.isFinite(Number(primaryPaint.metallic)) ? Number(primaryPaint.metallic) : 0;
+    const specular = Math.round(Math.max(0, Math.min(1, (0.08 + metallic * 0.72) * (1 - roughness * 0.72))) * 255);
+    fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(solidImage(specular, specular, specular)));
+    fs.writeFileSync(
+      path.join(runtimeDirectory, normalName),
+      encodeDdsBc3(solidImage(128, 128, 255, 255, 4))
+    );
+    references.push(
+      `textures/editable/${editableName}`,
+      `textures/editable/${bakedName}`,
+      `textures/editable/${parametersName}`,
+      `textures/runtime/${runtimeName}`,
+      `textures/runtime/${specularName}`,
+      `textures/runtime/${normalName}`
+    );
     vehicleDiffuse = 'textures/runtime/s2g_vehicle_diffuse';
+    vehicleSpecular = 'textures/runtime/s2g_vehicle_specular';
+    vehicleNormal = 'textures/runtime/s2g_vehicle_normal_bc3';
   } else if (primaryPaint) unresolved.push(primaryPaint.colourMapUrl);
 
   const assetsByImage = new Map();
@@ -146,9 +215,16 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   return {
     references,
     vehicleDiffuse,
-    material: vehicleDiffuse ? textureMaterial(vehicleDiffuse, 'test') : null,
+    vehicleSpecular,
+    vehicleNormal,
+    material: vehicleDiffuse ? textureMaterial(vehicleDiffuse, 'test', {
+      bump: vehicleNormal,
+      specular: vehicleSpecular
+    }) : null,
     primaryPaint,
+    bakeMethod: 'saturation + RGB tint + deterministic condition wear + deterministic grime + roughness/metallic specular',
     paintSource,
+    paintResolution,
     uniqueEmblemCount: assetsByImage.size,
     decalCount: instances.length,
     unresolved: [...new Set(unresolved.filter(Boolean))],
@@ -159,6 +235,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
 module.exports = {
   sprocketUserRoot,
   resolveUserTexture,
+  resolvePaintTexture,
   textureMaterial,
   decalMesh,
   exportSprocketTextures

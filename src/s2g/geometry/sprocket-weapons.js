@@ -6,6 +6,7 @@ const { encodeEply } = require('../goh/eply');
 const { calculateBounds } = require('../sprocket/geometry');
 const { appendCannons } = require('./procedural-parts');
 const { bodyMeshToGunLocal, bodyPointToGunLocal } = require('./sprocket-rig');
+const { addMeshTangents } = require('./mesh-tangents');
 
 function indent(source, prefix) {
   return source.split(/\r?\n/).map((line) => `${prefix}${line}`).join('\n');
@@ -19,6 +20,7 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
   const statistics = appendCannons(mesh, ir, scale, { ignoreHierarchyScale: true });
   if (!mesh.vertices.length || !mesh.indices.length) return null;
   if (options.rig) bodyMeshToGunLocal(mesh, options.rig);
+  addMeshTangents(mesh);
   const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
   const muzzles = (statistics.muzzles || []).map((muzzle, index) => ({
     index: index + 1,

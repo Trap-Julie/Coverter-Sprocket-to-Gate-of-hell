@@ -17,6 +17,11 @@ const { generateVehicleVisual, validateVehicleVisual } = require('./goh/vehicle-
 const { generatePlayableVehicle, validatePlayableVehicle } = require('./goh/playable-vehicle');
 const { auditLibrary, markdownAudit } = require('./audit/library-audit');
 const {
+  convertVehicle,
+  validateConvertedMod,
+  installConvertedMod
+} = require('./conversion-pipeline');
+const {
   generateProxyMod,
   validateProxyModDirectory,
   installProxyMod
@@ -30,6 +35,9 @@ function printUsage() {
     '  node src/s2g/cli.js inspect <vehicle.blueprint> [--output <directory>]',
     '  node src/s2g/cli.js validate-source <vehicle.blueprint> [--json]',
     '  node src/s2g/cli.js audit-library <factions-directory> [--goh <goh-install>] [--output <directory>]',
+    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>]',
+    '  node src/s2g/cli.js validate-conversion <mod-directory>',
+    '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
     '  node src/s2g/cli.js index-goh <goh-install> [--output <index.json>]',
     '  node src/s2g/cli.js match-gun <vehicle.blueprint> --goh <goh-install> [--output <directory>] [--limit <n>]',
     '  node src/s2g/cli.js export-gltf <vehicle.blueprint> [--output <directory>]',
@@ -48,6 +56,9 @@ function printUsage() {
     '  inspect          Generate vehicle.json and analysis.md.',
     '  validate-source  Validate and summarize a Sprocket blueprint.',
     '  audit-library    Audit every vehicle blueprint before automatic conversion.',
+    '  convert          Run the complete native conversion pipeline in staging.',
+    '  validate-conversion  Validate visual, playable entity and conversion manifest.',
+    '  install-mod      Explicitly install a validated native conversion into GoH/mods.',
     '  index-goh        Index installed GoH gun and shell definitions.',
     '  match-gun        Compare Sprocket guns with installed GoH references.',
     '  export-gltf      Export plate structures and pivot hierarchy as glTF 2.0.',
@@ -202,6 +213,58 @@ function auditLibraryCommand(root, options) {
     ''
   ].join('\n'));
   return report;
+}
+
+function convertCommand(source, options) {
+  requireGohOption(options, 'convert');
+  if (!options.sprocket) {
+    const error = new Error('convert requires --sprocket <sprocket-install>.');
+    error.code = 'SPROCKET_INSTALL_REQUIRED';
+    throw error;
+  }
+  const result = convertVehicle(source, {
+    gohInstall: options.goh,
+    sprocketInstall: options.sprocket,
+    modRoot: options.output,
+    scale: options.scale,
+    targetHullHeightM: options.hullHeight
+  });
+  process.stdout.write([
+    `Conversion : ${result.manifest.status}`,
+    `Vehicule : ${result.manifest.vehicle.name}`,
+    `Entite visuelle : ${result.manifest.output.visualEntityId}`,
+    `Entite jouable : ${result.manifest.output.playableEntityId}`,
+    `Peinture editable : ${result.manifest.appearance.editablePaint ? 'oui' : 'non'}`,
+    `Emblemes : ${result.manifest.appearance.decalCount}`,
+    `Mod : ${result.paths.root}`,
+    `Rapport : ${result.paths.reportPath}`,
+    ''
+  ].join('\n'));
+  return result;
+}
+
+function validateConversionCommand(modRoot) {
+  const result = validateConvertedMod(modRoot);
+  process.stdout.write([
+    `Validation conversion : ${result.valid ? 'valide' : 'invalide'}`,
+    ...result.errors.map((message) => `ERREUR : ${message}`),
+    ...result.warnings.map((message) => `AVERTISSEMENT : ${message}`),
+    ''
+  ].join('\n'));
+  if (!result.valid) process.exitCode = 2;
+  return result;
+}
+
+function installModCommand(modRoot, options) {
+  requireGohOption(options, 'install-mod');
+  const result = installConvertedMod(modRoot, options.goh, { dryRun: options.dryRun });
+  process.stdout.write([
+    `${result.dryRun ? 'Simulation' : 'Installation'} de la conversion validee.`,
+    `Source : ${result.source}`,
+    `Cible : ${result.target}`,
+    ''
+  ].join('\n'));
+  return result;
 }
 
 function indexGoh(gohInstall, options) {
@@ -468,6 +531,9 @@ function main(argv = process.argv.slice(2)) {
     if (command === 'inspect') inspect(source, parsed.options);
     else if (command === 'validate-source') validateSource(source, parsed.options);
     else if (command === 'audit-library') auditLibraryCommand(source, parsed.options);
+    else if (command === 'convert') convertCommand(source, parsed.options);
+    else if (command === 'validate-conversion') validateConversionCommand(source);
+    else if (command === 'install-mod') installModCommand(source, parsed.options);
     else if (command === 'index-goh') indexGoh(source, parsed.options);
     else if (command === 'match-gun') matchGunCommand(source, parsed.options);
     else if (command === 'export-gltf') exportGltfCommand(source, parsed.options);
@@ -499,6 +565,9 @@ module.exports = {
   inspect,
   validateSource,
   auditLibraryCommand,
+  convertCommand,
+  validateConversionCommand,
+  installModCommand,
   indexGoh,
   matchGunCommand,
   exportGltfCommand,

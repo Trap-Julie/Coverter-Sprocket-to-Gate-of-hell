@@ -15,6 +15,7 @@ const {
   transformDirection,
   mergePartModelMeshes
 } = require('./sprocket-part-models');
+const { addMeshTangents } = require('./mesh-tangents');
 const { encodeEply } = require('../goh/eply');
 
 const ALREADY_CONVERTED_COMPONENT_KEYS = new Set([
@@ -337,6 +338,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       const weaponIndex = weaponIndexByObject.get(node.objectVuid);
       const merged = mergePartModelMeshes(convertedMeshes, material);
       const local = meshInWeaponBasis(merged, weaponAnchor);
+      addMeshTangents(local.mesh);
       secondaryWeapon.index = weaponIndex;
       secondaryWeapon.place = `s2g_mgun${weaponIndex}`;
       secondaryWeapon.foresightBone = `foresight_s2g_mgun${weaponIndex}`;
@@ -384,6 +386,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     for (const role of ['body', 'turret', 'gun']) {
       if (!meshes[role].length) continue;
       const mesh = mergePartModelMeshes(meshes[role], material);
+      addMeshTangents(mesh);
       const fileName = `s2g_${kind}_${role}.ply`;
       fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
       references.push(fileName);

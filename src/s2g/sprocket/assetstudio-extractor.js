@@ -29,6 +29,42 @@ function chooseLod0Obj(directory) {
   return candidates.sort((left, right) => fs.statSync(right).size - fs.statSync(left).size)[0];
 }
 
+function extractAddressableTextures(sprocketInstall, assetGuid, cacheDirectory, options = {}) {
+  const dataDirectory = sprocketDataDirectory(sprocketInstall);
+  const catalogPath = path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json');
+  const catalog = options.catalog || loadCatalog(catalogPath);
+  const resolved = resolveMeshGuid(catalog, assetGuid);
+  const bundlePath = path.join(
+    dataDirectory,
+    'StreamingAssets',
+    'aa',
+    'StandaloneWindows64',
+    resolved.bundleName
+  );
+  if (!fs.existsSync(bundlePath)) throw new Error(`Sprocket Addressables bundle is missing: ${bundlePath}`);
+  const outputDirectory = path.resolve(cacheDirectory, 'textures', String(assetGuid));
+  let textures = filesRecursive(outputDirectory, '.png');
+  if (!textures.length) {
+    const executable = path.resolve(options.assetStudioPath || process.env.S2G_ASSETSTUDIO || defaultAssetStudioPath());
+    if (!fs.existsSync(executable)) throw new Error(`AssetStudio CLI is required to extract Sprocket textures: ${executable}`);
+    fs.mkdirSync(outputDirectory, { recursive: true });
+    const result = spawnSync(executable, [
+      bundlePath,
+      outputDirectory,
+      '--game', 'Normal',
+      '--types', 'Texture2D',
+      '--group_assets', 'None',
+      '--image_format', 'Png'
+    ], { encoding: 'utf8', windowsHide: true });
+    if (result.status !== 0) {
+      throw new Error(`AssetStudio failed for texture asset ${assetGuid}: ${(result.stderr || result.stdout || '').trim()}`);
+    }
+    textures = filesRecursive(outputDirectory, '.png');
+  }
+  if (!textures.length) throw new Error(`Sprocket material ${assetGuid} exported no Texture2D assets.`);
+  return { ...resolved, assetGuid: String(assetGuid), bundlePath, outputDirectory, textures };
+}
+
 function extractAddressableMesh(sprocketInstall, meshGuid, cacheDirectory, options = {}) {
   const dataDirectory = sprocketDataDirectory(sprocketInstall);
   const catalogPath = path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json');
@@ -72,5 +108,6 @@ function extractAddressableMesh(sprocketInstall, meshGuid, cacheDirectory, optio
 module.exports = {
   defaultAssetStudioPath,
   chooseLod0Obj,
-  extractAddressableMesh
+  extractAddressableMesh,
+  extractAddressableTextures
 };

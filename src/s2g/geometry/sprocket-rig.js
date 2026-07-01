@@ -35,45 +35,54 @@ function ancestorWithTag(nodesById, objectVuid, tag) {
 
 function resolvePrimaryTurretRig(ir, gemScale) {
   if (!ir || !ir.scene || !Array.isArray(ir.scene.nodes)) return null;
-  const weapon = (ir.weapons || []).find((candidate) =>
+  let weapon = (ir.weapons || []).find((candidate) =>
     candidate &&
     ['TURRET_MAIN', 'SECONDARY_TURRET'].includes(candidate.mountProfile) &&
     candidate.turretTraverseDeg &&
     Number.isInteger(candidate.turretTraverseDeg.ringObjectVuid)
   );
+  const casemate = !weapon;
+  if (!weapon) weapon = (ir.weapons || []).find((candidate) =>
+    candidate && ['CASEMATE_MAIN', 'FIXED_HULL_GUN'].includes(candidate.mountProfile)
+  );
   if (!weapon) return null;
   const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
-  const ringVuid = weapon.turretTraverseDeg.ringObjectVuid;
-  const ring = nodesById.get(ringVuid);
-  const trunnions = ancestorWithTag(nodesById, weapon.objectVuid, 'trunnions');
-  if (!ring || !trunnions) return null;
+  const ringVuid = casemate ? null : weapon.turretTraverseDeg.ringObjectVuid;
+  const ring = casemate ? null : nodesById.get(ringVuid);
+  const trunnions = ancestorWithTag(nodesById, weapon.objectVuid, 'trunnions') ||
+    (casemate ? nodesById.get(weapon.objectVuid) : null);
+  if ((!casemate && !ring) || !trunnions) return null;
 
-  const turretPivotGem = sprocketToGem(
-    applyWorldTransform([0, 0, 0], ring.objectVuid, nodesById),
-    gemScale
-  );
   const gunPivotGem = sprocketToGem(
     applyWorldTransform([0, 0, 0], trunnions.objectVuid, nodesById),
     gemScale
   );
+  const turretPivotGem = casemate ? [...gunPivotGem] : sprocketToGem(
+    applyWorldTransform([0, 0, 0], ring.objectVuid, nodesById),
+    gemScale
+  );
   const elevation = weapon.layingDrive && weapon.layingDrive.elevationDeg || {};
-  const traverse = weapon.turretTraverseDeg || {};
+  const layingAzimuth = weapon.layingDrive && weapon.layingDrive.azimuthDeg || {};
+  const traverse = weapon.turretTraverseDeg || layingAzimuth;
   return {
     profile: weapon.mountProfile,
+    casemate,
+    fallbackLayingLimits: casemate && !weapon.layingDrive,
     weaponObjectVuid: weapon.objectVuid,
-    ringObjectVuid: ring.objectVuid,
+    ringObjectVuid: ring ? ring.objectVuid : null,
     trunnionsObjectVuid: trunnions.objectVuid,
+    pivotSource: trunnions.objectVuid === weapon.objectVuid ? 'fixed cannon origin fallback' : 'trunnions',
     turretPivotGem,
     gunPivotGem,
     gunPositionInTurretGem: subtract(gunPivotGem, turretPivotGem),
     gunLocalAxes: GUN_LOCAL_AXES.map((axis) => [...axis]),
     traverseDeg: {
-      min: Number.isFinite(Number(traverse.min)) ? Number(traverse.min) : -180,
-      max: Number.isFinite(Number(traverse.max)) ? Number(traverse.max) : 180
+      min: Number.isFinite(Number(traverse.min)) ? Number(traverse.min) : casemate ? -3 : -180,
+      max: Number.isFinite(Number(traverse.max)) ? Number(traverse.max) : casemate ? 3 : 180
     },
     elevationDeg: {
-      min: Number.isFinite(Number(elevation.min)) ? Number(elevation.min) : -10,
-      max: Number.isFinite(Number(elevation.max)) ? Number(elevation.max) : 25
+      min: Number.isFinite(Number(elevation.min)) ? Number(elevation.min) : casemate ? -5 : -10,
+      max: Number.isFinite(Number(elevation.max)) ? Number(elevation.max) : casemate ? 15 : 25
     }
   };
 }
