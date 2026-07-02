@@ -39,8 +39,12 @@ facultatives. L'interface ne doit pas masquer les limites du convertisseur.
 - valider le panneau de dégâts sur une installation propre ;
 - finaliser les armes secondaires, leurs opérateurs, arcs et réserves de munitions ;
 - générer des obus personnalisés quand aucun canon GoH n'est assez proche ;
-- ajouter l'éditeur de chargement permettant de choisir les obus GoH proposés,
-  leur quantité, ou un profil d'obus personnalisé validé ;
+- [x] ajouter l'éditeur de chargement permettant de répartir les obus GoH
+  proposés et leur quantité dans la capacité réelle des racks ;
+- [x] permettre le choix de l'arme et de la réserve sur chaque position MG 3D
+  reconnue dans le blueprint ;
+- ajouter un profil d'obus personnalisé validé lorsque les références GoH ne
+  conviennent pas ;
 - ajouter des tests d'équilibrage déterministes contre cibles légères, moyennes
   et lourdes.
 
@@ -55,21 +59,23 @@ facultatives. L'interface ne doit pas masquer les limites du convertisseur.
 
 ## 6. Sécurité et exploitation
 
-- rendre la génération transactionnelle et supprimer les anciens fichiers du
-  même mod sans toucher aux fichiers non gérés ;
-- sauvegarder et restaurer un mod installé avant remplacement ;
-- fournir désinstallation, cache invalidation, progression, annulation et logs ;
-- détecter automatiquement les chemins Steam/Sprocket/GoH tout en permettant
-  leur modification ;
+- [x] rendre l'installation transactionnelle et supprimer les anciens fichiers
+  du même mod sans toucher aux mods non gérés ;
+- [x] sauvegarder, désinstaller et restaurer un mod installé avant remplacement ;
+- [x] fournir désinstallation, progression structurée, annulation par point de
+  contrôle et logs JSONL ;
+- [x] fournir l'invalidation manuelle et limitée aux caches gérés ;
+- [x] détecter automatiquement les chemins Steam/Sprocket/Factions/GoH tout en
+  permettant leur modification ;
 - garantir qu'aucun asset Sprocket ou GoH n'est distribué avec le logiciel :
   ils doivent être extraits localement depuis les jeux possédés par l'utilisateur.
 
 ## 7. Interface et distribution Windows
 
 - figer l'API `convert`, `validate-conversion`, `install-mod` et `audit-library` ;
-- créer les écrans chemins, sélection du blueprint, audit, options, conversion,
-  installation et journal ;
-- afficher les avertissements et bloqueurs avant toute écriture dans GoH ;
+- [x] créer les écrans chemins, sélection du blueprint, audit, armement,
+  inventaire, options, conversion, installation et journal ;
+- [x] afficher les avertissements et bloqueurs avant toute écriture dans GoH ;
 - emballer le runtime et AssetStudio dans un EXE/installeur reproductible ;
 - tester l'EXE sur une machine Windows propre, sans Node installé ;
 - versionner, signer si possible et fournir une procédure de mise à jour.

@@ -14,6 +14,17 @@ const { parseSdl, groups, groupName, namedArguments } = require('../src/s2g/goh/
 const { parseGunDefinition } = require('../src/s2g/goh/reference-index');
 const { matchGun } = require('../src/s2g/balance/gun-matcher');
 const { vehicleBlueprintFiles, auditLibrary, markdownAudit } = require('../src/s2g/audit/library-audit');
+const { parseSteamLibraryFolders, discoverGamePaths } = require('../src/s2g/path-discovery');
+const { createOperationReporter } = require('../src/s2g/operation');
+const { clearManagedCache } = require('../src/s2g/cache-management');
+const { machineGunCatalog, ammunitionRows } = require('../src/s2g/loadout-editor');
+const {
+  DEFAULT_OUTPUT_ROOT,
+  slugify: guiSlugify,
+  isPathInside,
+  listBlueprints,
+  conversionRequest
+} = require('../src/gui/server');
 const {
   eulerDegreesToQuaternion,
   eulerDegreesToUnityQuaternion,
@@ -103,7 +114,9 @@ const {
 const { patchProxyDefinition, requireModFolderName } = require('../src/s2g/goh/proxy-generator');
 const {
   initializeNativeMod,
-  renderConversionReport
+  renderConversionReport,
+  installedModTarget,
+  uninstallConvertedMod
 } = require('../src/s2g/conversion-pipeline');
 const {
   generatePlayableVehicle,
@@ -123,6 +136,8 @@ const {
   smokeScreenDefinition,
   secondaryWeaponDefinition,
   secondaryAmmoInventory,
+  applyCannonAmmunitionOverrides,
+  applySecondaryWeaponOverrides,
   secondaryWeaponControllerDefinition,
   selectGohAmmoType,
   sprocketMainAmmunitionProfile,
@@ -186,6 +201,44 @@ function writeStoredZip(filePath, name, content) {
   eocd.writeUInt32LE(localRecord.length, 16);
   fs.writeFileSync(filePath, Buffer.concat([localRecord, centralRecord, eocd]));
 }
+
+test('GUI lists faction blueprints and rejects sources outside the selected library', () => {
+  const factions = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-gui-factions-'));
+  const vehicles = path.join(factions, 'Test Faction', 'Blueprints', 'Vehicles');
+  fs.mkdirSync(vehicles, { recursive: true });
+  const source = path.join(vehicles, 'Char Démo.blueprint');
+  const component = path.join(factions, 'Test Faction', 'Blueprints', 'Compartments', 'Tourelle.blueprint');
+  fs.mkdirSync(path.dirname(component), { recursive: true });
+  fs.copyFileSync(fixture, source);
+  fs.copyFileSync(fixture, component);
+  const listed = listBlueprints(factions);
+  assert.strictEqual(listed.length, 1);
+  assert.strictEqual(listed[0].name, 'Char Démo');
+  assert.strictEqual(listed[0].faction, 'Test Faction');
+  assert.strictEqual(guiSlugify('Char Démo / Mk-II'), 'char_demo_mk_ii');
+  assert.strictEqual(guiSlugify('Nova-2A'), 'nova_two_a');
+  assert.strictEqual(isPathInside(factions, source), true);
+  assert.strictEqual(isPathInside(factions, path.join(os.tmpdir(), 'outside.blueprint')), false);
+});
+
+test('GUI builds a shell-free conversion command with managed output and cancellation paths', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-gui-request-'));
+  const factions = path.join(root, 'Factions');
+  const sprocket = path.join(root, 'Sprocket');
+  const goh = path.join(root, 'Gates of Hell');
+  const source = path.join(factions, 'Nova', 'Blueprints', 'Vehicles', 'Nova-2A.blueprint');
+  fs.mkdirSync(path.dirname(source), { recursive: true });
+  fs.mkdirSync(sprocket, { recursive: true });
+  fs.mkdirSync(goh, { recursive: true });
+  fs.copyFileSync(fixture, source);
+  const request = conversionRequest({ factions, sprocket, goh, source, scale: 25, modName: 'Nova 2A' });
+  assert.strictEqual(request.args[0], 'convert');
+  assert.strictEqual(request.args[1], source);
+  assert.ok(request.args.includes('--progress-json'));
+  assert.ok(request.args.includes('--cancel-file'));
+  assert.strictEqual(request.metadata.modName, 'nova_two_a');
+  assert.strictEqual(isPathInside(DEFAULT_OUTPUT_ROOT, request.metadata.output), true);
+});
 
 test('extracts normalized vehicle data', () => {
   const ir = analyzeBlueprint(fixture);
@@ -486,6 +539,49 @@ test('maps each Sprocket smoke-launcher object to three native grenades', () => 
   assert.strictEqual(smoke.item, 'nbks grenade');
   assert.ok(smokeScreenDefinition(smoke).includes('{itemTags "grenade nbks"}'));
   assert.ok(vehicleAmmoInventory([], { weapons: [] }, smoke).includes('{item "nbks grenade" 6}'));
+});
+
+test('shares duplicate Sprocket rack pools instead of doubling multi-cannon inventory', () => {
+  const ir = analyzeBlueprint(fixture);
+  ir.weapons.push({ ...ir.weapons[0], objectVuid: 999 });
+  const profiles = shareEmptyCannonAmmunition(ir, [
+    { initialItem: 'bullet ap', totalRounds: 36, racks: [{ objectVuid: 12 }], loadout: [{ item: 'bullet ap', rounds: 36 }] },
+    { initialItem: 'bullet ap', totalRounds: 36, racks: [{ objectVuid: 12 }], loadout: [{ item: 'bullet ap', rounds: 36 }] }
+  ]);
+  assert.strictEqual(profiles[0].totalRounds, 36);
+  assert.strictEqual(profiles[1].totalRounds, 0);
+  assert.strictEqual(profiles[1].sharedPoolWeaponIndex, 0);
+  assert.deepStrictEqual(profiles[1].loadout, []);
+});
+
+test('applies constrained ammunition and 3D machine-gun position overrides', () => {
+  const profiles = applyCannonAmmunitionOverrides([
+    { totalRounds: 40, initialItem: 'bullet ap', availableTypes: ['ap', 'he'], racks: [], loadout: [] }
+  ], [{ matchedGun: { filling: 'bullet_47', ammunitionTypes: ['ap', 'he'], shellIds: [] } }], {
+    cannons: [{ weaponIndex: 0, ammunition: [{ type: 'ap', rounds: 25 }, { type: 'he', rounds: 15 }] }]
+  });
+  assert.strictEqual(profiles[0].totalRounds, 40);
+  assert.deepStrictEqual(profiles[0].loadout, [
+    { ammoType: 'ap', item: 'bullet_47 ap', rounds: 25 },
+    { ammoType: 'he', item: 'bullet_47 he', rounds: 15 }
+  ]);
+  assert.throws(() => applyCannonAmmunitionOverrides([
+    { totalRounds: 10, initialItem: 'bullet ap', availableTypes: ['ap'], racks: [], loadout: [] }
+  ], [{ matchedGun: { filling: 'bullet_47', ammunitionTypes: ['ap'], shellIds: [] } }], {
+    cannons: [{ weaponIndex: 0, ammunition: [{ type: 'ap', rounds: 11 }] }]
+  }), (error) => error.code === 'S2G_AMMUNITION_CAPACITY_EXCEEDED');
+  const mg = applySecondaryWeaponOverrides({ weapons: [{
+    sourceObjectVuid: 77, rigRole: 'turret', sourcePartGuid: 'x', sourcePartName: 'port',
+    place: 's2g_mgun1', foresightBone: 'f', yawBone: 'y', pitchBone: 'p',
+    sourcePositionM: [1, 2, 3], operator: { gohPlace: 'gunner' }, operable: true
+  }] }, { machineGuns: [{ sourceObjectVuid: 77, kind: 'mg34_port', reserveRounds: 420 }] });
+  assert.strictEqual(mg.weapons[0].gohWeaponId, 'mg34_tank');
+  assert.strictEqual(mg.weapons[0].reserveRounds, 420);
+  assert.deepStrictEqual(mg.weapons[0].sourcePositionM, [1, 2, 3]);
+  assert.ok(machineGunCatalog().some((entry) => entry.kind === 'browning_50_roof'));
+  assert.deepStrictEqual(ammunitionRows({ totalRounds: 4, availableTypes: ['ap', 'he'], racks: [
+    { ammoType: 'ap', rounds: 4 }
+  ] }), [{ type: 'ap', rounds: 4 }, { type: 'he', rounds: 0 }]);
 });
 
 test('treats a limited turret ring as a casemate', () => {
@@ -797,6 +893,84 @@ test('initializes a native converter-managed mod without a vanilla proxy profile
   assert.ok(fs.existsSync(path.join(modRoot, 'mod.info')));
   assert.ok(fs.readFileSync(path.join(modRoot, 'mod.info'), 'utf8').includes('Fixture Medium'));
   assert.strictEqual(fs.existsSync(path.join(modRoot, 's2g-proxy-manifest.json')), false);
+});
+
+test('safely uninstalls only converter-managed mods into backup storage', () => {
+  const gohRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-uninstall-'));
+  const target = installedModTarget(gohRoot, 'managed_test');
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(target, 's2g-conversion-manifest.json'), '{}', 'utf8');
+  fs.writeFileSync(path.join(target, 'marker.txt'), 'preserved', 'utf8');
+  const result = uninstallConvertedMod('managed_test', gohRoot, {
+    timestamp: '2026-07-02T12:00:00.000Z'
+  });
+  assert.strictEqual(fs.existsSync(target), false);
+  assert.strictEqual(fs.readFileSync(path.join(result.backup, 'marker.txt'), 'utf8'), 'preserved');
+  const unmanaged = installedModTarget(gohRoot, 'unmanaged_test');
+  fs.mkdirSync(unmanaged, { recursive: true });
+  assert.throws(
+    () => uninstallConvertedMod('unmanaged_test', gohRoot),
+    (error) => error.code === 'GOH_INSTALLED_MOD_NOT_MANAGED'
+  );
+});
+
+test('detects Sprocket and Gates of Hell across Steam library folders', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-paths-'));
+  const steam = path.join(temp, 'Steam');
+  const library = path.join(temp, 'SteamLibrary');
+  const home = path.join(temp, 'User');
+  fs.mkdirSync(path.join(steam, 'steamapps'), { recursive: true });
+  fs.mkdirSync(path.join(library, 'steamapps', 'common', 'Sprocket'), { recursive: true });
+  fs.mkdirSync(path.join(library, 'steamapps', 'common', 'Call to Arms - Gates of Hell'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'Documents', 'My Games', 'Sprocket', 'Factions'), { recursive: true });
+  const escapedLibrary = library.replace(/\\/g, '\\\\');
+  fs.writeFileSync(
+    path.join(steam, 'steamapps', 'libraryfolders.vdf'),
+    `"libraryfolders"\n{\n "1" { "path" "${escapedLibrary}" }\n}`,
+    'utf8'
+  );
+  assert.deepStrictEqual(parseSteamLibraryFolders(`"path" "${escapedLibrary}"`), [path.resolve(library)]);
+  const detected = discoverGamePaths({ steamRoots: [steam], home });
+  assert.strictEqual(detected.complete, true);
+  assert.strictEqual(detected.sprocket, path.resolve(library, 'steamapps', 'common', 'Sprocket'));
+  assert.strictEqual(detected.goh, path.resolve(library, 'steamapps', 'common', 'Call to Arms - Gates of Hell'));
+  assert.strictEqual(detected.factions, path.resolve(home, 'Documents', 'My Games', 'Sprocket', 'Factions'));
+});
+
+test('emits GUI progress logs and honours safe cancellation checkpoints', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-operation-'));
+  const logPath = path.join(temp, 'conversion.jsonl');
+  const cancelFile = path.join(temp, 'cancel.requested');
+  const observed = [];
+  const reporter = createOperationReporter({
+    logPath,
+    cancelFile,
+    onProgress: (event) => observed.push(event)
+  });
+  reporter.checkpoint('source', 2, 'start');
+  reporter.emit('source', 'completed', 10, 'done');
+  fs.writeFileSync(cancelFile, '', 'utf8');
+  assert.throws(
+    () => reporter.checkpoint('visual', 52, 'visual'),
+    (error) => error.code === 'S2G_CONVERSION_CANCELLED' && error.stage === 'visual'
+  );
+  const logged = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/).map(JSON.parse);
+  assert.strictEqual(logged.length, 3);
+  assert.strictEqual(logged[2].status, 'cancelled');
+  assert.deepStrictEqual(observed.map((event) => event.percent), [2, 10, 52]);
+});
+
+test('clears only converter-managed cache entries', () => {
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-cache-'));
+  fs.writeFileSync(path.join(cache, 'goh-reference-index.json'), '{}', 'utf8');
+  fs.mkdirSync(path.join(cache, 'sprocket-addressables'), { recursive: true });
+  fs.writeFileSync(path.join(cache, 'sprocket-addressables', 'mesh.obj'), 'mesh', 'utf8');
+  fs.writeFileSync(path.join(cache, 'keep-user-file.txt'), 'keep', 'utf8');
+  const result = clearManagedCache(cache);
+  assert.strictEqual(result.removed.length, 2);
+  assert.strictEqual(fs.existsSync(path.join(cache, 'goh-reference-index.json')), false);
+  assert.strictEqual(fs.existsSync(path.join(cache, 'sprocket-addressables')), false);
+  assert.strictEqual(fs.readFileSync(path.join(cache, 'keep-user-file.txt'), 'utf8'), 'keep');
 });
 
 test('renders a complete native conversion report including editable appearance', () => {

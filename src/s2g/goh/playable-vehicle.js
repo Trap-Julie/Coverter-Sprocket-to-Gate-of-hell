@@ -7,6 +7,7 @@ const { entitySlug } = require('./proxy-generator');
 const { PakArchive } = require('./pak-reader');
 const { writeStoredZip } = require('./zip-writer');
 const { matchVehicleGuns } = require('../balance/gun-matcher');
+const { secondaryWeaponProfileByKind } = require('../geometry/sprocket-accessories');
 
 // Extracted from Sprocket 0.2.30 IL2CPP metadata:
 // Sprocket.Vehicles.Powertrains.FuelConsumptionRules.FuelPerKilogramPerMetre.
@@ -907,8 +908,25 @@ function cannonControllerDefinition(cannons, fallbackElevation, fallbackTraverse
 }
 
 function shareEmptyCannonAmmunition(ir, profiles) {
+  const claimedRackOwners = new Map();
   return profiles.map((profile, index) => {
-    if (profile && profile.initialItem) return profile;
+    const rackIds = (profile && profile.racks || []).map((rack) => Number(rack.objectVuid));
+    const existingOwner = rackIds.map((id) => claimedRackOwners.get(id)).find((owner) => owner !== undefined);
+    if (profile && profile.initialItem && rackIds.length && existingOwner !== undefined &&
+      rackIds.every((id) => claimedRackOwners.has(id))) {
+      return {
+        ...profile,
+        method: 'shared vehicle ammunition pool from duplicate Sprocket rack references',
+        rackMatchMethod: 'duplicate rack pool shared by same-shell cannon',
+        loadout: [],
+        totalRounds: 0,
+        sharedPoolWeaponIndex: existingOwner
+      };
+    }
+    if (profile && profile.initialItem) {
+      for (const id of rackIds) claimedRackOwners.set(id, index);
+      return profile;
+    }
     const caliber = Number(ir.weapons[index] && ir.weapons[index].caliberMm);
     const donorIndex = profiles.findIndex((candidate, candidateIndex) =>
       candidateIndex !== index && candidate && candidate.initialItem &&
@@ -916,7 +934,7 @@ function shareEmptyCannonAmmunition(ir, profiles) {
     );
     if (donorIndex < 0) return profile;
     const donor = profiles[donorIndex];
-    return {
+    const shared = {
       ...profile,
       method: 'shared vehicle ammunition pool from same-caliber Sprocket cannon',
       rackMatchMethod: 'same-caliber shared inventory',
@@ -929,20 +947,117 @@ function shareEmptyCannonAmmunition(ir, profiles) {
       initialItem: donor.initialItem,
       sharedPoolWeaponIndex: donorIndex
     };
+    return shared;
   });
+}
+
+function applyCannonAmmunitionOverrides(profiles, guns, overrides = {}) {
+  const requested = new Map((overrides.cannons || []).map((entry) => [Number(entry.weaponIndex), entry]));
+  return profiles.map((profile, index) => {
+    const override = requested.get(index);
+    if (!override) return profile;
+    if (profile.sharedPoolWeaponIndex !== undefined) {
+      const error = new Error(`Cannon ${index + 1} uses the shared ammunition pool of cannon ${profile.sharedPoolWeaponIndex + 1}.`);
+      error.code = 'S2G_SHARED_AMMUNITION_OVERRIDE';
+      throw error;
+    }
+    const capacity = Number(profile.totalRounds) || 0;
+    const gun = guns[index] && guns[index].matchedGun || {};
+    const available = new Set((gun.ammunitionTypes || []).map((type) => String(type).toLowerCase()));
+    const loadout = (override.ammunition || []).map((entry) => ({
+      type: String(entry.type || '').toLowerCase(),
+      rounds: Math.max(0, Math.floor(Number(entry.rounds) || 0))
+    })).filter((entry) => entry.rounds > 0);
+    const invalid = loadout.find((entry) => !available.has(entry.type));
+    if (invalid) {
+      const error = new Error(`Ammunition type ${invalid.type} is unavailable for cannon ${index + 1}.`);
+      error.code = 'S2G_AMMUNITION_TYPE_INVALID';
+      throw error;
+    }
+    const totalRounds = loadout.reduce((sum, entry) => sum + entry.rounds, 0);
+    if (totalRounds > capacity) {
+      const error = new Error(`Cannon ${index + 1} loadout exceeds its Sprocket rack capacity (${totalRounds}/${capacity}).`);
+      error.code = 'S2G_AMMUNITION_CAPACITY_EXCEEDED';
+      throw error;
+    }
+    const resolved = loadout.map((entry) => {
+      const shellId = (gun.shellIds || []).find((id) =>
+        String(id).split('.').pop().toLowerCase() === entry.type
+      );
+      return {
+        ammoType: entry.type,
+        item: shellId ? String(shellId).replace(/\./g, ' ') : `${gun.filling} ${entry.type}`,
+        rounds: entry.rounds
+      };
+    });
+    return {
+      ...profile,
+      method: 'user loadout editor constrained by Sprocket rack capacity and GoH shell availability',
+      loadout: resolved,
+      totalRounds,
+      initialItem: resolved[0] && resolved[0].item || profile.initialItem,
+      userConfigured: true
+    };
+  });
+}
+
+function applySecondaryWeaponOverrides(profile, overrides = {}) {
+  const requested = new Map((overrides.machineGuns || []).map((entry) => [Number(entry.sourceObjectVuid), entry]));
+  return {
+    ...profile,
+    weapons: profile.weapons.map((weapon) => {
+      const override = requested.get(Number(weapon.sourceObjectVuid));
+      if (!override) return weapon;
+      if (!override.kind || override.kind === 'disabled') {
+        return { ...weapon, operable: false, userConfigured: true, selectedKind: 'disabled' };
+      }
+      const selected = secondaryWeaponProfileByKind(String(override.kind), weapon.rigRole);
+      if (!selected) {
+        const error = new Error(`Unknown machine-gun profile: ${override.kind}`);
+        error.code = 'S2G_MACHINE_GUN_PROFILE_INVALID';
+        throw error;
+      }
+      const reserveRounds = Math.max(0, Math.min(100000, Math.floor(Number(override.reserveRounds) || 0)));
+      return {
+        ...weapon,
+        ...selected,
+        sourceObjectVuid: weapon.sourceObjectVuid,
+        sourcePartGuid: weapon.sourcePartGuid,
+        sourcePartName: weapon.sourcePartName,
+        place: weapon.place,
+        foresightBone: weapon.foresightBone,
+        yawBone: weapon.yawBone,
+        pitchBone: weapon.pitchBone,
+        assetFileName: weapon.assetFileName,
+        sourcePositionM: weapon.sourcePositionM,
+        operator: weapon.operator,
+        operable: Boolean(weapon.operator),
+        reserveRounds,
+        selectedKind: selected.kind,
+        userConfigured: true
+      };
+    })
+  };
 }
 
 function playableDefinition(ir, context) {
   const crew = sprocketCrewProfile(ir);
-  const secondaryWeapons = sprocketSecondaryWeaponProfile(context.visual, crew);
+  const secondaryWeapons = applySecondaryWeaponOverrides(
+    sprocketSecondaryWeaponProfile(context.visual, crew),
+    context.loadoutOverrides
+  );
   const smokeLaunchers = sprocketSmokeLauncherProfile(context.visual);
   const sharedMountCannons = sharedMountCannonProfile(ir, context.visual);
   if (!sharedMountCannons.supported) {
     throw new Error(`Unsupported cannon layout: ${sharedMountCannons.reason}.`);
   }
-  const cannonAmmunition = shareEmptyCannonAmmunition(ir, context.guns.map((gun, index) =>
-    sprocketMainAmmunitionProfile(ir, gun, index)
-  ));
+  const cannonAmmunition = applyCannonAmmunitionOverrides(
+    shareEmptyCannonAmmunition(ir, context.guns.map((gun, index) =>
+      sprocketMainAmmunitionProfile(ir, gun, index)
+    )),
+    context.guns,
+    context.loadoutOverrides
+  );
   const cannons = linkCannonsByTurret(assignCannonCrew(sharedMountCannons.weapons.map((weapon, index) => ({
     ...weapon,
     gunId: context.guns[index].matchedGunId,
@@ -1451,7 +1566,14 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   }
   const guns = resolvePlayableGuns(ir, proxyManifest.proxy || {}, options.referenceIndex);
   const proxy = guns[0];
-  const context = { entityId: paths.entityId, profile: paths.profile, visual, proxy, guns };
+  const context = {
+    entityId: paths.entityId,
+    profile: paths.profile,
+    visual,
+    proxy,
+    guns,
+    loadoutOverrides: options.loadoutOverrides || {}
+  };
   const definition = playableDefinition(ir, context);
   requireSecondaryWeaponReferences(options.gohInstall, definition.secondaryWeapons);
   const extension = playableExtension(ir, paths.profile, visual);
@@ -1542,6 +1664,8 @@ module.exports = {
   resolvePlayableGuns,
   sharedMountCannonProfile,
   shareEmptyCannonAmmunition,
+  applyCannonAmmunitionOverrides,
+  applySecondaryWeaponOverrides,
   armorProfile,
   sprocketFuelProfile,
   gearedSpeedKph,

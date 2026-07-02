@@ -17,10 +17,14 @@ const { generateMeshSpike, validateMeshSpike } = require('./goh/mesh-spike');
 const { generateVehicleVisual, validateVehicleVisual } = require('./goh/vehicle-visual');
 const { generatePlayableVehicle, validatePlayableVehicle } = require('./goh/playable-vehicle');
 const { auditLibrary, markdownAudit } = require('./audit/library-audit');
+const { discoverGamePaths } = require('./path-discovery');
+const { clearManagedCache } = require('./cache-management');
 const {
   convertVehicle,
   validateConvertedMod,
-  installConvertedMod
+  installConvertedMod,
+  uninstallConvertedMod,
+  restoreLatestConvertedMod
 } = require('./conversion-pipeline');
 const {
   generateProxyMod,
@@ -36,10 +40,14 @@ function printUsage() {
     '  node src/s2g/cli.js inspect <vehicle.blueprint> [--output <directory>]',
     '  node src/s2g/cli.js validate-source <vehicle.blueprint> [--json]',
     '  node src/s2g/cli.js audit-library <factions-directory> [--goh <goh-install>] [--output <directory>]',
+    '  node src/s2g/cli.js detect-paths [--output <config.json>]',
+    '  node src/s2g/cli.js clear-cache [--output <cache-directory>] [--dry-run]',
     '  node src/s2g/cli.js plan-rigs <vehicle.blueprint> [--output <directory>] [--scale <factor>]',
-    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>]',
+    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
     '  node src/s2g/cli.js validate-conversion <mod-directory>',
     '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
+    '  node src/s2g/cli.js uninstall-mod <mod-name> --goh <goh-install> [--dry-run]',
+    '  node src/s2g/cli.js restore-mod <mod-name> --goh <goh-install> [--dry-run]',
     '  node src/s2g/cli.js index-goh <goh-install> [--output <index.json>]',
     '  node src/s2g/cli.js match-gun <vehicle.blueprint> --goh <goh-install> [--output <directory>] [--limit <n>]',
     '  node src/s2g/cli.js export-gltf <vehicle.blueprint> [--output <directory>]',
@@ -58,10 +66,14 @@ function printUsage() {
     '  inspect          Generate vehicle.json and analysis.md.',
     '  validate-source  Validate and summarize a Sprocket blueprint.',
     '  audit-library    Audit every vehicle blueprint before automatic conversion.',
+    '  detect-paths     Detect Steam libraries, Sprocket, Factions and Gates of Hell.',
+    '  clear-cache      Remove only converter-managed GoH-index and Sprocket-asset caches.',
     '  plan-rigs        Build the independent turret/gun hierarchy required by the native rig.',
     '  convert          Run the complete native conversion pipeline in staging.',
     '  validate-conversion  Validate visual, playable entity and conversion manifest.',
     '  install-mod      Explicitly install a validated native conversion into GoH/mods.',
+    '  uninstall-mod    Safely move a converter-managed installed mod into backup storage.',
+    '  restore-mod      Restore the latest converter-managed backup transactionally.',
     '  index-goh        Index installed GoH gun and shell definitions.',
     '  match-gun        Compare Sprocket guns with installed GoH references.',
     '  export-gltf      Export plate structures and pivot hierarchy as glTF 2.0.',
@@ -95,6 +107,18 @@ function parseArguments(argv) {
     } else if (argument === '--sprocket') {
       if (index + 1 >= argv.length) throw new Error('--sprocket requires the Sprocket install path.');
       options.sprocket = argv[index + 1];
+      index += 1;
+    } else if (argument === '--log') {
+      if (index + 1 >= argv.length) throw new Error('--log requires a file path.');
+      options.log = argv[index + 1];
+      index += 1;
+    } else if (argument === '--cancel-file') {
+      if (index + 1 >= argv.length) throw new Error('--cancel-file requires a file path.');
+      options.cancelFile = argv[index + 1];
+      index += 1;
+    } else if (argument === '--loadout') {
+      if (index + 1 >= argv.length) throw new Error('--loadout requires a JSON file path.');
+      options.loadout = argv[index + 1];
       index += 1;
     } else if (argument === '--limit') {
       if (index + 1 >= argv.length) throw new Error('--limit requires a number.');
@@ -132,6 +156,8 @@ function parseArguments(argv) {
       options.sprocketRunningGear = true;
     } else if (argument === '--dry-run') {
       options.dryRun = true;
+    } else if (argument === '--progress-json') {
+      options.progressJson = true;
     } else if (argument === '--help' || argument === '-h') {
       options.help = true;
     } else if (argument.startsWith('--')) {
@@ -218,6 +244,37 @@ function auditLibraryCommand(root, options) {
   return report;
 }
 
+function detectPathsCommand(options) {
+  const result = discoverGamePaths();
+  if (options.output) {
+    const output = path.resolve(options.output);
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    fs.writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+  }
+  process.stdout.write([
+    `Sprocket : ${result.sprocket || 'non detecte'}`,
+    `Factions : ${result.factions || 'non detecte'}`,
+    `Gates of Hell : ${result.goh || 'non detecte'}`,
+    `Detection : ${result.complete ? 'complete' : `incomplete (${result.missing.join(', ')})`}`,
+    options.output ? `Configuration : ${path.resolve(options.output)}` : '',
+    ''
+  ].filter(Boolean).join('\n'));
+  if (!result.complete) process.exitCode = 2;
+  return result;
+}
+
+function clearCacheCommand(options) {
+  const result = clearManagedCache(options.output || path.join('out', 'cache'), { dryRun: options.dryRun });
+  process.stdout.write([
+    `${result.dryRun ? 'Simulation du nettoyage' : 'Cache gere nettoye'}.`,
+    `Racine : ${result.root}`,
+    ...result.removed.map((entry) => `${result.dryRun ? 'A supprimer' : 'Supprime'} : ${entry}`),
+    result.removed.length ? '' : 'Aucun cache gere present.',
+    ''
+  ].filter(Boolean).join('\n'));
+  return result;
+}
+
 function planRigsCommand(source, options) {
   const ir = analyzeBlueprint(source);
   const plan = resolveWeaponRigPlan(ir, options.scale || 20);
@@ -244,12 +301,28 @@ function convertCommand(source, options) {
     error.code = 'SPROCKET_INSTALL_REQUIRED';
     throw error;
   }
+  const logPath = path.resolve(options.log || path.join(
+    'out', 'logs', `conversion-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`
+  ));
+  let loadoutOverrides = null;
+  if (options.loadout) {
+    const loadoutPath = path.resolve(options.loadout);
+    loadoutOverrides = JSON.parse(fs.readFileSync(loadoutPath, 'utf8'));
+  }
   const result = convertVehicle(source, {
     gohInstall: options.goh,
     sprocketInstall: options.sprocket,
     modRoot: options.output,
     scale: options.scale,
-    targetHullHeightM: options.hullHeight
+    targetHullHeightM: options.hullHeight,
+    loadoutOverrides,
+    operation: {
+      logPath,
+      cancelFile: options.cancelFile,
+      onProgress: options.progressJson
+        ? (event) => process.stdout.write(`${JSON.stringify(event)}\n`)
+        : null
+    }
   });
   process.stdout.write([
     `Conversion : ${result.manifest.status}`,
@@ -260,6 +333,7 @@ function convertCommand(source, options) {
     `Emblemes : ${result.manifest.appearance.decalCount}`,
     `Mod : ${result.paths.root}`,
     `Rapport : ${result.paths.reportPath}`,
+    `Journal : ${logPath}`,
     ''
   ].join('\n'));
   return result;
@@ -284,6 +358,32 @@ function installModCommand(modRoot, options) {
     `${result.dryRun ? 'Simulation' : 'Installation'} de la conversion validee.`,
     `Source : ${result.source}`,
     `Cible : ${result.target}`,
+    result.backup ? `Sauvegarde : ${result.backup}` : 'Sauvegarde : aucune version precedente',
+    ''
+  ].join('\n'));
+  return result;
+}
+
+function uninstallModCommand(modName, options) {
+  requireGohOption(options, 'uninstall-mod');
+  const result = uninstallConvertedMod(modName, options.goh, { dryRun: options.dryRun });
+  process.stdout.write([
+    `${result.dryRun ? 'Simulation de desinstallation' : 'Desinstallation securisee'}.`,
+    `Cible : ${result.target}`,
+    `Sauvegarde : ${result.backup}`,
+    ''
+  ].join('\n'));
+  return result;
+}
+
+function restoreModCommand(modName, options) {
+  requireGohOption(options, 'restore-mod');
+  const result = restoreLatestConvertedMod(modName, options.goh, { dryRun: options.dryRun });
+  process.stdout.write([
+    `${result.dryRun ? 'Simulation de restauration' : 'Restauration transactionnelle'}.`,
+    `Source : ${result.source}`,
+    `Cible : ${result.target}`,
+    result.backup ? `Version remplacee sauvegardee : ${result.backup}` : 'Aucune version installee remplacee.',
     ''
   ].join('\n'));
   return result;
@@ -542,7 +642,8 @@ function main(argv = process.argv.slice(2)) {
     printUsage();
     return;
   }
-  if (!source || extra.length > 0) {
+  const sourceOptional = command === 'detect-paths' || command === 'clear-cache';
+  if ((!sourceOptional && !source) || (sourceOptional && source) || extra.length > 0) {
     process.stderr.write('Erreur : un seul fichier blueprint est requis.\n');
     printUsage();
     process.exitCode = 1;
@@ -551,12 +652,16 @@ function main(argv = process.argv.slice(2)) {
 
   try {
     if (command === 'inspect') inspect(source, parsed.options);
+    else if (command === 'detect-paths') detectPathsCommand(parsed.options);
+    else if (command === 'clear-cache') clearCacheCommand(parsed.options);
     else if (command === 'validate-source') validateSource(source, parsed.options);
     else if (command === 'audit-library') auditLibraryCommand(source, parsed.options);
     else if (command === 'plan-rigs') planRigsCommand(source, parsed.options);
     else if (command === 'convert') convertCommand(source, parsed.options);
     else if (command === 'validate-conversion') validateConversionCommand(source);
     else if (command === 'install-mod') installModCommand(source, parsed.options);
+    else if (command === 'uninstall-mod') uninstallModCommand(source, parsed.options);
+    else if (command === 'restore-mod') restoreModCommand(source, parsed.options);
     else if (command === 'index-goh') indexGoh(source, parsed.options);
     else if (command === 'match-gun') matchGunCommand(source, parsed.options);
     else if (command === 'export-gltf') exportGltfCommand(source, parsed.options);
@@ -588,10 +693,14 @@ module.exports = {
   inspect,
   validateSource,
   auditLibraryCommand,
+  detectPathsCommand,
+  clearCacheCommand,
   planRigsCommand,
   convertCommand,
   validateConversionCommand,
   installModCommand,
+  uninstallModCommand,
+  restoreModCommand,
   indexGoh,
   matchGunCommand,
   exportGltfCommand,

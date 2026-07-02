@@ -51,11 +51,13 @@ function auditVehicle(filePath, referenceIndex = null) {
     const rigPlan = resolveWeaponRigPlan(ir, 1);
     if (cannonLayout === 'independent_mounts') {
       const supportedMultiTurret = rigPlan.profile === 'MULTI_TURRET' && rigPlan.fixedGunCount === 0;
-      issues.push(issue(
-        supportedMultiTurret ? 'MULTI_TURRET_RIG' : 'MULTIPLE_CANNONS',
-        supportedMultiTurret ? 'partial' : 'blocked',
-        `${ir.weapons.length} canons sur ${rigPlan.turretCount} tourelle(s) et ${rigPlan.fixedGunCount} montage(s) fixe(s) : rig indépendant requis.`
-      ));
+      if (!supportedMultiTurret) {
+        issues.push(issue(
+          'MULTIPLE_CANNONS',
+          'blocked',
+          `${ir.weapons.length} canons sur ${rigPlan.turretCount} tourelle(s) et ${rigPlan.fixedGunCount} montage(s) fixe(s) : architecture non prise en charge.`
+        ));
+      }
     }
     if (!(ir.crew && ir.crew.occupiedSeatCount > 0)) issues.push(issue('NO_CREW', 'blocked', 'Aucun siège occupé.'));
     const gear = ir.mobility && ir.mobility.runningGear;

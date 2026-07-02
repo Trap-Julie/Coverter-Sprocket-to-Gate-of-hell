@@ -71,6 +71,13 @@ Prérequis : Node.js 16 ou supérieur.
 ```powershell
 npm test
 
+# Première interface Windows locale (http://127.0.0.1:4317)
+npm run gui
+
+node src/s2g/cli.js detect-paths --output "out\detected-paths.json"
+
+node src/s2g/cli.js clear-cache --dry-run
+
 node src/s2g/cli.js plan-rigs `
   "E:\Documents\My Games\Sprocket\Factions\Nova\Blueprints\Vehicles\Nova-2A.blueprint" `
   --output "out\nova_2a"
@@ -81,7 +88,9 @@ node src/s2g/cli.js convert `
   --sprocket "E:\SteamLibrary\steamapps\common\Sprocket" `
   --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell" `
   --output "out\mods\sprocket_to_goh" `
-  --scale 25
+  --scale 25 `
+  --log "out\logs\conversion.jsonl" `
+  --progress-json
 
 node src/s2g/cli.js validate-conversion "out\mods\sprocket_to_goh"
 
@@ -90,6 +99,12 @@ node src/s2g/cli.js install-mod `
   "out\mods\sprocket_to_goh" `
   --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell" `
   --dry-run
+
+node src/s2g/cli.js uninstall-mod "sprocket_to_goh" `
+  --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell"
+
+node src/s2g/cli.js restore-mod "sprocket_to_goh" `
+  --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell"
 
 node src/s2g/cli.js validate-source `
   "E:\Documents\My Games\Sprocket\Factions\Avilone\Blueprints\Vehicles\Autosave.blueprint"
@@ -162,7 +177,27 @@ enchaîne l'audit, l'index GoH, la génération du visuel natif, les textures et
 emblèmes éditables, le véhicule jouable et les validateurs. Il écrit
 `s2g-conversion-manifest.json` et `conversion-report.md` sans toucher au dossier
 du jeu. `install-mod` refuse toute conversion invalide et tout mod installé qui
-n'est pas géré par le convertisseur.
+n'est pas géré par le convertisseur. L'installation est transactionnelle : la
+nouvelle version est d'abord copiée dans un dossier temporaire, l'ancienne est
+sauvegardée dans `s2g_backups`, puis le remplacement est effectué sans conserver
+de fichiers obsolètes. Une erreur restaure automatiquement l'ancienne version.
+`uninstall-mod` déplace également le mod vers les sauvegardes au lieu de le
+supprimer ; `restore-mod` réinstalle la sauvegarde gérée la plus récente.
+`convert --progress-json` émet des événements de progression stables de 0 à
+100 % pour l'interface. `--log` conserve les mêmes événements en JSONL et
+`--cancel-file <fichier>` annule proprement au prochain point de contrôle ; un
+staging annulé reste non installable.
+`clear-cache` supprime uniquement l'index GoH et les extractions Addressables
+gérés dans `out/cache`; les autres fichiers du dossier sont conservés.
+
+L'interface analyse le véhicule avant conversion et affiche l'audit, les canons,
+les capacités réelles des racks et toutes les positions MG 3D reconnues. Les
+types et quantités d'obus peuvent être répartis sans dépasser la capacité
+Sprocket. Les canons partageant les mêmes racks utilisent un seul inventaire.
+Chaque position MG peut recevoir une Browning .30, MG34, Browning M2 .50, DShK
+12,7 mm ou Besa, avec une réserve configurable ; la position, l'orientation et
+le mouvement restent ceux de la pièce 3D placée dans Sprocket. La configuration
+exacte est conservée en JSON dans `out/jobs` et dans le manifeste de conversion.
 
 `generate-proxy` crée un mod isolé dans `out/`. `validate-proxy` vérifie sa
 structure, ses définitions SDL et ses références vanilla. `install-proxy`

@@ -180,6 +180,21 @@ function secondaryWeaponPartProfile(part, role) {
   };
 }
 
+function secondaryWeaponProfileByKind(kind, role) {
+  const profile = Object.values(SECONDARY_WEAPON_PARTS).find((entry) => entry.kind === kind);
+  if (!profile) return null;
+  const mount = profile.mounting === 'roof'
+    ? 'roof'
+    : role === 'body' ? 'hull' : role === 'gun' || role.startsWith('gun_') ? 'coaxial' : 'turret';
+  return {
+    ...profile,
+    rigRole: role,
+    mount,
+    yawLimitsDeg: mount === 'roof' ? [-45, 45] : mount === 'coaxial' ? [-2, 2] : [-10, 10],
+    pitchLimitsDeg: mount === 'roof' ? [-10, 40] : mount === 'coaxial' ? [-2, 2] : [-8, 12]
+  };
+}
+
 function placedPartAnchor(node, nodesById, role, rig, gemScale, unityEuler = false) {
   const worldTransform = unityEuler ? applyWorldTransformUnityEuler : applyWorldTransform;
   const origin = worldTransform([0, 0, 0], node.objectVuid, nodesById);
@@ -464,6 +479,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
 }
 
 module.exports = {
+  SECONDARY_WEAPON_PARTS,
   EXCLUDED_COMPONENT_KEYS,
   ALREADY_CONVERTED_COMPONENT_KEYS,
   INTERNAL_COMPONENT_KEYS,
@@ -472,6 +488,7 @@ module.exports = {
   accessoryRigBinding,
   accessoryExportCategory,
   secondaryWeaponPartProfile,
+  secondaryWeaponProfileByKind,
   placedPartAnchor,
   meshInWeaponBasis,
   isExternalAccessoryNode,

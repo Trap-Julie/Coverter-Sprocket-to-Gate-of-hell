@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sprocket → Gates of Hell</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">CONVERTISSEUR NATIF</p>
+        <h1>Sprocket <span>→</span> Gates of Hell</h1>
+        <p class="lede">Génération du modèle, des textures, des armes, de l’équipage et du mod jouable.</p>
+      </div>
+      <div id="connection" class="status-pill waiting"><i></i> Initialisation</div>
+    </header>
+
+    <main>
+      <section class="panel paths-panel">
+        <div class="section-heading">
+          <div><span class="step">01</span><h2>Installations</h2></div>
+          <button id="detectPaths" class="button ghost" type="button">Redétecter</button>
+        </div>
+        <div class="path-grid">
+          <label>Sprocket<input id="sprocketPath" type="text" spellcheck="false"></label>
+          <label>Gates of Hell<input id="gohPath" type="text" spellcheck="false"></label>
+          <label class="wide">Factions Sprocket<input id="factionsPath" type="text" spellcheck="false"></label>
+        </div>
+      </section>
+
+      <section class="panel conversion-panel">
+        <div class="section-heading">
+          <div><span class="step">02</span><h2>Véhicule</h2></div>
+          <span id="vehicleCount" class="subtle">Chargement…</span>
+        </div>
+        <div class="form-grid">
+          <label class="wide">Blueprint
+            <select id="vehicleSelect"><option value="">Choisir un véhicule…</option></select>
+          </label>
+          <label>Nom du mod<input id="modName" type="text" value="sprocket_vehicle" spellcheck="false"></label>
+          <label>Échelle GEM<input id="scale" type="number" min="5" max="100" step="0.5" value="20"></label>
+        </div>
+        <div class="actions">
+          <button id="convertButton" class="button primary" type="button">Convertir le véhicule</button>
+          <button id="cancelButton" class="button danger" type="button" disabled>Annuler</button>
+          <button id="installButton" class="button accent" type="button" disabled>Installer dans GoH</button>
+        </div>
+      </section>
+
+      <section id="loadoutPanel" class="panel loadout-panel hidden">
+        <div class="section-heading">
+          <div><span class="step">03</span><h2>Armement et inventaire</h2></div>
+          <span id="auditStatus" class="audit-badge">Analyse…</span>
+        </div>
+        <p id="loadoutSummary" class="loadout-summary">Analyse du blueprint et des références Gates of Hell.</p>
+        <div class="editor-group">
+          <div class="editor-title"><h3>Canons et obus</h3><span id="ammoTotal" class="subtle"></span></div>
+          <div id="cannonEditor" class="editor-grid"></div>
+        </div>
+        <div class="editor-group">
+          <div class="editor-title"><h3>Positions MG 3D</h3><span id="mgTotal" class="subtle"></span></div>
+          <p class="editor-help">Chaque choix utilise la position, l’orientation et le mouvement de la pièce MG placée dans Sprocket.</p>
+          <div id="mgEditor" class="editor-grid"></div>
+        </div>
+      </section>
+
+      <section class="panel progress-panel">
+        <div class="section-heading compact">
+          <div><span class="step">04</span><h2>Progression</h2></div>
+          <strong id="progressPercent">0 %</strong>
+        </div>
+        <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+        <div class="progress-copy">
+          <span id="progressStage">Prêt</span>
+          <span id="progressMessage">Sélectionnez un blueprint pour commencer.</span>
+        </div>
+      </section>
+
+      <section class="panel tools-panel">
+        <div class="section-heading compact">
+          <div><span class="step">05</span><h2>Gestion</h2></div>
+        </div>
+        <div class="actions">
+          <button id="uninstallButton" class="button ghost" type="button" disabled>Désinstaller</button>
+          <button id="restoreButton" class="button ghost" type="button" disabled>Restaurer la sauvegarde</button>
+          <button id="cacheButton" class="button ghost" type="button">Vider le cache géré</button>
+        </div>
+      </section>
+
+      <section class="panel log-panel">
+        <div class="section-heading compact">
+          <div><span class="step">06</span><h2>Journal</h2></div>
+          <button id="clearLog" class="text-button" type="button">Effacer l’affichage</button>
+        </div>
+        <div id="log" class="log" role="log" aria-live="polite"><p class="muted">Aucune opération en cours.</p></div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast" aria-live="assertive"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
