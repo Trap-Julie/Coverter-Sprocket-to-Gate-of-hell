@@ -199,6 +199,15 @@ Chaque position MG peut recevoir une Browning .30, MG34, Browning M2 .50, DShK
 le mouvement restent ceux de la pièce 3D placée dans Sprocket. La configuration
 exacte est conservée en JSON dans `out/jobs` et dans le manifeste de conversion.
 
+Un obus proposé peut également être personnalisé par canon : vitesse initiale,
+masse, charge explosive et cinq valeurs de pénétration décroissantes. Le
+convertisseur copie localement la définition du canon et les modèles d'obus
+nécessaires depuis l'installation GoH possédée par l'utilisateur, leur attribue
+des identifiants propres au mod, puis valide leur SDL. Les canons partageant le
+même pool Sprocket reçoivent automatiquement la même définition personnalisée.
+Les valeurs sont bornées et l'inventaire ne peut toujours pas dépasser les
+racks du blueprint.
+
 `generate-proxy` crée un mod isolé dans `out/`. `validate-proxy` vérifie sa
 structure, ses définitions SDL et ses références vanilla. `install-proxy`
 refuse un dossier non géré par le convertisseur ; l'option `--dry-run` contrôle

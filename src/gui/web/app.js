@@ -106,6 +106,76 @@ function createElement(tag, className, text) {
   return element;
 }
 
+function numberField(className, value, minimum, maximum, step = '1') {
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.className = className;
+  input.value = String(value);
+  input.min = String(minimum);
+  input.max = String(maximum);
+  input.step = step;
+  input.addEventListener('input', refreshInventorySummary);
+  return input;
+}
+
+function labeledField(labelText, input, className = '') {
+  const label = createElement('label', className, labelText);
+  label.append(input);
+  return label;
+}
+
+function fillCustomDefaults(card, cannon, type) {
+  const defaults = cannon.customDefaults.find((entry) => entry.type === type) || cannon.customDefaults[0];
+  if (!defaults) return;
+  card.querySelector('.custom-velocity').value = String(defaults.velocityMps);
+  card.querySelector('.custom-mass').value = String(defaults.massKg);
+  card.querySelector('.custom-filler').value = String(defaults.fillerKg);
+  const penetration = card.querySelectorAll('.custom-penetration');
+  defaults.penetrationMm.forEach((value, index) => { if (penetration[index]) penetration[index].value = String(value); });
+  refreshInventorySummary();
+}
+
+function appendCustomShellEditor(card, cannon) {
+  if (!cannon.customDefaults || !cannon.customDefaults.length) return;
+  const section = createElement('div', 'custom-shell');
+  const toggleLabel = createElement('label', 'custom-toggle');
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  toggle.className = 'custom-enable';
+  toggleLabel.append(toggle, document.createTextNode(' Modifier un obus pour ce canon'));
+  const fields = createElement('div', 'custom-fields hidden');
+  const typeSelect = document.createElement('select');
+  typeSelect.className = 'custom-type';
+  for (const defaults of cannon.customDefaults) typeSelect.append(new Option(defaults.type.toUpperCase(), defaults.type));
+  const velocity = numberField('custom-velocity', 600, 50, 2000);
+  const mass = numberField('custom-mass', 1, 0.01, 200, '0.01');
+  const filler = numberField('custom-filler', 0, 0, 50, '0.001');
+  const penetrationWrap = createElement('div', 'full');
+  penetrationWrap.append(createElement('label', '', 'Pénétration 0 / 100 / 500 / 1000 / 1500 m (mm)'));
+  const penetrationGrid = createElement('div', 'penetration-grid');
+  for (let index = 0; index < 5; index += 1) {
+    penetrationGrid.append(numberField('custom-penetration', 0, 0, 2000));
+  }
+  penetrationWrap.append(penetrationGrid);
+  fields.append(
+    labeledField('Type modifié', typeSelect, 'full'),
+    labeledField('Vitesse (m/s)', velocity),
+    labeledField('Masse (kg)', mass),
+    labeledField('Charge explosive (kg)', filler),
+    penetrationWrap,
+    createElement('p', 'custom-error', 'Valeurs invalides, pénétration croissante ou aucun obus de ce type dans l’inventaire.')
+  );
+  toggle.addEventListener('change', () => {
+    fields.classList.toggle('hidden', !toggle.checked);
+    if (toggle.checked) fillCustomDefaults(card, cannon, typeSelect.value);
+    refreshInventorySummary();
+  });
+  typeSelect.addEventListener('change', () => fillCustomDefaults(card, cannon, typeSelect.value));
+  section.append(toggleLabel, fields);
+  card.append(section);
+  fillCustomDefaults(card, cannon, typeSelect.value);
+}
+
 function renderLoadout(analysis) {
   elements.loadoutPanel.classList.remove('hidden');
   elements.auditStatus.textContent = analysis.audit.status;
@@ -142,6 +212,7 @@ function renderLoadout(analysis) {
         card.append(row);
       }
       card.append(createElement('p', 'capacity-error', 'La quantité dépasse la capacité du rack Sprocket.'));
+      appendCustomShellEditor(card, cannon);
     }
     elements.cannonEditor.append(card);
   }
@@ -195,6 +266,24 @@ function refreshInventorySummary() {
     cannonRounds += total;
     card.classList.toggle('invalid', total > capacity);
     if (total > capacity) valid = false;
+    const customEnabled = card.querySelector('.custom-enable');
+    let customValid = true;
+    if (customEnabled && customEnabled.checked) {
+      const type = card.querySelector('.custom-type').value;
+      const typeRounds = [...card.querySelectorAll('.ammo-rounds')]
+        .filter((input) => input.dataset.ammoType === type)
+        .reduce((sum, input) => sum + Math.max(0, Math.floor(Number(input.value) || 0)), 0);
+      const velocity = Number(card.querySelector('.custom-velocity').value);
+      const mass = Number(card.querySelector('.custom-mass').value);
+      const filler = Number(card.querySelector('.custom-filler').value);
+      const penetration = [...card.querySelectorAll('.custom-penetration')].map((input) => Number(input.value));
+      customValid = typeRounds > 0 && velocity >= 50 && velocity <= 2000 && mass >= 0.01 && mass <= 200 &&
+        filler >= 0 && filler <= 50 && filler <= mass && penetration.length === 5 &&
+        penetration.every((value) => Number.isFinite(value) && value >= 0 && value <= 2000) &&
+        penetration.every((value, index) => index === 0 || value <= penetration[index - 1]);
+    }
+    card.classList.toggle('custom-invalid', !customValid);
+    if (!customValid) valid = false;
   }
   let mgRounds = 0;
   for (const card of elements.mgEditor.querySelectorAll('.mg-card')) {
@@ -217,7 +306,15 @@ function serializeLoadout() {
         ammunition: [...card.querySelectorAll('.ammo-rounds')].map((input) => ({
           type: input.dataset.ammoType,
           rounds: Math.max(0, Math.floor(Number(input.value) || 0))
-        }))
+        })),
+        customShell: card.querySelector('.custom-enable') && card.querySelector('.custom-enable').checked ? {
+          enabled: true,
+          type: card.querySelector('.custom-type').value,
+          velocityMps: Number(card.querySelector('.custom-velocity').value),
+          massKg: Number(card.querySelector('.custom-mass').value),
+          fillerKg: Number(card.querySelector('.custom-filler').value),
+          penetrationMm: [...card.querySelectorAll('.custom-penetration')].map((input) => Number(input.value))
+        } : { enabled: false }
       })),
     machineGuns: [...elements.mgEditor.querySelectorAll('.mg-card')].map((card) => ({
       sourceObjectVuid: Number(card.dataset.objectVuid),

@@ -43,8 +43,8 @@ facultatives. L'interface ne doit pas masquer les limites du convertisseur.
   proposés et leur quantité dans la capacité réelle des racks ;
 - [x] permettre le choix de l'arme et de la réserve sur chaque position MG 3D
   reconnue dans le blueprint ;
-- ajouter un profil d'obus personnalisé validé lorsque les références GoH ne
-  conviennent pas ;
+- [x] ajouter un profil d'obus personnalisé validé lorsque les références GoH
+  ne conviennent pas (vitesse, masse, charge et courbe de pénétration) ;
 - ajouter des tests d'équilibrage déterministes contre cibles légères, moyennes
   et lourdes.
 

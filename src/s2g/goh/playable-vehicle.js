@@ -8,6 +8,7 @@ const { PakArchive } = require('./pak-reader');
 const { writeStoredZip } = require('./zip-writer');
 const { matchVehicleGuns } = require('../balance/gun-matcher');
 const { secondaryWeaponProfileByKind } = require('../geometry/sprocket-accessories');
+const { generateCustomAmmunition } = require('./custom-ammunition');
 
 // Extracted from Sprocket 0.2.30 IL2CPP metadata:
 // Sprocket.Vehicles.Powertrains.FuelConsumptionRules.FuelPerKilogramPerMetre.
@@ -1381,6 +1382,38 @@ function validatePlayableVehicle(modRoot) {
         errors.push('Smoke-launcher ammunition does not provide three grenades per Sprocket object.');
       }
     }
+    const customAmmunition = manifest.weapon && manifest.weapon.customAmmunition;
+    if (customAmmunition && customAmmunition.enabled) {
+      const customManifestPath = path.join(root, 's2g-custom-ammunition.json');
+      if (!fs.existsSync(customManifestPath)) errors.push(`Missing custom ammunition manifest: ${customManifestPath}`);
+      for (const cannon of customAmmunition.cannons || []) {
+        const gunPath = path.join(root, 'resource', 'set', 'stuff', 'gun', cannon.gunId);
+        if (!fs.existsSync(gunPath)) errors.push(`Missing custom gun definition: ${gunPath}`);
+        else {
+          try { parseSdl(fs.readFileSync(gunPath, 'utf8')); } catch (error) {
+            errors.push(`Invalid custom gun SDL ${gunPath}: ${error.message}`);
+          }
+        }
+        if (!definition.includes(`{weapon "${cannon.gunId}"`)) {
+          errors.push(`Playable definition does not use custom gun ${cannon.gunId}.`);
+        }
+        for (const shell of cannon.shells || []) {
+          const shellPath = path.join(root, 'resource', ...String(shell.output).split('/'));
+          if (!fs.existsSync(shellPath)) errors.push(`Missing custom shell definition: ${shellPath}`);
+          else {
+            try { parseSdl(fs.readFileSync(shellPath, 'utf8')); } catch (error) {
+              errors.push(`Invalid custom shell SDL ${shellPath}: ${error.message}`);
+            }
+          }
+        }
+        for (const sharedIndex of cannon.sharedWeaponIndexes || []) {
+          const sharedCannon = manifest.weapon.cannons[sharedIndex];
+          if (!sharedCannon || sharedCannon.gunId !== cannon.gunId) {
+            errors.push(`Shared cannon ${sharedIndex + 1} does not use custom gun ${cannon.gunId}.`);
+          }
+        }
+      }
+    }
     const profile = manifest.mobility && manifest.mobility.profile;
     if (!profile || !profile.speed || !profile.engine || !profile.terrain) {
       errors.push('Playable manifest lacks a complete Sprocket mobility profile.');
@@ -1564,7 +1597,15 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   if (!visual.riggedVisual || !visual.riggedVisual.primaryRig) {
     throw new Error('Playable generation requires a rigged visual manifest.');
   }
-  const guns = resolvePlayableGuns(ir, proxyManifest.proxy || {}, options.referenceIndex);
+  const automaticGuns = resolvePlayableGuns(ir, proxyManifest.proxy || {}, options.referenceIndex);
+  const customAmmunition = generateCustomAmmunition(
+    ir,
+    paths.root,
+    automaticGuns,
+    options.loadoutOverrides || {},
+    options.gohInstall
+  );
+  const guns = customAmmunition.guns;
   const proxy = guns[0];
   const context = {
     entityId: paths.entityId,
@@ -1629,7 +1670,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       sharedMount: definition.sharedMountCannons,
       cannons: definition.cannons,
       secondary: definition.secondaryWeapons,
-      smokeLaunchers: definition.smokeLaunchers
+      smokeLaunchers: definition.smokeLaunchers,
+      customAmmunition: customAmmunition.manifest
     },
     crew: {
       ...definition.crew,

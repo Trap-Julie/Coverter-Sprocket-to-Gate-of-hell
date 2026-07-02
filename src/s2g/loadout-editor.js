@@ -83,6 +83,40 @@ function ammunitionRows(profile) {
   }));
 }
 
+function customShellDefaults(referenceIndex, match, ammunitionTypes, caliberMm) {
+  const reference = match && match.reference || {};
+  return (ammunitionTypes || []).map((type) => {
+    const normalizedType = String(type).toLowerCase();
+    const velocityFallbackType = normalizedType.startsWith('heat')
+      ? 'heat'
+      : normalizedType.startsWith('he') || normalizedType === 'sm' || normalizedType === 'wp'
+        ? 'he'
+        : normalizedType.startsWith('ap') ? 'ap' : normalizedType;
+    const penetration = (reference.penetrations || []).find((entry) =>
+      String(entry.shell || '').toLowerCase() === String(type).toLowerCase()
+    );
+    const shell = (referenceIndex.shells || []).find((entry) =>
+      reference.filling && String(entry.id).startsWith(reference.filling) &&
+      String(entry.id).toLowerCase().endsWith(`.${String(type).toLowerCase()}`)
+    );
+    const basePenetration = Math.max(1, Number(caliberMm) * 1.2);
+    return {
+      type,
+      velocityMps: Number(reference.velocitiesMps && reference.velocitiesMps[type]) > 10
+        ? Number(reference.velocitiesMps[type])
+        : Number(reference.velocitiesMps && reference.velocitiesMps[velocityFallbackType]) > 10
+          ? Number(reference.velocitiesMps[velocityFallbackType]) : 600,
+      massKg: Number(shell && shell.massKg) > 0 ? Number(shell.massKg) : Math.max(0.1, Number(caliberMm) / 15),
+      fillerKg: Number(shell && shell.effect && shell.effect.filler) || 0,
+      penetrationMm: penetration
+        ? ['a', 'b', 'c', 'd', 'e'].map((name) => Math.max(0, Number(penetration[name]) || 0))
+        : normalizedType.startsWith('he') && !normalizedType.startsWith('heat') || ['sm', 'wp'].includes(normalizedType)
+          ? [0, 0, 0, 0, 0]
+          : [1, 0.85, 0.65, 0.45, 0.3].map((factor) => Math.round(basePenetration * factor))
+    };
+  });
+}
+
 function buildLoadoutAnalysis(source, options = {}) {
   const absoluteSource = path.resolve(source);
   const ir = analyzeBlueprint(absoluteSource);
@@ -105,26 +139,31 @@ function buildLoadoutAnalysis(source, options = {}) {
       rackCapacity: ir.ammunition.totalRoundCapacity
     },
     audit: auditVehicle(absoluteSource, reference.index),
-    cannons: ir.weapons.map((weapon, index) => ({
-      weaponIndex: index,
-      name: weapon.name || `Canon ${index + 1}`,
-      caliberMm: weapon.caliberMm,
-      barrelLengthInCalibers: weapon.barrelLengthInCalibers,
-      mountProfile: weapon.mountProfile,
-      selectedGunId: guns[index].matchedGunId,
-      matchScore: guns[index].gunMatchScore,
-      capacity: ammunition[index].totalRounds,
-      sharedPoolWeaponIndex: ammunition[index].sharedPoolWeaponIndex,
-      ammunition: ammunitionRows(ammunition[index]),
-      choices: (matchReport.weapons[index] && matchReport.weapons[index].matches || []).map((match) => ({
+    cannons: ir.weapons.map((weapon, index) => {
+      const matches = matchReport.weapons[index] && matchReport.weapons[index].matches || [];
+      const ammunitionTypes = ammunitionRows(ammunition[index]);
+      return {
+        weaponIndex: index,
+        name: weapon.name || `Canon ${index + 1}`,
+        caliberMm: weapon.caliberMm,
+        barrelLengthInCalibers: weapon.barrelLengthInCalibers,
+        mountProfile: weapon.mountProfile,
+        selectedGunId: guns[index].matchedGunId,
+        matchScore: guns[index].gunMatchScore,
+        capacity: ammunition[index].totalRounds,
+        sharedPoolWeaponIndex: ammunition[index].sharedPoolWeaponIndex,
+        ammunition: ammunitionTypes,
+        customDefaults: customShellDefaults(reference.index, matches[0], ammunitionTypes.map((entry) => entry.type), weapon.caliberMm),
+        choices: matches.map((match) => ({
         gunId: match.gunId,
         score: match.score,
         caliberDeltaMm: match.caliberDeltaMm,
         lengthDeltaCalibers: match.lengthDeltaCalibers,
         ammunitionTypes: match.reference.ammunitionTypes || [],
         filling: match.reference.filling
-      }))
-    })),
+        }))
+      };
+    }),
     machineGuns: machineGunPositions(ir, options.sprocketInstall),
     machineGunCatalog: machineGunCatalog()
   };
@@ -135,5 +174,6 @@ module.exports = {
   machineGunCatalog,
   machineGunPositions,
   ammunitionRows,
+  customShellDefaults,
   buildLoadoutAnalysis
 };

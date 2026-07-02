@@ -19,6 +19,13 @@ const { createOperationReporter } = require('../src/s2g/operation');
 const { clearManagedCache } = require('../src/s2g/cache-management');
 const { machineGunCatalog, ammunitionRows } = require('../src/s2g/loadout-editor');
 const {
+  validateCustomShell,
+  patchGunDefinition,
+  patchShellDefinition,
+  selectedAmmunitionTypes,
+  sharesSourceAmmunition
+} = require('../src/s2g/goh/custom-ammunition');
+const {
   DEFAULT_OUTPUT_ROOT,
   slugify: guiSlugify,
   isPathInside,
@@ -582,6 +589,49 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.deepStrictEqual(ammunitionRows({ totalRounds: 4, availableTypes: ['ap', 'he'], racks: [
     { ammoType: 'ap', rounds: 4 }
   ] }), [{ type: 'ap', rounds: 4 }, { type: 'he', rounds: 0 }]);
+});
+
+test('validates and patches local custom GoH cannon ammunition definitions', () => {
+  const custom = validateCustomShell({
+    enabled: true,
+    type: 'apc',
+    velocityMps: 700,
+    massKg: 3.2,
+    fillerKg: 0.04,
+    penetrationMm: [65, 60, 50, 40, 30]
+  }, ['apc', 'he'], 0);
+  const gun = patchGunDefinition(`{from "pattern gun"
+  {filling "bullet_old"}
+  ("velocity m/s" apc(660) he(590))
+  ("armor health custom" shell(apc) damage(125) velocity(660) filler(0))
+  ("penetration_medium" shell(apc) range(170) a(53) b(40) c(28) d(21) e(17))
+}
+`, 's2g_fixture_gun_1', custom);
+  assert.ok(gun.includes('{filling "s2g_fixture_gun_1"}'));
+  assert.ok(gun.includes('apc(700)'));
+  assert.ok(gun.includes('shell(apc) damage(125) velocity(700) filler(0.04)'));
+  assert.ok(gun.includes('a(65) b(60) c(50) d(40) e(30)'));
+  const shell = patchShellDefinition(`{from "pattern apc"
+  {mass 3.06}
+  ("ap_blast" args 0.4)
+}
+`, custom);
+  assert.ok(shell.includes('{mass 3.2}'));
+  assert.deepStrictEqual(selectedAmmunitionTypes({ ammunition: [
+    { type: 'apc', rounds: 20 }, { type: 'he', rounds: 0 }, { type: 'apc', rounds: 5 }
+  ] }), ['apc']);
+  assert.strictEqual(sharesSourceAmmunition({
+    weapons: [
+      { caliberMm: 47, shell: { blueprintId: 1 } },
+      { caliberMm: 47, shell: { blueprintId: 2 } },
+      { caliberMm: 75, shell: { blueprintId: 3 } }
+    ],
+    ammunition: { racks: [{ shellBlueprintId: 1 }] }
+  }, 0, 1), true);
+  assert.throws(() => validateCustomShell({
+    enabled: true, type: 'apc', velocityMps: 700, massKg: 3, fillerKg: 0,
+    penetrationMm: [50, 60, 40, 30, 20]
+  }, ['apc'], 0), (error) => error.code === 'S2G_CUSTOM_SHELL_PENETRATION_INVALID');
 });
 
 test('treats a limited turret ring as a casemate', () => {
