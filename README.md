@@ -374,6 +374,13 @@ ainsi `1,00 × 0,511 m` et s'étendent symétriquement de chaque côté du châs
 Le format pris en charge est actuellement le blueprint racine Sprocket `2.x`.
 Les fichiers source et les dossiers des jeux restent en lecture seule.
 
+Une distribution Windows portable versionnée est générée avec
+`tools/build-portable.ps1`. Son lanceur `SprocketToGoH.exe` embarque Node.js,
+.NET et AssetStudio, ouvre uniquement une interface locale et arrête proprement
+les conversions actives. L'utilisation, la vérification SHA-256 et la procédure
+de mise à jour sont décrites dans
+[docs/windows-portable.md](docs/windows-portable.md).
+
 La faisabilité détaillée, l'architecture proposée, les risques et les jalons
 sont décrits dans [docs/feasibility-and-roadmap.md](docs/feasibility-and-roadmap.md).
 Le mapping du format effectivement observé est documenté dans

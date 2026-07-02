@@ -2,4 +2,6 @@ node_modules/
 out/
 coverage/
 *.log
-
+dist/
+node-v*-win-x64.zip
+dotnet-runtime-*-win-x64.zip

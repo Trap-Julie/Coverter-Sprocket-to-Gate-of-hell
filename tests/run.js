@@ -30,7 +30,8 @@ const {
   slugify: guiSlugify,
   isPathInside,
   listBlueprints,
-  conversionRequest
+  conversionRequest,
+  safeTokenMatch
 } = require('../src/gui/server');
 const {
   eulerDegreesToQuaternion,
@@ -245,6 +246,9 @@ test('GUI builds a shell-free conversion command with managed output and cancell
   assert.ok(request.args.includes('--cancel-file'));
   assert.strictEqual(request.metadata.modName, 'nova_two_a');
   assert.strictEqual(isPathInside(DEFAULT_OUTPUT_ROOT, request.metadata.output), true);
+  assert.strictEqual(safeTokenMatch('launcher-secret', 'launcher-secret'), true);
+  assert.strictEqual(safeTokenMatch('launcher-secret', 'wrong-secret'), false);
+  assert.strictEqual(safeTokenMatch('', ''), false);
 });
 
 test('extracts normalized vehicle data', () => {

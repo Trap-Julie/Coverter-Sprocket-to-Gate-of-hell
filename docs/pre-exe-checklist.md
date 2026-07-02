@@ -76,6 +76,9 @@ facultatives. L'interface ne doit pas masquer les limites du convertisseur.
 - [x] créer les écrans chemins, sélection du blueprint, audit, armement,
   inventaire, options, conversion, installation et journal ;
 - [x] afficher les avertissements et bloqueurs avant toute écriture dans GoH ;
-- emballer le runtime et AssetStudio dans un EXE/installeur reproductible ;
+- [x] emballer Node.js, .NET et AssetStudio dans une archive portable avec un
+  lanceur EXE reproductible et une fermeture authentifiée ;
 - tester l'EXE sur une machine Windows propre, sans Node installé ;
-- versionner, signer si possible et fournir une procédure de mise à jour.
+- [x] versionner l'archive, produire son SHA-256 et fournir une procédure de mise
+  à jour ;
+- signer l'EXE et l'archive si un certificat Authenticode est disponible.

@@ -292,10 +292,40 @@ function sendStatic(response, pathname) {
   return true;
 }
 
-function createRequestHandler() {
+function cancelRunningJobs() {
+  const cancelled = [];
+  for (const job of jobs.values()) {
+    if (job.status !== 'running') continue;
+    if (job.cancelFile) {
+      fs.mkdirSync(path.dirname(job.cancelFile), { recursive: true });
+      fs.writeFileSync(job.cancelFile, `${new Date().toISOString()}\n`, 'utf8');
+    }
+    job.cancelRequested = true;
+    job.message = 'Arrêt de l’application demandé…';
+    cancelled.push(job.id);
+  }
+  return cancelled;
+}
+
+function safeTokenMatch(expected, received) {
+  const left = Buffer.from(String(expected || ''), 'utf8');
+  const right = Buffer.from(String(received || ''), 'utf8');
+  return left.length > 0 && left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function createRequestHandler(options = {}) {
   return async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     try {
+      if (request.method === 'POST' && url.pathname === '/api/shutdown') {
+        if (!safeTokenMatch(options.shutdownToken, request.headers['x-s2g-shutdown-token'])) {
+          return sendJson(response, 403, { error: 'Arrêt non autorisé.' });
+        }
+        const cancelledJobs = cancelRunningJobs();
+        sendJson(response, 200, { stopping: true, cancelledJobs });
+        setImmediate(() => options.shutdown && options.shutdown());
+        return;
+      }
       if (request.method === 'GET' && sendStatic(response, url.pathname)) return;
       if (request.method === 'GET' && url.pathname === '/api/paths') {
         return sendJson(response, 200, discoverGamePaths());
@@ -365,14 +395,37 @@ function createRequestHandler() {
   };
 }
 
-function createGuiServer() {
-  return http.createServer(createRequestHandler());
+function createGuiServer(options = {}) {
+  let server;
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    cancelRunningJobs();
+    server.close();
+    if (!options.exitOnShutdown) return;
+
+    const deadline = Date.now() + 5000;
+    const finish = () => {
+      const running = [...jobs.values()].filter((job) => job.status === 'running' && job.child);
+      if (running.length && Date.now() < deadline) {
+        const retry = setTimeout(finish, 100);
+        if (typeof retry.unref === 'function') retry.unref();
+        return;
+      }
+      for (const job of running) job.child.kill();
+      process.exit(0);
+    };
+    finish();
+  };
+  server = http.createServer(createRequestHandler({ ...options, shutdown }));
+  return server;
 }
 
 function startGuiServer(options = {}) {
   const host = options.host || '127.0.0.1';
   const port = Number(options.port == null ? 4317 : options.port);
-  const server = createGuiServer();
+  const server = createGuiServer(options);
   server.listen(port, host, () => {
     const address = server.address();
     process.stdout.write(`Sprocket → GoH : http://${host}:${address.port}\n`);
@@ -382,8 +435,10 @@ function startGuiServer(options = {}) {
 
 if (require.main === module) {
   const portIndex = process.argv.indexOf('--port');
+  const tokenIndex = process.argv.indexOf('--shutdown-token');
   const requestedPort = portIndex >= 0 ? Number(process.argv[portIndex + 1]) : 4317;
-  startGuiServer({ port: requestedPort });
+  const shutdownToken = tokenIndex >= 0 ? process.argv[tokenIndex + 1] : null;
+  startGuiServer({ port: requestedPort, shutdownToken, exitOnShutdown: true });
 }
 
 module.exports = {
@@ -393,6 +448,8 @@ module.exports = {
   isPathInside,
   listBlueprints,
   conversionRequest,
+  safeTokenMatch,
+  cancelRunningJobs,
   createGuiServer,
   startGuiServer
 };
