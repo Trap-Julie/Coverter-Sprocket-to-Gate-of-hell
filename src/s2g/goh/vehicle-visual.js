@@ -853,7 +853,7 @@ function validateVehicleVisual(modRoot) {
       const turret = directBone(body, 'turret');
       const gunRot = directBone(turret, 'gun_rot');
       if (modelSource.includes('{bone revolute "turret"') && !turret) {
-        errors.push('Gameplay turret bone must be a direct child of body, as in native GoH vehicle rigs.');
+        errors.push('Gameplay turret bone must be a direct child of body.');
       }
       if (modelSource.includes('{bone revolute "gun_rot"') && !gunRot) {
         errors.push('Gameplay gun_rot bone must be a direct child of turret, as in native GoH vehicle rigs.');

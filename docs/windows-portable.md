@@ -2,7 +2,7 @@
 
 ## Utilisation
 
-1. Décompresser entièrement `SprocketToGoH-0.56.0-win-x64.zip` dans un dossier
+1. Décompresser entièrement `SprocketToGoH-0.56.1-win-x64.zip` dans un dossier
    où l'utilisateur peut écrire, par exemple `Documents\SprocketToGoH`.
 2. Lancer `SprocketToGoH.exe`.
 3. Utiliser l'interface ouverte sur `127.0.0.1`. Le serveur n'écoute jamais sur
@@ -24,11 +24,11 @@ délai de sécurité.
 Le fichier `.sha256` livré à côté de l'archive permet de contrôler son intégrité :
 
 ```powershell
-Get-FileHash .\SprocketToGoH-0.56.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\SprocketToGoH-0.56.1-win-x64.zip -Algorithm SHA256
 ```
 
 La valeur obtenue doit être identique à celle du fichier
-`SprocketToGoH-0.56.0-win-x64.sha256`.
+`SprocketToGoH-0.56.1-win-x64.sha256`.
 
 ## Reconstruction reproductible
 

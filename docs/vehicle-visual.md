@@ -177,11 +177,9 @@ mesh combiné de moins de `0,000004` unité GEM, uniquement à cause du stockage
 float32 des EPLY.
 
 Chaque face Sprocket est extrudée vers l'intérieur selon son épaisseur physique
-et produit un EVLM fermé, convexe et indépendant. Cette représentation reprend
-le format des conversions Nova, AV et Bratten déjà validées dans GEM. Le
-regroupement expérimental reste désactivé jusqu'à validation runtime. Le
-validateur contrôle les arêtes, la connexité et l'unicité des noms d'os. Chaque
-volume est attaché à l'os
+pour calculer les limites locales de son composant. Le runtime charge ensuite au
+plus trois boîtes convexes natives, `body_s2g`, `turret_s2g` et `mantlet_s2g`.
+Le validateur contrôle aussi l'unicité des noms d'os. Chaque volume est attaché à l'os
 destructible homonyme afin d'activer le
 routage des dégâts natif de GoH. Le `.ext` conserve les statistiques
 directionnelles Sprocket avant, arrière, flanc, toit et plancher.

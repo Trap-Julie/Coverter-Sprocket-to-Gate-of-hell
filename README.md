@@ -274,10 +274,10 @@ et `mantlet`, ce qui permet de neutraliser la tourelle sans assimiler ses dégâ
 `s2g_av_3_f_1939_native_playable`. Elle raccorde le rig natif au `75mm_m3`
 sélectionné par le matching, crée cinq places d'équipage, applique la masse et
 la puissance dérivée du moteur Sprocket, et génère des volumes de caisse, tourelle,
-mantelet, chenilles, tube et culasse. Chaque plaque produit un prisme EVLM fermé,
-convexe et indépendant avec son épaisseur Sprocket exacte. Ce mode compatible
-reprend le format validé par Nova, AV et Bratten ; le regroupement des volumes
-reste désactivé tant qu'il n'est pas validé par GEM. Des volumes
+mantelet, chenilles, tube et culasse. Les plaques servent à calculer au plus trois
+volumes convexes natifs : `body_s2g`, `turret_s2g` et, lorsqu'il existe,
+`mantlet_s2g`. Le nombre de volumes au spawn ne dépend plus du nombre de plaques.
+Des volumes
 internes couvrent aussi le moteur, la transmission, les munitions et les
 réservoirs. Le proxy Sherman et le visuel de
 contrôle restent disponibles comme solutions de repli.

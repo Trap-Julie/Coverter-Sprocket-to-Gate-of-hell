@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { parseSdl, normalizeSdlNumbers, unsafeSdlNumbers } = require('./sdl-parser');
 const { entitySlug } = require('./proxy-generator');
 const { PakArchive } = require('./pak-reader');
@@ -14,9 +15,17 @@ const { generateCustomAmmunition } = require('./custom-ammunition');
 // Sprocket.Vehicles.Powertrains.FuelConsumptionRules.FuelPerKilogramPerMetre.
 const SPROCKET_FUEL_LITERS_PER_KG_METRE = 7.211538388673944e-8;
 const NEWTON_METRE_RPM_PER_MECHANICAL_HP = 7120.909;
+const MAX_PLAYABLE_ENTITY_ID_LENGTH = 36;
 
 function playableEntityId(vehicleName) {
-  return `${entitySlug(vehicleName)}_native_playable`;
+  const full = `${entitySlug(vehicleName)}_native_playable`;
+  if (full.length <= MAX_PLAYABLE_ENTITY_ID_LENGTH) return full;
+  const readable = entitySlug(vehicleName)
+    .replace(/^s2g_/, '')
+    .slice(0, 16)
+    .replace(/_+$/, '');
+  const hash = crypto.createHash('sha256').update(full).digest('hex').slice(0, 6);
+  return `s2g_${readable}_${hash}_playable`;
 }
 
 function classificationProfile(type) {
@@ -1316,6 +1325,10 @@ function validatePlayableVehicle(modRoot) {
     return { valid: false, errors: [`Invalid playable manifest: ${error.message}`], warnings };
   }
   const paths = playablePaths(root, manifest.vehicle.name, manifest.vehicle.classification);
+  const defVfsPath = `/${path.relative(path.join(root, 'resource'), paths.defPath).replace(/\\/g, '/')}`;
+  if (defVfsPath.length >= 127) {
+    errors.push(`Playable entity VFS path exceeds GEM's safe SDL limit: ${defVfsPath.length} characters.`);
+  }
   for (const filePath of [paths.defPath, paths.extPath, paths.localizationPath]) {
     if (!fs.existsSync(filePath)) errors.push(`Missing playable file: ${filePath}`);
   }

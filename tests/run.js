@@ -135,6 +135,7 @@ const {
   uninstallConvertedMod
 } = require('../src/s2g/conversion-pipeline');
 const {
+  playableEntityId,
   generatePlayableVehicle,
   validatePlayableVehicle,
   generateShermanDamageInterface,
@@ -179,6 +180,16 @@ function test(name, callback) {
     process.exitCode = 1;
   }
 }
+
+test('caps long playable entity ids below the GEM 128-byte VFS boundary', () => {
+  const falchion = playableEntityId('[Foxhole] Colonial Medium - Falchion ');
+  const reco = playableEntityId('AV Reco Porte Epine 1960r');
+  assert.ok(falchion.length <= 36);
+  assert.ok(reco.length <= 36);
+  assert.strictEqual(falchion, playableEntityId('[Foxhole] Colonial Medium - Falchion '));
+  assert.notStrictEqual(falchion, reco);
+  assert.strictEqual(playableEntityId('Nova-3'), 's2g_nova_3_native_playable');
+});
 
 function writeStoredZip(filePath, name, content) {
   const nameBuffer = Buffer.from(name, 'utf8');

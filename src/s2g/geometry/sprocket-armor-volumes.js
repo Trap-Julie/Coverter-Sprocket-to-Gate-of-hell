@@ -4,7 +4,6 @@ const fs = require('fs');
 const path = require('path');
 const { applyWorldTransform, applyWorldTransformWithNormalizedAxes } = require('./coordinate-system');
 const { sprocketToGem, polygonNormal } = require('./gem-mesh');
-const { encodeVolume } = require('../goh/volume');
 
 function subtract(left, right) {
   return left.map((value, axis) => Number(value) - Number(right[axis]));
@@ -164,45 +163,43 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
       fs.unlinkSync(path.join(entityDirectory, fileName));
     }
   }
-  const sortedPlates = plates.sort((left, right) =>
+  const roleGroups = new Map();
+  for (const plate of plates.sort((left, right) =>
     left.role.localeCompare(right.role) || left.sourceOrder - right.sourceOrder
-  );
-  const counters = new Map();
-  const volumes = sortedPlates.map((plate) => {
-    const prefix = plate.role === 'hull' ? 'body' : plate.role;
-    const index = (counters.get(plate.role) || 0) + 1;
-    counters.set(plate.role, index);
-    const name = `${prefix}_s2g_${String(index).padStart(3, '0')}_${thicknessLabel(plate.thicknessMm)}`;
-    const fileName = `${name}.vol`;
-    fs.writeFileSync(path.join(entityDirectory, fileName), encodeVolume(plate.mesh));
+  )) {
+    if (!roleGroups.has(plate.role)) roleGroups.set(plate.role, []);
+    roleGroups.get(plate.role).push(plate);
+  }
+  const volumes = [...roleGroups.entries()].map(([role, rolePlates]) => {
+    const prefix = role === 'hull' ? 'body' : role;
+    const name = `${prefix}_s2g`;
+    const mesh = mergePlateMeshes(rolePlates);
+    const bounds = meshBounds(mesh);
+    const meanThicknessMm = rolePlates.reduce((sum, plate) => sum + plate.thicknessMm, 0) / rolePlates.length;
     return {
       name,
-      fileName,
-      bone: plate.bone,
-      role: `armor_${plate.role}`,
-      shape: 'polyhedron',
-      optimization: 'plate_exact',
-      thicknessMm: plate.thicknessMm,
-      meanThicknessMm: plate.thicknessMm,
-      minThicknessMm: plate.thicknessMm,
-      maxThicknessMm: plate.thicknessMm,
-      faceCount: 1,
-      connectedComponentCount: 1,
-      vertexCount: plate.mesh.vertices.length,
-      triangleCount: plate.mesh.indices.length / 3,
-      sourceStructureObjectVuids: [plate.sourceFaces[0].structureObjectVuid]
+      bone: rolePlates[0].bone,
+      role: `armor_${role}`,
+      shape: 'box',
+      bounds,
+      optimization: 'component_bounds',
+      meanThicknessMm,
+      minThicknessMm: Math.min(...rolePlates.map((plate) => plate.thicknessMm)),
+      maxThicknessMm: Math.max(...rolePlates.map((plate) => plate.thicknessMm)),
+      faceCount: rolePlates.length,
+      sourceStructureObjectVuids: [...new Set(rolePlates.map((plate) => plate.sourceFaces[0].structureObjectVuid))]
     };
   });
   return {
-    method: 'one closed convex EVLM collision prism per Sprocket armor plate',
-    optimization: 'plate_exact',
+    method: 'one native convex bounds volume per Sprocket body, turret and mantlet damage component',
+    optimization: 'component_bounds',
     sourcePlatePrismCount: plates.length,
     runtimeFileCount: volumes.length,
     volumeCount: volumes.length,
     sourceFaceCount: volumes.reduce((sum, volume) => sum + volume.faceCount, 0),
     skippedFaceCount,
     volumes,
-    references: volumes.map((volume) => volume.fileName)
+    references: []
   };
 }
 
