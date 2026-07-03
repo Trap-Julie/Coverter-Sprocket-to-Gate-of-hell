@@ -100,13 +100,13 @@ function visualModel(additionalBones = '', hullLiftGem = 0, riggedHull = '', vol
     : '    {VolumeView "body.ply"}';
   return `{skeleton
   {bone "basis"
+  {bone "body"
+    {parameters "id=body;"}
     {orientation
       1  0  0
       0 -1  0
       0  0  1
     }
-  {bone "body"
-    {parameters "id=body;"}
 ${hullVisual}
 ${extra}  }
   }
@@ -664,7 +664,7 @@ function riggedHullFragment(
     turretSecondaryWeapons,
     turretDecals,
     '  {bone revolute "gun_rot"',
-    '    {parameters "id=gun;"}',
+    '    {parameters "id=mantlet;"}',
     `    {limits ${rig.elevationDeg.min} ${rig.elevationDeg.max}}`,
     '    {speed 0.008}',
     '    {matrix34',
