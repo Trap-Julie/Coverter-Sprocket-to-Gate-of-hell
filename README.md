@@ -39,6 +39,12 @@ utilisent maintenant les vraies textures `BaseColour`, `Normal`, `ARM` et
 Le paint job `Powertrain` est appliqué par-dessus le masque de peinture ; les
 anciens matériaux visuels M24 et Sherman ne sont plus utilisés.
 
+La carrosserie utilise maintenant un atlas principal unique. Caisse, tourelle,
+canon, accessoires, pièces fixes et emblèmes occupent des zones UV distinctes
+avec marge. Le plan éditable est écrit dans
+`textures/editable/s2g_vehicle_atlas.json`; metallic, roughness, saleté, usure,
+peinture et normales sont appliqués aux textures runtime.
+
 Les normal maps runtime sont maintenant encodées en DDS BC3/DXT5 avec mipmaps.
 Les meshes bump utilisent le layout EPLY vanilla de 48 octets avec tangentes,
 ce qui corrige les messages `Uncompressed normal map` et `Using bump material
@@ -93,6 +99,13 @@ node src/s2g/cli.js convert `
   --progress-json
 
 node src/s2g/cli.js validate-conversion "out\mods\sprocket_to_goh"
+
+# Rafraîchit uniquement les visuels des mods déjà exportés.
+node src/s2g/cli.js refresh-installed-visuals `
+  --sprocket "E:\SteamLibrary\steamapps\common\Sprocket" `
+  --goh "E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell" `
+  --output "out\installed_visual_refresh" `
+  --dry-run
 
 # L'installation reste une action explicite
 node src/s2g/cli.js install-mod `

@@ -1531,6 +1531,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   };
   fs.writeFileSync(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   const validation = validateVehicleVisual(paths.root);
+  const entityRelative = path.relative(paths.root, paths.entityDirectory);
+  const reportReference = (fileName) => path.join(entityRelative, fileName);
   const visualReport = {
     schemaVersion: '1.0.0',
     generatedAt: new Date().toISOString(),
@@ -1546,11 +1548,11 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     filesModified: [...new Set([
       path.relative(paths.root, paths.mdlPath),
       path.relative(paths.root, paths.materialPath),
-      ...(manifest.riggedVisual && manifest.riggedVisual.references || []),
-      ...(manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || []),
-      ...(manifest.sprocketWeapons && manifest.sprocketWeapons.references || []),
-      ...(manifest.sprocketAccessories && manifest.sprocketAccessories.references || []),
-      ...(manifest.sprocketTextures && manifest.sprocketTextures.references || [])
+      ...(manifest.riggedVisual && manifest.riggedVisual.references || []).map(reportReference),
+      ...(manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || []).map(reportReference),
+      ...(manifest.sprocketWeapons && manifest.sprocketWeapons.references || []).map(reportReference),
+      ...(manifest.sprocketAccessories && manifest.sprocketAccessories.references || []).map(reportReference),
+      ...(manifest.sprocketTextures && manifest.sprocketTextures.references || []).map(reportReference)
     ])],
     status: validation.valid ? 'valid' : 'invalid'
   };

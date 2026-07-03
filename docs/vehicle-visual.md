@@ -41,9 +41,11 @@ node src/s2g/cli.js calibrate-scale `
 ## Peintures et emblèmes éditables
 
 Le premier `paintJob` du blueprint fournit la texture principale. Le générateur
-conserve son PNG original sous `textures/editable/s2g_vehicle_paint_source.png`
-et écrit la texture runtime `textures/runtime/s2g_vehicle_diffuse.tga`. Le
-matériau `s2g_vehicle.mtl` référence cette copie locale.
+écrit `textures/editable/s2g_vehicle_atlas.png` et son plan
+`s2g_vehicle_atlas.json`. Caisse, tourelle, canon, accessoires, pièces fixes et
+emblèmes occupent des zones séparées avec quatre pixels de marge. Le runtime
+utilise un diffuse unique, une carte specular dérivée de l'ARM et une normal map
+BC3 avec mipmaps.
 
 Chaque objet `decal`/`decalTransform` résolu produit un petit mesh projeté,
 attaché à `body`, `turret` ou `gun` selon sa hiérarchie. Les images d'emblème
@@ -146,8 +148,8 @@ Il n'utilise aucun mesh T-35. Pour chaque blueprint, le convertisseur :
 Pour l'AV-3, cela produit 20 roues, car `rollersEnabled` vaut `false`, 77
 maillons B1 par côté, des centres de chenilles à `±0,731 m`, une largeur de
 chenille de `0,376 m` et une garde au sol de caisse de `0,211 m`. Le placement
-anti-collision mesure le demi-châssis (`0,831 m`) et déplace automatiquement les
-centres à `±1,039 m`, avec `2 cm` entre le flanc et le bord intérieur.
+utilise directement les centres Sprocket à `±0,731 m`. La largeur du châssis
+sert uniquement au diagnostic et ne déplace plus les roues ou les chenilles.
 L'entité anti-cache est
 `s2g_av_3_f_1939_visual_scale25_sprocketnative24rg`.
 
@@ -239,10 +241,9 @@ mêmes bones : direction et trois réservoirs sur `body`, anneau sur `turret`,
 mécanisme de pointage, tourillons et culasse sur `gun_rot`. Les quatre supports
 de roues restants sont délégués au pipeline du train de roulement. La couverture
 est donc de 96 nœuds directement exportés et 4 délégués, sans échec de mesh.
-Le réservoir cylindrique `barrelFuelTank` utilise l'ordre Euler Unity `Z→X→Y`
-requis par son placement `forwardFaceNormal`. Son axe long est horizontal
-(`0,484 m`) et son point bas correspond à la surface enregistrée dans le
-blueprint ; cette correction reste limitée à cette classe de pièce.
+Toutes les pièces placées utilisent l'ordre Euler Unity `Z→X→Y`, y compris sur
+les surfaces inclinées ou arrondies. Leur position, leur normale de surface et
+leur parent Sprocket sont conservés dans le manifeste puis validés après export.
 Les modèles placés utilisent leurs axes OBJ directs, sans la permutation réservée
 aux roues. Quand une pièce autorise `flipping`, le bit miroir Sprocket réfléchit
 son axe X local. Les garde-boue centraux sont donc orientés dans la longueur et
