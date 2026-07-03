@@ -375,6 +375,147 @@ function restoreLatestConvertedMod(modName, gohInstall, options = {}) {
   });
 }
 
+function installedManagedConversions(gohInstall) {
+  const modsRoot = path.join(path.resolve(gohInstall), 'mods');
+  if (!fs.existsSync(modsRoot)) return [];
+  const result = [];
+  for (const entry of fs.readdirSync(modsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const root = path.join(modsRoot, entry.name);
+    const conversionPath = path.join(root, 's2g-conversion-manifest.json');
+    const visualPath = path.join(root, 's2g-vehicle-visual.json');
+    if (!fs.existsSync(conversionPath) || !fs.existsSync(visualPath)) continue;
+    try {
+      const conversion = JSON.parse(fs.readFileSync(conversionPath, 'utf8'));
+      const visual = JSON.parse(fs.readFileSync(visualPath, 'utf8'));
+      if (!conversion.source || !fs.existsSync(conversion.source.path) || !visual.entityId) continue;
+      result.push({ name: entry.name, root, conversion, visual });
+    } catch (_error) {
+      // Invalid/unmanaged candidates are left untouched and reported by the
+      // normal conversion validators rather than guessed here.
+    }
+  }
+  return result.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+function refreshInstalledVisuals(options = {}) {
+  if (!options.gohInstall || !options.sprocketInstall || !options.stagingRoot) {
+    throw new Error('Visual refresh requires gohInstall, sprocketInstall and stagingRoot.');
+  }
+  const gohInstall = path.resolve(options.gohInstall);
+  const stagingRoot = path.resolve(options.stagingRoot);
+  fs.mkdirSync(stagingRoot, { recursive: true });
+  const selected = installedManagedConversions(gohInstall)
+    .filter((entry) => !options.modNames || options.modNames.includes(entry.name));
+  const results = [];
+  for (const installed of selected) {
+    let source = path.resolve(installed.conversion.source.path);
+    let ir = analyzeBlueprint(source);
+    const installedVehicleName = String(installed.conversion.vehicle && installed.conversion.vehicle.name || '').trim();
+    if (installedVehicleName && String(ir.identity.name || '').trim() !== installedVehicleName) {
+      const namedBlueprint = path.join(path.dirname(source), `${installedVehicleName}.blueprint`);
+      if (!fs.existsSync(namedBlueprint)) {
+        throw new Error(
+          `Installed source now contains ${ir.identity.name}, expected ${installedVehicleName}, ` +
+          `and no exact named blueprint exists beside it.`
+        );
+      }
+      source = namedBlueprint;
+      ir = analyzeBlueprint(source);
+      if (String(ir.identity.name || '').trim() !== installedVehicleName) {
+        throw new Error(`Named blueprint identity differs for ${installed.name}: ${ir.identity.name}.`);
+      }
+    }
+    const scale = Number(installed.visual.geometry && installed.visual.geometry.scale);
+    if (!Number.isFinite(scale) || scale <= 0) {
+      throw new Error(`Installed visual lacks a valid scale: ${installed.name}.`);
+    }
+    const stage = path.resolve(stagingRoot, `${installed.name}_visual_refresh`);
+    if (path.dirname(stage).toLowerCase() !== stagingRoot.toLowerCase()) {
+      throw new Error(`Visual refresh staging path escapes its root: ${stage}.`);
+    }
+    if (fs.existsSync(stage)) fs.rmSync(stage, { recursive: true, force: true });
+    initializeNativeMod(ir, gohInstall, stage);
+    fs.writeFileSync(path.join(stage, 's2g-conversion-manifest.json'), `${JSON.stringify({
+      schemaVersion: CONVERSION_SCHEMA_VERSION,
+      converterVersion: CONVERTER_VERSION,
+      status: 'visual_refresh_staging',
+      source: { path: source, sha256: sha256File(source) },
+      vehicle: { name: ir.identity.name },
+      output: { modRoot: stage, visualEntityId: installed.visual.entityId }
+    }, null, 2)}\n`, 'utf8');
+    const generated = generateVehicleVisual(ir, stage, {
+      scale,
+      includeSprocketRunningGear: true,
+      sprocketInstall: options.sprocketInstall,
+      gohInstall
+    });
+    if (generated.entityId !== installed.visual.entityId) {
+      throw new Error(
+        `Visual refresh changed the internal entity id for ${installed.name}: ` +
+        `${installed.visual.entityId} -> ${generated.entityId}.`
+      );
+    }
+    const stagedValidation = validateVehicleVisual(stage);
+    if (!stagedValidation.valid) {
+      throw new Error(`Staged visual is invalid for ${installed.name}: ${stagedValidation.errors.join(' ')}`);
+    }
+    const targetValidation = validateVehicleVisual(installed.root);
+    const targetEntityDirectory = targetValidation.paths.entityDirectory;
+    const stagedEntityDirectory = stagedValidation.paths.entityDirectory;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupRoot = path.join(gohInstall, 's2g_backups', installed.name, stamp, 'visual-refresh');
+    const backupEntity = path.join(backupRoot, 'entity');
+    if (!options.dryRun) {
+      fs.mkdirSync(backupRoot, { recursive: true });
+      const temporary = `${targetEntityDirectory}.s2g-visual-refresh-${process.pid}`;
+      if (fs.existsSync(temporary)) fs.rmSync(temporary, { recursive: true, force: true });
+      fs.cpSync(stagedEntityDirectory, temporary, { recursive: true, force: true });
+      for (const name of ['s2g-vehicle-visual.json', 's2g-visual-validation-report.json']) {
+        const current = path.join(installed.root, name);
+        if (fs.existsSync(current)) fs.copyFileSync(current, path.join(backupRoot, name));
+      }
+      let previousMoved = false;
+      try {
+        if (fs.existsSync(targetEntityDirectory)) {
+          fs.mkdirSync(path.dirname(backupEntity), { recursive: true });
+          fs.renameSync(targetEntityDirectory, backupEntity);
+          previousMoved = true;
+        }
+        fs.renameSync(temporary, targetEntityDirectory);
+        fs.copyFileSync(path.join(stage, 's2g-vehicle-visual.json'), path.join(installed.root, 's2g-vehicle-visual.json'));
+        fs.copyFileSync(path.join(stage, 's2g-visual-validation-report.json'), path.join(installed.root, 's2g-visual-validation-report.json'));
+        const finalValidation = validateVehicleVisual(installed.root);
+        if (!finalValidation.valid) throw new Error(finalValidation.errors.join(' '));
+      } catch (error) {
+        if (fs.existsSync(temporary)) fs.rmSync(temporary, { recursive: true, force: true });
+        if (fs.existsSync(targetEntityDirectory)) fs.rmSync(targetEntityDirectory, { recursive: true, force: true });
+        if (previousMoved && fs.existsSync(backupEntity)) fs.renameSync(backupEntity, targetEntityDirectory);
+        for (const name of ['s2g-vehicle-visual.json', 's2g-visual-validation-report.json']) {
+          const backup = path.join(backupRoot, name);
+          if (fs.existsSync(backup)) fs.copyFileSync(backup, path.join(installed.root, name));
+        }
+        throw error;
+      }
+    }
+    results.push({
+      mod: installed.name,
+      vehicle: installed.conversion.vehicle && installed.conversion.vehicle.name,
+      source,
+      entityId: generated.entityId,
+      scale,
+      staging: stage,
+      target: targetEntityDirectory,
+      backup: options.dryRun ? null : backupRoot,
+      valid: true,
+      warnings: stagedValidation.warnings || [],
+      gameplayFilesModified: 0,
+      dryRun: Boolean(options.dryRun)
+    });
+  }
+  return results;
+}
+
 module.exports = {
   CONVERSION_SCHEMA_VERSION,
   conversionPaths,
@@ -386,5 +527,7 @@ module.exports = {
   installedModTarget,
   requireManagedInstalledMod,
   uninstallConvertedMod,
-  restoreLatestConvertedMod
+  restoreLatestConvertedMod,
+  installedManagedConversions,
+  refreshInstalledVisuals
 };

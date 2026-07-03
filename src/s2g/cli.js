@@ -24,7 +24,8 @@ const {
   validateConvertedMod,
   installConvertedMod,
   uninstallConvertedMod,
-  restoreLatestConvertedMod
+  restoreLatestConvertedMod,
+  refreshInstalledVisuals
 } = require('./conversion-pipeline');
 const {
   generateProxyMod,
@@ -44,6 +45,7 @@ function printUsage() {
     '  node src/s2g/cli.js clear-cache [--output <cache-directory>] [--dry-run]',
     '  node src/s2g/cli.js plan-rigs <vehicle.blueprint> [--output <directory>] [--scale <factor>]',
     '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
+    '  node src/s2g/cli.js refresh-installed-visuals --sprocket <sprocket-install> --goh <goh-install> --output <staging-directory> [--dry-run]',
     '  node src/s2g/cli.js validate-conversion <mod-directory>',
     '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
     '  node src/s2g/cli.js uninstall-mod <mod-name> --goh <goh-install> [--dry-run]',
@@ -351,6 +353,28 @@ function validateConversionCommand(modRoot) {
   return result;
 }
 
+function refreshInstalledVisualsCommand(options) {
+  requireGohOption(options, 'refresh-installed-visuals');
+  if (!options.sprocket || !options.output) {
+    throw new Error('refresh-installed-visuals requires --sprocket and --output.');
+  }
+  const results = refreshInstalledVisuals({
+    gohInstall: options.goh,
+    sprocketInstall: options.sprocket,
+    stagingRoot: options.output,
+    dryRun: options.dryRun
+  });
+  process.stdout.write([
+    `${options.dryRun ? 'Simulation' : 'Rafraichissement visuel'} : ${results.length} vehicule(s)`,
+    ...results.flatMap((result) => [
+      `- ${result.mod}: ${result.entityId} (${result.valid ? 'valide' : 'invalide'})`,
+      `  gameplay modifie: ${result.gameplayFilesModified}`
+    ]),
+    ''
+  ].join('\n'));
+  return results;
+}
+
 function installModCommand(modRoot, options) {
   requireGohOption(options, 'install-mod');
   const result = installConvertedMod(modRoot, options.goh, { dryRun: options.dryRun });
@@ -642,7 +666,8 @@ function main(argv = process.argv.slice(2)) {
     printUsage();
     return;
   }
-  const sourceOptional = command === 'detect-paths' || command === 'clear-cache';
+  const sourceOptional = command === 'detect-paths' || command === 'clear-cache' ||
+    command === 'refresh-installed-visuals';
   if ((!sourceOptional && !source) || (sourceOptional && source) || extra.length > 0) {
     process.stderr.write('Erreur : un seul fichier blueprint est requis.\n');
     printUsage();
@@ -658,6 +683,7 @@ function main(argv = process.argv.slice(2)) {
     else if (command === 'audit-library') auditLibraryCommand(source, parsed.options);
     else if (command === 'plan-rigs') planRigsCommand(source, parsed.options);
     else if (command === 'convert') convertCommand(source, parsed.options);
+    else if (command === 'refresh-installed-visuals') refreshInstalledVisualsCommand(parsed.options);
     else if (command === 'validate-conversion') validateConversionCommand(source);
     else if (command === 'install-mod') installModCommand(source, parsed.options);
     else if (command === 'uninstall-mod') uninstallModCommand(source, parsed.options);
@@ -697,6 +723,7 @@ module.exports = {
   clearCacheCommand,
   planRigsCommand,
   convertCommand,
+  refreshInstalledVisualsCommand,
   validateConversionCommand,
   installModCommand,
   uninstallModCommand,

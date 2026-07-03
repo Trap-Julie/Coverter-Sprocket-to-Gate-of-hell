@@ -8,7 +8,15 @@ const { sprocketToGem } = require('./gem-mesh');
 const { accessoryRigRole } = require('./sprocket-accessories');
 const { bodyMeshToGunLocal } = require('./sprocket-rig');
 const { addMeshTangents } = require('./mesh-tangents');
-const { decodePng, encodePng, encodeTga, encodeDdsBc3, applyPaintJob, solidImage } = require('./raster');
+const {
+  decodePng,
+  encodePng,
+  encodeTga,
+  encodeDdsBc3,
+  applyPaintJob,
+  solidImage,
+  specularFromArm
+} = require('./raster');
 const { loadPartRegistry } = require('../sprocket/part-registry');
 const { extractAddressableTextures } = require('../sprocket/assetstudio-extractor');
 
@@ -61,14 +69,102 @@ function resolvePaintTexture(ir, imageUrl, options = {}) {
   );
   const source = extracted.textures.find((filePath) => /(?:basecolou?r|paint|diffuse|albedo)/i.test(path.basename(filePath))) ||
     extracted.textures[0];
+  const armSource = extracted.textures.find((filePath) =>
+    /(?:^|[_\-.])arm(?:[_\-.]|$)|maskmap|occlusion.*rough.*metal/i.test(path.basename(filePath))
+  ) || null;
+  const normalSource = extracted.textures.find((filePath) =>
+    /normal|(?:^|[_\-.])n(?:[_\-.]|$)/i.test(path.basename(filePath))
+  ) || null;
   return {
     source,
+    armSource,
+    normalSource,
     method: 'Sprocket paint-job part and Addressables Texture2D',
     paintPartGuid: String(imageUrl),
     textureGuid: String(texture.info.guid),
     assetPath: extracted.assetPath,
     bundleName: extracted.bundleName
   };
+}
+
+const ATLAS_GRID = 16;
+
+function atlasRect(x, y, width, height) {
+  return {
+    x: x / ATLAS_GRID,
+    y: y / ATLAS_GRID,
+    width: width / ATLAS_GRID,
+    height: height / ATLAS_GRID,
+    grid: [x, y, width, height]
+  };
+}
+
+function vehicleAtlasLayout(uniqueEmblemCount = 0) {
+  if (uniqueEmblemCount > 32) {
+    throw new Error(`Vehicle atlas supports at most 32 unique emblems, found ${uniqueEmblemCount}.`);
+  }
+  const emblems = Array.from({ length: uniqueEmblemCount }, (_unused, index) =>
+    atlasRect(8 + index % 8, 12 + Math.floor(index / 8), 1, 1)
+  );
+  return {
+    gridSize: ATLAS_GRID,
+    paddingPixels: 4,
+    zones: {
+      hull: atlasRect(0, 0, 8, 8),
+      turret: atlasRect(8, 0, 8, 8),
+      gun: atlasRect(0, 8, 8, 8),
+      accessories: atlasRect(8, 8, 4, 4),
+      fixed: atlasRect(12, 8, 4, 4)
+    },
+    emblems
+  };
+}
+
+function atlasImage(size, colour = [0, 0, 0, 0]) {
+  const rgba = Buffer.alloc(size * size * 4);
+  for (let offset = 0; offset < rgba.length; offset += 4) {
+    rgba[offset] = colour[0];
+    rgba[offset + 1] = colour[1];
+    rgba[offset + 2] = colour[2];
+    rgba[offset + 3] = colour[3];
+  }
+  return { width: size, height: size, rgba };
+}
+
+function blitScaled(source, target, rect, paddingPixels = 0) {
+  const x0 = Math.round(rect.x * target.width) + paddingPixels;
+  const y0 = Math.round(rect.y * target.height) + paddingPixels;
+  const width = Math.max(1, Math.round(rect.width * target.width) - paddingPixels * 2);
+  const height = Math.max(1, Math.round(rect.height * target.height) - paddingPixels * 2);
+  for (let y = 0; y < height; y += 1) {
+    const sourceY = Math.min(source.height - 1, Math.floor(y * source.height / height));
+    for (let x = 0; x < width; x += 1) {
+      const sourceX = Math.min(source.width - 1, Math.floor(x * source.width / width));
+      const from = (sourceY * source.width + sourceX) * 4;
+      const to = ((y0 + y) * target.width + x0 + x) * 4;
+      source.rgba.copy(target.rgba, to, from, from + 4);
+    }
+  }
+}
+
+function normalizedAtlasUv(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 0;
+  if (number >= 0 && number <= 1) return number;
+  return ((number % 1) + 1) % 1;
+}
+
+function remapMeshUvToAtlas(mesh, rect, atlasSize, paddingPixels = 4) {
+  const padding = Number(paddingPixels) / Number(atlasSize);
+  const width = Math.max(0, rect.width - padding * 2);
+  const height = Math.max(0, rect.height - padding * 2);
+  for (const vertex of mesh.vertices) {
+    vertex.uv = [
+      rect.x + padding + normalizedAtlasUv(vertex.uv[0]) * width,
+      rect.y + padding + normalizedAtlasUv(vertex.uv[1]) * height
+    ];
+  }
+  return mesh;
 }
 
 function textureMaterial(diffuse, blend = 'test', options = {}) {
@@ -97,7 +193,7 @@ function normalize(vector) {
   return length > 1e-9 ? vector.map((value) => value / length) : [0, 0, 1];
 }
 
-function decalMesh(ir, decal, rig, gemScale, material) {
+function decalMesh(ir, decal, rig, gemScale, material, atlas = null) {
   const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
   const node = nodesById.get(decal.objectVuid);
   const role = accessoryRigRole(node, nodesById);
@@ -120,6 +216,9 @@ function decalMesh(ir, decal, rig, gemScale, material) {
     mesh.vertices.push({ position: positions[index], normal: normal.map((value) => -value), uv: uvs[index] });
   }
   if (role === 'gun' && rig) bodyMeshToGunLocal(mesh, rig);
+  if (atlas && atlas.rect) {
+    remapMeshUvToAtlas(mesh, atlas.rect, atlas.size, atlas.paddingPixels);
+  }
   addMeshTangents(mesh);
   return { mesh, role };
 }
@@ -137,69 +236,124 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     ? resolvePaintTexture(ir, primaryPaint.colourMapUrl, options)
     : null;
   const paintSource = paintResolution && paintResolution.source;
-  let vehicleDiffuse = null;
-  let vehicleSpecular = null;
-  let vehicleNormal = null;
-  if (paintSource && path.extname(paintSource).toLowerCase() === '.png') {
-    const editableName = 's2g_vehicle_paint_source.png';
-    const bakedName = 's2g_vehicle_paint_baked.png';
-    const parametersName = 's2g_vehicle_paint_parameters.json';
-    const runtimeName = 's2g_vehicle_diffuse.tga';
-    const specularName = 's2g_vehicle_specular.tga';
-    const normalName = 's2g_vehicle_normal_bc3.dds';
-    fs.copyFileSync(paintSource, path.join(editableDirectory, editableName));
-    fs.writeFileSync(
-      path.join(editableDirectory, parametersName),
-      `${JSON.stringify(primaryPaint, null, 2)}\n`,
-      'utf8'
-    );
-    const bakedPaint = applyPaintJob(decodePng(fs.readFileSync(paintSource)), primaryPaint);
-    fs.writeFileSync(path.join(editableDirectory, bakedName), encodePng(bakedPaint));
-    fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
-    const roughness = Number.isFinite(Number(primaryPaint.roughness)) ? Number(primaryPaint.roughness) : 1;
-    const metallic = Number.isFinite(Number(primaryPaint.metallic)) ? Number(primaryPaint.metallic) : 0;
-    const specular = Math.round(Math.max(0, Math.min(1, (0.08 + metallic * 0.72) * (1 - roughness * 0.72))) * 255);
-    fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(solidImage(specular, specular, specular)));
-    fs.writeFileSync(
-      path.join(runtimeDirectory, normalName),
-      encodeDdsBc3(solidImage(128, 128, 255, 255, 4))
-    );
-    references.push(
-      `textures/editable/${editableName}`,
-      `textures/editable/${bakedName}`,
-      `textures/editable/${parametersName}`,
-      `textures/runtime/${runtimeName}`,
-      `textures/runtime/${specularName}`,
-      `textures/runtime/${normalName}`
-    );
-    vehicleDiffuse = 'textures/runtime/s2g_vehicle_diffuse';
-    vehicleSpecular = 'textures/runtime/s2g_vehicle_specular';
-    vehicleNormal = 'textures/runtime/s2g_vehicle_normal_bc3';
-  } else if (primaryPaint) unresolved.push(primaryPaint.colourMapUrl);
-
   const assetsByImage = new Map();
-  const instances = [];
-  for (const [index, decal] of appearance.decals.entries()) {
+  for (const decal of appearance.decals) {
     const source = resolveUserTexture(ir.source.path, decal.imageUrl);
     if (!source || path.extname(source).toLowerCase() !== '.png') {
       unresolved.push(decal.imageUrl);
       continue;
     }
-    let asset = assetsByImage.get(path.resolve(source).toLowerCase());
-    if (!asset) {
-      const id = `s2g_emblem_${String(assetsByImage.size + 1).padStart(2, '0')}_${slug(path.basename(source, path.extname(source)))}`;
-      const editableName = `${id}.png`;
-      const runtimeName = `${id}.tga`;
-      const materialName = `${id}.mtl`;
-      fs.copyFileSync(source, path.join(editableDirectory, editableName));
-      fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(decodePng(fs.readFileSync(source))));
-      fs.writeFileSync(path.join(entityDirectory, materialName), textureMaterial(`textures/runtime/${id}`, 'blend'), 'utf8');
-      references.push(`textures/editable/${editableName}`, `textures/runtime/${runtimeName}`, materialName);
-      asset = { id, source, editableName, runtimeName, materialName };
-      assetsByImage.set(path.resolve(source).toLowerCase(), asset);
-    }
+    const key = path.resolve(source).toLowerCase();
+    if (!assetsByImage.has(key)) assetsByImage.set(key, {
+      source,
+      imageUrl: decal.imageUrl,
+      image: decodePng(fs.readFileSync(source)),
+      index: assetsByImage.size
+    });
+  }
+
+  let sourcePaint;
+  if (paintSource && path.extname(paintSource).toLowerCase() === '.png') {
+    sourcePaint = decodePng(fs.readFileSync(paintSource));
+  } else {
+    sourcePaint = solidImage(190, 190, 190, 255, 1024);
+    if (primaryPaint && primaryPaint.colourMapUrl) unresolved.push(primaryPaint.colourMapUrl);
+  }
+  const bakedPaint = applyPaintJob(sourcePaint, primaryPaint || {});
+  const armSource = paintResolution && paintResolution.armSource;
+  const arm = armSource && path.extname(armSource).toLowerCase() === '.png'
+    ? decodePng(fs.readFileSync(armSource))
+    : solidImage(255, 255, 0, 255, 4);
+  const specularPaint = specularFromArm(arm, primaryPaint || {});
+  const normalSource = paintResolution && paintResolution.normalSource;
+  const normalPaint = normalSource && path.extname(normalSource).toLowerCase() === '.png'
+    ? decodePng(fs.readFileSync(normalSource))
+    : solidImage(128, 128, 255, 255, 4);
+  const atlasSize = Math.max(1024, Math.min(4096, 2 ** Math.ceil(Math.log2(
+    Math.max(sourcePaint.width, sourcePaint.height) * 2
+  ))));
+  const layout = vehicleAtlasLayout(assetsByImage.size);
+  const sourceAtlas = atlasImage(atlasSize);
+  const bakedAtlas = atlasImage(atlasSize);
+  const specularAtlas = atlasImage(atlasSize, [20, 20, 20, 255]);
+  const normalAtlas = atlasImage(atlasSize, [128, 128, 255, 255]);
+  for (const rect of Object.values(layout.zones)) {
+    blitScaled(sourcePaint, sourceAtlas, rect, layout.paddingPixels);
+    blitScaled(bakedPaint, bakedAtlas, rect, layout.paddingPixels);
+    blitScaled(specularPaint, specularAtlas, rect, layout.paddingPixels);
+    blitScaled(normalPaint, normalAtlas, rect, layout.paddingPixels);
+  }
+  for (const asset of assetsByImage.values()) {
+    asset.rect = layout.emblems[asset.index];
+    blitScaled(asset.image, sourceAtlas, asset.rect, layout.paddingPixels);
+    blitScaled(asset.image, bakedAtlas, asset.rect, layout.paddingPixels);
+  }
+
+  const editableName = 's2g_vehicle_atlas_source.png';
+  const bakedName = 's2g_vehicle_atlas.png';
+  const parametersName = 's2g_vehicle_atlas.json';
+  const runtimeName = 's2g_vehicle_diffuse.tga';
+  const specularName = 's2g_vehicle_specular.tga';
+  const normalName = 's2g_vehicle_normal_bc3.dds';
+  fs.writeFileSync(path.join(editableDirectory, editableName), encodePng(sourceAtlas));
+  fs.writeFileSync(path.join(editableDirectory, bakedName), encodePng(bakedAtlas));
+  fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedAtlas));
+  fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularAtlas));
+  fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalAtlas));
+  const atlasMetadata = {
+    schemaVersion: '1.0.0',
+    size: atlasSize,
+    layout,
+    paint: primaryPaint,
+    sources: {
+      diffuse: paintSource || null,
+      arm: armSource || null,
+      normal: normalSource || null
+    },
+    emblems: [...assetsByImage.values()].map((asset) => ({
+      imageUrl: asset.imageUrl,
+      source: asset.source,
+      rect: asset.rect
+    })),
+    editing: 'Edit one logical zone in s2g_vehicle_atlas.png, then rebuild the runtime TGA without changing UVs.'
+  };
+  fs.writeFileSync(
+    path.join(editableDirectory, parametersName),
+    `${JSON.stringify(atlasMetadata, null, 2)}\n`,
+    'utf8'
+  );
+  references.push(
+    `textures/editable/${editableName}`,
+    `textures/editable/${bakedName}`,
+    `textures/editable/${parametersName}`,
+    `textures/runtime/${runtimeName}`,
+    `textures/runtime/${specularName}`,
+    `textures/runtime/${normalName}`
+  );
+  const vehicleDiffuse = 'textures/runtime/s2g_vehicle_diffuse';
+  const vehicleSpecular = 'textures/runtime/s2g_vehicle_specular';
+  const vehicleNormal = 'textures/runtime/s2g_vehicle_normal_bc3';
+  const decalMaterialName = 's2g_vehicle_decal.mtl';
+  if (assetsByImage.size) {
+    fs.writeFileSync(
+      path.join(entityDirectory, decalMaterialName),
+      textureMaterial(vehicleDiffuse, 'blend'),
+      'utf8'
+    );
+    references.push(decalMaterialName);
+  }
+
+  const instances = [];
+  for (const [index, decal] of appearance.decals.entries()) {
+    const source = resolveUserTexture(ir.source.path, decal.imageUrl);
+    if (!source || path.extname(source).toLowerCase() !== '.png') continue;
+    const asset = assetsByImage.get(path.resolve(source).toLowerCase());
     const fileName = `s2g_decal_${String(index + 1).padStart(3, '0')}.ply`;
-    const built = decalMesh(ir, decal, options.rig, options.gemScale, asset.materialName);
+    const built = decalMesh(ir, decal, options.rig, options.gemScale, decalMaterialName, {
+      rect: asset.rect,
+      size: atlasSize,
+      paddingPixels: layout.paddingPixels
+    });
     fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(built.mesh));
     references.push(fileName);
     instances.push({
@@ -207,9 +361,10 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       imageUrl: decal.imageUrl,
       role: built.role,
       fileName,
-      materialName: asset.materialName,
-      editableTexture: `textures/editable/${asset.editableName}`,
-      runtimeTexture: `textures/runtime/${asset.runtimeName}`
+      materialName: decalMaterialName,
+      atlasRect: asset.rect,
+      editableTexture: `textures/editable/${bakedName}`,
+      runtimeTexture: `textures/runtime/${runtimeName}`
     });
   }
   return {
@@ -217,14 +372,15 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     vehicleDiffuse,
     vehicleSpecular,
     vehicleNormal,
-    material: vehicleDiffuse ? textureMaterial(vehicleDiffuse, 'test', {
+    material: textureMaterial(vehicleDiffuse, 'test', {
       bump: vehicleNormal,
       specular: vehicleSpecular
-    }) : null,
+    }),
     primaryPaint,
-    bakeMethod: 'saturation + RGB tint + deterministic condition wear + deterministic grime + roughness/metallic specular',
+    bakeMethod: 'single logical atlas; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
     paintSource,
     paintResolution,
+    atlas: atlasMetadata,
     uniqueEmblemCount: assetsByImage.size,
     decalCount: instances.length,
     unresolved: [...new Set(unresolved.filter(Boolean))],
@@ -238,5 +394,7 @@ module.exports = {
   resolvePaintTexture,
   textureMaterial,
   decalMesh,
+  vehicleAtlasLayout,
+  remapMeshUvToAtlas,
   exportSprocketTextures
 };

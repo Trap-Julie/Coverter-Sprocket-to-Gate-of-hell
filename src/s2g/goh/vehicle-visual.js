@@ -26,7 +26,7 @@ const {
   buildSprocketMultiWeaponAssets
 } = require('../geometry/sprocket-weapons');
 const { buildSprocketAccessoryAssets } = require('../geometry/sprocket-accessories');
-const { exportSprocketTextures } = require('../geometry/sprocket-textures');
+const { exportSprocketTextures, remapMeshUvToAtlas } = require('../geometry/sprocket-textures');
 const { buildSprocketArmorVolumes } = require('../geometry/sprocket-armor-volumes');
 const {
   resolvePrimaryTurretRig,
@@ -782,10 +782,95 @@ function mainHullHalfWidthM(mesh) {
   return halfWidthGem / mesh.statistics.scale;
 }
 
+function atlasZoneForRigPart(part) {
+  if (/^turret(?:_|$)/.test(part.id)) return 'turret';
+  if (/^gun_mount(?:_|$)/.test(part.id)) return 'gun';
+  return 'hull';
+}
+
+function parsedEplyMesh(parsed, material = null) {
+  return {
+    material: material || parsed.materials[0].name,
+    skin: parsed.skin,
+    vertices: parsed.vertices.map((vertex) => {
+      const result = {
+        position: [...vertex.position],
+        normal: [...vertex.normal],
+        uv: [...vertex.uv]
+      };
+      if (vertex.tangent) result.tangent = [...vertex.tangent];
+      if (parsed.skin) {
+        result.skinWeight = vertex.skinWeight;
+        result.boneIndices = [...vertex.boneIndices];
+      }
+      return result;
+    }),
+    indices: [...parsed.indices]
+  };
+}
+
+function remapEplyFileToAtlas(filePath, rect, atlas) {
+  if (!fs.existsSync(filePath)) return null;
+  const parsed = parseEply(fs.readFileSync(filePath));
+  const mesh = parsedEplyMesh(parsed);
+  remapMeshUvToAtlas(mesh, rect, atlas.size, atlas.layout.paddingPixels);
+  addMeshTangents(mesh);
+  fs.writeFileSync(filePath, encodeEply(mesh));
+  return {
+    fileName: path.basename(filePath),
+    zone: rect,
+    vertexCount: mesh.vertices.length,
+    triangleCount: mesh.indices.length / 3
+  };
+}
+
+function applyVehicleAtlasUv(paths, atlas, mesh, riggedGeometry, sprocketWeapons, sprocketAccessories) {
+  if (!atlas || !atlas.layout || !atlas.layout.zones) return null;
+  const mapped = [];
+  const remapMesh = (target, zone, fileName) => {
+    const rect = atlas.layout.zones[zone];
+    remapMeshUvToAtlas(target, rect, atlas.size, atlas.layout.paddingPixels);
+    addMeshTangents(target);
+    mapped.push({ fileName, zone, rect, vertexCount: target.vertices.length, triangleCount: target.indices.length / 3 });
+  };
+  if (riggedGeometry) {
+    for (const part of riggedGeometry.parts) remapMesh(part.mesh, atlasZoneForRigPart(part), part.fileName);
+  } else {
+    remapMesh(mesh, 'hull', 'body.ply');
+  }
+  const remapWritten = (fileName, zone) => {
+    if (!fileName || !fileName.endsWith('.ply')) return;
+    const filePath = path.join(paths.entityDirectory, fileName);
+    const result = remapEplyFileToAtlas(filePath, atlas.layout.zones[zone], atlas);
+    if (result) mapped.push({ ...result, zone, rect: atlas.layout.zones[zone] });
+  };
+  for (const fileName of sprocketWeapons && sprocketWeapons.references || []) remapWritten(fileName, 'gun');
+  for (const asset of Object.values(sprocketAccessories && sprocketAccessories.assets || {})) {
+    remapWritten(asset.fileName, 'accessories');
+  }
+  for (const asset of Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {})) {
+    remapWritten(asset.fileName, 'fixed');
+  }
+  const knownAccessoryFiles = new Set([
+    ...Object.values(sprocketAccessories && sprocketAccessories.assets || {}).map((asset) => asset.fileName),
+    ...Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {}).map((asset) => asset.fileName)
+  ]);
+  for (const fileName of sprocketAccessories && sprocketAccessories.references || []) {
+    if (fileName.endsWith('.ply') && !knownAccessoryFiles.has(fileName)) remapWritten(fileName, 'accessories');
+  }
+  return {
+    method: 'logical non-overlapping component zones in one editable vehicle atlas',
+    atlasSize: atlas.size,
+    paddingPixels: atlas.layout.paddingPixels,
+    mapped
+  };
+}
+
 function validateVehicleVisual(modRoot) {
   const root = path.resolve(modRoot);
   const manifestPath = path.join(root, 's2g-vehicle-visual.json');
   const errors = [];
+  const warnings = [];
   if (!fs.existsSync(manifestPath)) {
     return { valid: false, errors: [`Missing vehicle-visual manifest: ${manifestPath}`] };
   }
@@ -883,6 +968,12 @@ function validateVehicleVisual(modRoot) {
       if (!modelSource.includes(`{VolumeView "${decal.fileName}"}`)) {
         errors.push(`Sprocket decal ${decal.objectVuid} is not attached to the visual rig.`);
       }
+    }
+    if (!manifest.sprocketTextures.vehicleSpecular || !manifest.sprocketTextures.vehicleNormal) {
+      errors.push('Vehicle material lacks exported roughness/metallic or normal-map outputs.');
+    }
+    for (const unresolved of manifest.sprocketTextures.unresolved || []) {
+      warnings.push(`Sprocket texture source could not be resolved: ${unresolved}.`);
     }
   }
   const accessoryInstances = manifest.sprocketAccessories && manifest.sprocketAccessories.instances || [];
@@ -1009,6 +1100,18 @@ function validateVehicleVisual(modRoot) {
     }
   }
   const runningGear = manifest.sprocketRunningGear;
+  if (runningGear && runningGear.lateralPlacement) {
+    const lateral = runningGear.lateralPlacement;
+    const deviation = Math.abs(Number(lateral.trackCenterM) - Number(lateral.sourceTrackCenterM));
+    if (!Number.isFinite(deviation) || deviation > 1e-6 || Number(lateral.outwardShiftM) !== 0 || !lateral.exactSourcePlacement) {
+      errors.push(`Track lateral placement differs from Sprocket by ${deviation} m.`);
+    }
+    if (lateral.possibleHullIntersection) {
+      warnings.push(
+        `Authored Sprocket track envelope overlaps the rendered hull/fender bound by ${Number(lateral.hullOverlapM).toFixed(4)} m; no automatic offset was applied.`
+      );
+    }
+  }
   if (runningGear && runningGear.animation && runningGear.animation.trackMeshSkinning) {
     const filesBySide = runningGear.track && runningGear.track.files;
     const bonesBySide = runningGear.animation.skinBones;
@@ -1085,9 +1188,46 @@ function validateVehicleVisual(modRoot) {
       errors.push(`Invalid vehicle EPLY: ${error.message}`);
     }
   }
+  const atlasUv = manifest.vehicleAtlasUv;
+  if (atlasUv) {
+    for (const mapping of atlasUv.mapped || []) {
+      const filePath = path.join(paths.entityDirectory, mapping.fileName);
+      if (!fs.existsSync(filePath)) continue;
+      try {
+        const parsed = parseEply(fs.readFileSync(filePath));
+        const rect = mapping.rect;
+        const epsilon = 1e-5;
+        if (parsed.vertices.some((vertex) => !Array.isArray(vertex.uv) || vertex.uv.some((value) => !Number.isFinite(value)))) {
+          errors.push(`Atlas UV contains non-finite coordinates in ${mapping.fileName}.`);
+        } else if (parsed.vertices.some((vertex) =>
+          vertex.uv[0] < rect.x - epsilon || vertex.uv[0] > rect.x + rect.width + epsilon ||
+          vertex.uv[1] < rect.y - epsilon || vertex.uv[1] > rect.y + rect.height + epsilon
+        )) {
+          errors.push(`Atlas UV escapes its logical ${mapping.zone} zone in ${mapping.fileName}.`);
+        }
+      } catch (error) {
+        errors.push(`Atlas UV validation failed for ${mapping.fileName}: ${error.message}`);
+      }
+    }
+  }
+  for (const instance of manifest.sprocketAccessories && manifest.sprocketAccessories.instances || []) {
+    const attachment = instance.surfaceAttachment;
+    if (!attachment || !Array.isArray(attachment.positionGem) || !Array.isArray(attachment.surfaceNormalGem)) {
+      errors.push(`Accessory ${instance.objectVuid} lacks a Sprocket surface attachment frame.`);
+      continue;
+    }
+    const normalLength = Math.hypot(...attachment.surfaceNormalGem.map(Number));
+    if (!Number.isFinite(normalLength) || Math.abs(normalLength - 1) > 1e-4) {
+      errors.push(`Accessory ${instance.objectVuid} has an invalid surface normal.`);
+    }
+    if (Number(attachment.parentVuid) !== Number(instance.parentVuid)) {
+      errors.push(`Accessory ${instance.objectVuid} is attached to the wrong parent frame.`);
+    }
+  }
   return {
     valid: errors.length === 0,
     errors,
+    warnings,
     entityId: manifest.entityId,
     manifest,
     paths,
@@ -1207,6 +1347,16 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       sprocketInstall: options.sprocketInstall,
       cacheDirectory: options.sprocketCacheDirectory
     })
+    : null;
+  const vehicleAtlasUv = sprocketTextures && sprocketTextures.atlas
+    ? applyVehicleAtlasUv(
+      paths,
+      sprocketTextures.atlas,
+      mesh,
+      riggedGeometry,
+      sprocketWeapons,
+      sprocketAccessories
+    )
     : null;
   const armorPolyhedra = riggedGeometry && !multiRigPlan
     ? buildSprocketArmorVolumes(vehicleIr, paths.entityDirectory, {
@@ -1349,6 +1499,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       references: sprocketAccessories.references
     } : null,
     sprocketTextures,
+    vehicleAtlasUv,
     limitations: sprocketRunningGear ? [
       'Wheel and track-link geometry comes from the Sprocket parts selected by the blueprint GUIDs.',
       'Track links are distributed automatically around the convex wheel envelope.',
@@ -1380,6 +1531,34 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   };
   fs.writeFileSync(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   const validation = validateVehicleVisual(paths.root);
+  const visualReport = {
+    schemaVersion: '1.0.0',
+    generatedAt: new Date().toISOString(),
+    vehicle: vehicleIr.identity.name,
+    sourcePath: vehicleIr.source.path,
+    problemsDetected: [...validation.errors, ...validation.warnings],
+    correctionsApplied: [
+      'Exact Sprocket track-side lateral placement retained without hull-width offset.',
+      'Placed 3D parts transformed with Unity Quaternion.Euler Z-X-Y surface frames.',
+      'Sprocket paint, condition, grime, roughness, metallic and normal data baked into one logical atlas.',
+      'Hull, turret, gun, accessories, fixed parts and emblems assigned separate editable atlas zones.'
+    ],
+    filesModified: [...new Set([
+      path.relative(paths.root, paths.mdlPath),
+      path.relative(paths.root, paths.materialPath),
+      ...(manifest.riggedVisual && manifest.riggedVisual.references || []),
+      ...(manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || []),
+      ...(manifest.sprocketWeapons && manifest.sprocketWeapons.references || []),
+      ...(manifest.sprocketAccessories && manifest.sprocketAccessories.references || []),
+      ...(manifest.sprocketTextures && manifest.sprocketTextures.references || [])
+    ])],
+    status: validation.valid ? 'valid' : 'invalid'
+  };
+  fs.writeFileSync(
+    path.join(paths.root, 's2g-visual-validation-report.json'),
+    `${JSON.stringify(visualReport, null, 2)}\n`,
+    'utf8'
+  );
   if (!validation.valid) {
     const error = new Error(`Generated vehicle visual is invalid: ${validation.errors.join(' ')}`);
     error.code = 'GOH_VISUAL_INVALID';

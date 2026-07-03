@@ -43,7 +43,8 @@ const {
 const {
   eulerDegreesToQuaternion,
   eulerDegreesToUnityQuaternion,
-  rotateVectorByQuaternion
+  rotateVectorByQuaternion,
+  applyWorldTransformUnityEuler
 } = require('../src/s2g/geometry/coordinate-system');
 const { triangulateFaces, vertexNormals, buildGltf } = require('../src/s2g/geometry/gltf-exporter');
 const { calculateWorldBounds } = require('../src/s2g/validation/geometry');
@@ -102,6 +103,10 @@ const {
   applyPaintJob,
   blendWithPaintMask
 } = require('../src/s2g/geometry/raster');
+const {
+  vehicleAtlasLayout,
+  remapMeshUvToAtlas
+} = require('../src/s2g/geometry/sprocket-textures');
 const {
   resolvePrimaryTurretRig,
   resolveWeaponRigPlan,
@@ -444,6 +449,32 @@ test('bakes Sprocket saturation tint condition and grime into editable paint', (
     { width: 2, height: 1, rgba: Buffer.from([0, 0, 0, 255, 0, 255, 0, 255]) }
   );
   assert.deepStrictEqual([...masked.rgba], [100, 100, 100, 255, 20, 40, 60, 255]);
+});
+
+test('assigns non-overlapping editable atlas zones to vehicle components', () => {
+  const atlas = vehicleAtlasLayout(3);
+  const zones = Object.values(atlas.zones);
+  for (let left = 0; left < zones.length; left += 1) {
+    for (let right = left + 1; right < zones.length; right += 1) {
+      const a = zones[left];
+      const b = zones[right];
+      const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+      const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      assert.ok(overlapX <= 0 || overlapY <= 0);
+    }
+  }
+  const mesh = {
+    vertices: [
+      { uv: [0, 0] },
+      { uv: [1, 1] },
+      { uv: [2.25, -0.25] }
+    ]
+  };
+  remapMeshUvToAtlas(mesh, atlas.zones.gun, 4096, atlas.paddingPixels);
+  for (const vertex of mesh.vertices) {
+    assert.ok(vertex.uv[0] >= atlas.zones.gun.x && vertex.uv[0] <= atlas.zones.gun.x + atlas.zones.gun.width);
+    assert.ok(vertex.uv[1] >= atlas.zones.gun.y && vertex.uv[1] <= atlas.zones.gun.y + atlas.zones.gun.height);
+  }
 });
 
 test('audits a Sprocket vehicle library for automatic-conversion blockers', () => {
@@ -1556,6 +1587,31 @@ test('places Sprocket accessory meshes through the vehicle scene transform', () 
   assert.deepStrictEqual(mirroredMesh.vertices[0].position, [60, 0, 40]);
 });
 
+test('uses Unity Euler order for decorations on inclined compound surfaces', () => {
+  const source = {
+    vertices: [
+      { position: [0, 0, 1], normal: [0, 0, 1], uv: [0, 0] },
+      { position: [1, 0, 1], normal: [0, 0, 1], uv: [1, 0] },
+      { position: [0, 1, 1], normal: [0, 0, 1], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const node = {
+    objectVuid: 55,
+    parentVuid: -1,
+    transform: { positionM: [0, 0, 0], rotationRaw: [35, 20, 15, 0], scale: [1, 1, 1] }
+  };
+  const nodes = new Map([[55, node]]);
+  const mesh = transformPlacedPartModelMesh(source, { transformChain: [] }, node, nodes, {
+    gemScale: 1,
+    role: 'body',
+    rig: {},
+    material: 'fixture.mtl'
+  });
+  const expected = sprocketToGem(applyWorldTransformUnityEuler([0, 0, 1], 55, nodes), 1);
+  mesh.vertices[0].position.forEach((value, axis) => assert.ok(Math.abs(value - expected[axis]) < 1e-12));
+});
+
 test('derives automatic wheel positions and track bounds from the Sprocket IR', () => {
   const runningGear = {
     trackSides: [
@@ -1610,6 +1666,11 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(lateral.trackCenterM - 0.731) < 1e-9);
   assert.strictEqual(lateral.outwardShiftM, 0);
   assert.strictEqual(lateral.exactSourcePlacement, true);
+  const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
+  assert.ok(Math.abs(wideHull.trackCenterM - 0.731) < 1e-9);
+  assert.strictEqual(wideHull.outwardShiftM, 0);
+  assert.strictEqual(wideHull.exactSourcePlacement, true);
+  assert.strictEqual(wideHull.possibleHullIntersection, true);
 });
 
 test('writes generated cannon faces with GEM clockwise exterior winding', () => {

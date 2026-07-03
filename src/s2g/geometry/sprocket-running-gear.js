@@ -372,25 +372,26 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02) {
   const measuredHullHalfWidthM = Number.isFinite(Number(hullHalfWidthM))
     ? Number(hullHalfWidthM)
     : Number(ir.physical.dimensionsM.width) / 2;
-  // Sprocket's track-side transform is authoritative. Expanding the track
-  // centre to clear the widest rendered hull plate moves tracks away from
-  // authored suspension arms/fenders and is especially wrong on wide hulls.
   const minimumOutsideCenterM = measuredHullHalfWidthM + beltHalfWidthM + Number(clearanceM);
-  // The side transform is the suspension datum, not always the belt centre.
-  // Keep the belt under the authored fender by aligning its outer edge with
-  // the widest Sprocket hull plate. This is the midpoint between the previous
-  // fully-inset and fully-outside placements on wide vehicles.
-  const fenderAlignedCenterM = measuredHullHalfWidthM - beltHalfWidthM;
-  const trackCenterM = Math.max(sourceTrackCenterM, fenderAlignedCenterM);
+  // The Sprocket side transform is the authoritative suspension/track datum.
+  // Never widen or narrow it from rendered hull bounds: sloped armor, skirts
+  // and fenders legitimately overlap that envelope and previously caused the
+  // exported tracks and wheels to drift away from their authored position.
+  const trackCenterM = sourceTrackCenterM;
+  const innerEdgeM = trackCenterM - beltHalfWidthM;
+  const hullOverlapM = Math.max(0, measuredHullHalfWidthM - innerEdgeM);
   return {
     sourceTrackCenterM,
     hullHalfWidthM: measuredHullHalfWidthM,
     beltHalfWidthM,
     clearanceM: Number(clearanceM),
     trackCenterM,
-    outwardShiftM: trackCenterM - sourceTrackCenterM,
-    exactSourcePlacement: Math.abs(trackCenterM - sourceTrackCenterM) < 1e-9,
-    placementMethod: 'Sprocket suspension datum with belt outer edge aligned to hull/fender bound',
+    outwardShiftM: 0,
+    exactSourcePlacement: true,
+    placementMethod: 'exact Sprocket track-side transform; hull bounds are diagnostic only',
+    innerEdgeM,
+    hullOverlapM,
+    possibleHullIntersection: hullOverlapM > Number(clearanceM),
     suggestedOutsideCenterM: minimumOutsideCenterM
   };
 }

@@ -293,9 +293,12 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
   const gemScale = Number(options.gemScale);
   const role = options.role;
   const rig = options.rig;
-  const worldTransform = options.unityEuler === true
-    ? applyWorldTransformUnityEuler
-    : applyWorldTransform;
+  // Sprocket runs in Unity: placed parts use Quaternion.Euler's Z-X-Y order.
+  // Applying the legacy XYZ order only happened to work on flat surfaces and
+  // rotates decorations incorrectly when two or more Euler axes are non-zero.
+  const worldTransform = options.unityEuler === false
+    ? applyWorldTransform
+    : applyWorldTransformUnityEuler;
   const objectOrigin = worldTransform([0, 0, 0], node.objectVuid, nodesById);
   const flipPlacedModelX = Boolean(
     model.flipping &&
@@ -381,16 +384,20 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     const role = binding.role;
     const fuelTank = (part.components || []).find((component) => component.type === 'fuelTank');
     const secondaryWeapon = secondaryWeaponPartProfile(part, role);
-    const unityEuler = Boolean(
-      fuelTank &&
-      Number(fuelTank.info && fuelTank.info.shape) === 1 &&
-      part.transform && part.transform.placementMode === 'forwardFaceNormal'
-    );
+    const unityEuler = true;
     const targetMeshes = category === 'internal' ? internalMeshesByRole : meshesByRole;
     if (!targetMeshes[role]) targetMeshes[role] = [];
     const convertedModels = [];
     const convertedMeshes = [];
     const dynamicTarget = dynamicPartTargetSize(node, part, gemScale);
+    const surfaceAnchor = placedPartAnchor(
+      node,
+      nodesById,
+      role,
+      binding.rig,
+      gemScale,
+      unityEuler
+    );
     const dynamicAnchor = dynamicTarget
       ? placedPartAnchor(node, nodesById, role, binding.rig, gemScale, unityEuler)
       : null;
@@ -483,6 +490,14 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       partTags: Array.isArray(part.tags) ? [...part.tags] : [],
       category,
       role,
+      surfaceAttachment: {
+        method: 'exact Sprocket Unity world transform and local surface frame',
+        rotationConvention: 'Unity Quaternion.Euler Z-X-Y',
+        parentVuid: node.parentVuid,
+        worldPositionM: surfaceAnchor.worldPositionM,
+        positionGem: surfaceAnchor.positionGem,
+        surfaceNormalGem: surfaceAnchor.forwardGem
+      },
       secondaryWeapon: secondaryWeapon ? { ...secondaryWeapon, ...weaponAnchor } : null,
       fuelTank: fuelTank ? {
         shape: Number(fuelTank.info && fuelTank.info.shape),
