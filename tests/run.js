@@ -10,7 +10,14 @@ const { convertV2, orthogonalRackCapacity } = require('../src/s2g/sprocket/adapt
 const { validateSourceDocument } = require('../src/s2g/validation/source');
 const { summarizeMesh } = require('../src/s2g/sprocket/geometry');
 const { PakArchive } = require('../src/s2g/goh/pak-reader');
-const { parseSdl, groups, groupName, namedArguments } = require('../src/s2g/goh/sdl-parser');
+const {
+  parseSdl,
+  groups,
+  groupName,
+  namedArguments,
+  unsafeSdlNumbers,
+  normalizeSdlNumbers
+} = require('../src/s2g/goh/sdl-parser');
 const { parseGunDefinition } = require('../src/s2g/goh/reference-index');
 const { matchGun } = require('../src/s2g/balance/gun-matcher');
 const { vehicleBlueprintFiles, auditLibrary, markdownAudit } = require('../src/s2g/audit/library-audit');
@@ -48,7 +55,7 @@ const {
   volumeConnectedComponents,
   sideFromNormal
 } = require('../src/s2g/goh/volume');
-const { buildFacePrism } = require('../src/s2g/geometry/sprocket-armor-volumes');
+const { buildFacePrism, mergePlateMeshes, meshBounds } = require('../src/s2g/geometry/sprocket-armor-volumes');
 const { generateMeshSpike, validateMeshSpike } = require('../src/s2g/goh/mesh-spike');
 const { sprocketToGem, buildGemVehicleMesh } = require('../src/s2g/geometry/gem-mesh');
 const { decodeLz4Block } = require('../src/s2g/sprocket/unityfs');
@@ -110,6 +117,7 @@ const {
   accessoryExportCategory,
   isExternalAccessoryNode,
   transformPlacedPartModelMesh,
+  dynamicPartTargetSize,
   secondaryWeaponPartProfile
 } = require('../src/s2g/geometry/sprocket-accessories');
 const {
@@ -153,7 +161,8 @@ const {
   cannonWeaponDefinition,
   assignCannonCrew,
   linkCannonsByTurret,
-  cannonControllerDefinition
+  cannonControllerDefinition,
+  destroyedVariantDefinition
 } = require('../src/s2g/goh/playable-vehicle');
 
 const root = path.resolve(__dirname, '..');
@@ -262,6 +271,12 @@ test('extracts normalized vehicle data', () => {
   assert.strictEqual(ir.scene.nodes.length, 9);
   assert.strictEqual(ir.structures[0].mesh.vertices.length, 4);
   assert.deepStrictEqual(ir.structures[0].mesh.faces[0].indices, [0, 1, 2, 3]);
+  const ringNode = ir.scene.nodes.find((node) => node.objectVuid === 10);
+  const cannonNode = ir.scene.nodes.find((node) => node.objectVuid === 15);
+  assert.strictEqual(ringNode.dynamicGeometry.turretRing.diameterM, 1.6);
+  assert.strictEqual(ringNode.dynamicGeometry.turretRing.heightM, 0.03);
+  assert.strictEqual(cannonNode.dynamicGeometry.cannonBreech.breechLengthM, 0.4);
+  assert.strictEqual(cannonNode.dynamicGeometry.cannonBreech.caliberM, 0.075);
   assert.strictEqual(ir.weapons.length, 1);
   assert.strictEqual(ir.weapons[0].caliberMm, 75);
   assert.strictEqual(ir.weapons[0].barrelLengthMm, 3000);
@@ -905,6 +920,16 @@ test('parses GoH SDL named arguments', () => {
   assert.deepStrictEqual(namedArguments(velocity), { ap: 740, he: 570 });
 });
 
+test('normalizes scientific notation rejected by the GEM SDL runtime', () => {
+  const source = '{matrix34 1e-7 -2.5E+2 3}';
+  assert.deepStrictEqual(unsafeSdlNumbers(source), ['1e-7', '-2.5E+2']);
+  const normalized = normalizeSdlNumbers(source);
+  assert.strictEqual(normalized, '{matrix34 0.0000001 -250 3}');
+  assert.deepStrictEqual(unsafeSdlNumbers(normalized), []);
+  assert.throws(() => normalizeSdlNumbers('{Position NaN 0 0}'), /Non-finite SDL number/);
+  parseSdl(normalized);
+});
+
 test('parses and matches a GoH gun definition', () => {
   const raw = '; L/40 tank gun\n{from "pattern gun" {filling "fixture_75"} {calibre 75} ("reload time" seconds(7)) ("velocity m/s" ap(620) he(600)) ("penetration_medium" shell(ap) range(190) a(100) b(90) c(80) d(70) e(60))}';
   const gun = parseGunDefinition('set/stuff/gun/75mm_fixture', raw);
@@ -1137,6 +1162,33 @@ test('extrudes a Sprocket armor face into a closed plate prism', () => {
   assert.strictEqual(parsed.indexCount / 3, 12);
   assert.strictEqual(volumeEdgeTopology(parsed.indices).closed, true);
   assert.strictEqual(volumeConnectedComponents(parsed.indices), 1);
+});
+
+test('detects disconnected merged prisms and derives one convex runtime bounds volume', () => {
+  const first = buildFacePrism(
+    [[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1]],
+    [0, 1, 0],
+    0.5
+  );
+  const second = buildFacePrism(
+    [[2, 0, -1], [4, 0, -1], [4, 0, 1], [2, 0, 1]],
+    [0, 1, 0],
+    0.5
+  );
+  const merged = mergePlateMeshes([{ mesh: first }, { mesh: second }]);
+  const parsed = parseVolume(encodeVolume(merged));
+  assert.strictEqual(volumeEdgeTopology(parsed.indices).closed, true);
+  assert.strictEqual(volumeConnectedComponents(parsed.indices), 2);
+  assert.deepStrictEqual(meshBounds(merged), {
+    min: [-1, -0.5, -1],
+    max: [4, 0, 1],
+    size: [5, 0.5, 2]
+  });
+  const wreck = destroyedVariantDefinition('fixture', '/fixture.mdl', 'xx', [
+    { name: 'body_s2g', meanThicknessMm: 22.5 }
+  ]);
+  assert.ok(wreck.includes('{thickness 22.500}'));
+  assert.ok(!wreck.includes('NaN'));
 });
 
 test('derives the GEM scale from Sprocket and GoH human bounds', () => {
@@ -1436,6 +1488,19 @@ test('classifies placed Sprocket accessories by rig ancestry', () => {
   assert.strictEqual(accessoryExportCategory({ componentKeys: ['fuelTank', 'model'] }), 'internal');
   assert.strictEqual(accessoryExportCategory({ componentKeys: ['wheelMount', 'model'] }), 'already_converted_or_unrendered');
   assert.strictEqual(accessoryExportCategory({ componentKeys: ['model'] }), 'external');
+});
+
+test('derives exact dynamic turret-ring and cannon-breech dimensions', () => {
+  const ring = dynamicPartTargetSize({
+    dynamicGeometry: { turretRing: { diameterM: 1.6, heightM: 0.03, thicknessM: 0.02 } }
+  }, { components: [] }, 25);
+  assert.deepStrictEqual(ring.sizeGem, [40, 40, 0.75]);
+  const breech = dynamicPartTargetSize({
+    dynamicGeometry: { cannonBreech: { breechLengthM: 0.4, caliberM: 0.075 } }
+  }, {
+    components: [{ type: 'cannonBreech', info: { dimensions: [1.15, 0.5, 1.65] } }]
+  }, 25);
+  assert.deepStrictEqual(breech.sizeGem, [16.5, 11.5, 5]);
 });
 
 test('places Sprocket accessory meshes through the vehicle scene transform', () => {
@@ -1882,6 +1947,8 @@ test('generates a statically valid native playable bridge', () => {
   assert.strictEqual(validated.manifest.visual.runningGearSuspension.groupCount, 2);
   assert.strictEqual(validated.manifest.weapon.primaryAmmunition.totalRounds, 36);
   const definition = fs.readFileSync(validated.paths.defPath, 'utf8');
+  assert.ok(definition.includes('{extension "fixture_native_visual.mdl"}'));
+  assert.ok(fs.existsSync(path.join(validated.paths.entityDirectory, 'fixture_native_visual.mdl')));
   assert.ok(definition.includes('{weapon "75mm_m3" filling "bulletusa_75x350 ap" 1}'));
   assert.ok(definition.includes('{item "bulletusa_75x350 ap" 36}'));
   const extension = fs.readFileSync(validated.paths.extPath, 'utf8');
@@ -1890,7 +1957,7 @@ test('generates a statically valid native playable bridge', () => {
   assert.ok(extension.includes('{component "mantlet"}'));
   for (const variant of validated.paths.destroyedVariants) {
     assert.ok(fs.existsSync(variant.defPath));
-    assert.ok(fs.readFileSync(variant.defPath, 'utf8').includes('/entity/-vehicle/s2g/development/fixture_native_visual/fixture_native_visual.mdl'));
+    assert.ok(fs.readFileSync(variant.defPath, 'utf8').includes(`../../${validated.paths.entityId}/fixture_native_visual.mdl`));
   }
   const destroyed = validated.paths.destroyedVariants.find((variant) => variant.suffix === 'xx');
   assert.ok(fs.readFileSync(destroyed.defPath, 'utf8').includes('/properties/vehicle_xx.ext'));

@@ -15,8 +15,11 @@ node src/s2g/cli.js generate-playable `
 node src/s2g/cli.js validate-playable "out\mods\sprocket_to_goh"
 ```
 
-L'entité générée est `s2g_av_3_f_1939_native_playable`. Elle référence le
-modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative24rg` par le VFS du mod.
+L'entité générée est `s2g_av_3_f_1939_native_playable`. Le modèle
+`s2g_av_3_f_1939_visual_scale25_sprocketnative24rg.mdl` et toutes ses
+dépendances sont copiés dans le même dossier que son `.def`. L'extension utilise
+donc un nom local, comme les véhicules natifs GoH, sans dépendre de la résolution
+d'un chemin VFS absolu.
 
 ## Éléments raccordés
 
@@ -47,7 +50,7 @@ modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative24rg` par le VFS du mod.
 - limites d'élévation `-13° / +21,3°` ;
 - points d'entrée `emit0` à `emit3` ;
 - point de visée `foresight1` à l'extrémité exacte du canon ;
-- volumes `ram`, `body_s2g_*`, `turret_s2g_*`, `mantlet_s2g_*`, `trackleft`,
+- volumes `ram`, `body_s2g`, `turret_s2g`, `mantlet_s2g`, `trackleft`,
   `trackright`, `barrel1` et `breech`.
 - quatre bogies de suspension par côté selon `perGroup=2`, course verticale
   `±49,81 mm` calculée depuis le bras `50 mm` et l'angle cible `-5°` Sprocket ;
@@ -57,18 +60,16 @@ modèle `s2g_av_3_f_1939_visual_scale25_sprocketnative24rg` par le VFS du mod.
 - huit sous-meshes internes Sprocket : direction, trois réservoirs, anneau de
   tourelle, mécanisme de pointage, tourillons et culasse ;
 
-Le blindage utilise 351 polyèdres EVLM fermés issus des 351 faces Sprocket. Une
-face devient un solide convexe indépendant afin que GoH puisse tester sa
-collision. Le fichier `.ext` applique directement les
-valeurs obtenues, de `5` à `80 mm` sur l'AV-3.
+Le blindage conserve un prisme fermé par face Sprocket, mais les prismes sont
+stockés ensemble par composant natif. Le runtime charge donc au maximum trois
+EVLM de blindage au lieu de centaines de petits fichiers. Le fichier `.ext`
+applique les statistiques directionnelles calculées depuis les plaques source.
 
 Les préfixes `body`, `turret` et `mantlet` ne sont pas décoratifs : le système
 `basic_armor` de GoH les utilise pour router chaque impact vers le composant de
 durabilité correspondant. Une pénétration peut ainsi neutraliser la tourelle ou
 le mantelet indépendamment de la caisse et atteindre l'équipage.
-Le `.ext` affecte explicitement chaque volume à ce composant, y compris lorsque
-son nom dépasse les séries vanilla limitées à `body1…body20` ou
-`turret1…turret12`.
+Le `.ext` affecte explicitement chaque volume fusionné à ce composant.
 Le moteur, la transmission, deux casiers à munitions et trois réservoirs sont
 également des composants physiques. Le panneau de dégâts réutilise les 17
 éléments d'interface du Sherman M4A2 75 early sous les cinq identifiants

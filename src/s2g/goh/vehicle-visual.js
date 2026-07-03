@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseSdl } = require('./sdl-parser');
+const { parseSdl, normalizeSdlNumbers, unsafeSdlNumbers } = require('./sdl-parser');
 const { encodeEply, parseEply } = require('./eply');
 const {
   encodeVolume,
@@ -78,25 +78,9 @@ function visualPaths(modRoot, entityId) {
   };
 }
 
-function visualDefinition(entityId, rig = null, rigPlan = null) {
-  const controllers = rigPlan && rigPlan.profile === 'MULTI_TURRET'
-    ? `
-${rigPlan.turrets.flatMap((turret) => [
-    `  {bone "${turret.bone}"\n    {limits ${turret.traverseDeg.min} ${turret.traverseDeg.max}}\n    {speed2 24}\n  }`,
-    ...turret.guns.map((gun) => `  {bone "${gun.bone}"\n    {limits ${gun.elevationDeg.min} ${gun.elevationDeg.max}}\n    {speed2 5}\n  }`)
-  ]).join('\n')}`
-    : rig ? `
-  {bone "gun_rot"
-    {limits ${rig.elevationDeg.min} ${rig.elevationDeg.max}}
-    {speed2 5}
-  }
-  {bone "turret"
-    {limits ${rig.traverseDeg.min} ${rig.traverseDeg.max}}
-    {speed2 24}
-  }` : '';
+function visualDefinition(entityId) {
   return `{game_entity
   {extension "${entityId}.mdl"}
-${controllers}
 }
 `;
 }
@@ -107,10 +91,7 @@ function visualModel(additionalBones = '', hullLiftGem = 0, riggedHull = '', vol
     : '';
   const lift = Number(hullLiftGem) || 0;
   const hullVisual = riggedHull
-    ? `    {bone "s2g_hull_visual"
-      {Position 0 0 ${lift}}
-${riggedHull.split(/\r?\n/).map((line) => `      ${line}`).join('\n')}
-    }`
+    ? riggedHull.split(/\r?\n/).map((line) => `    ${line}`).join('\n')
     : lift > 0
     ? `    {bone "s2g_hull_visual"
       {Position 0 0 ${lift}}
@@ -119,13 +100,13 @@ ${riggedHull.split(/\r?\n/).map((line) => `      ${line}`).join('\n')}
     : '    {VolumeView "body.ply"}';
   return `{skeleton
   {bone "basis"
-  {bone "body"
-    {parameters "id=body;"}
     {orientation
       1  0  0
       0 -1  0
       0  0  1
     }
+  {bone "body"
+    {parameters "id=body;"}
 ${hullVisual}
 ${extra}  }
   }
@@ -219,7 +200,8 @@ function riggedVolumeFragment(
   const gunMount = parts.get('gun_mount');
   if (armorPolyhedra && Array.isArray(armorPolyhedra.volumes) && armorPolyhedra.volumes.length) {
     for (const volume of armorPolyhedra.volumes) {
-      definitions.push(polyhedronVolume(volume.name, volume.bone, volume.fileName));
+      if (volume.shape === 'box') definitions.push(boxVolume(volume.name, volume.bone, volume.bounds));
+      else definitions.push(polyhedronVolume(volume.name, volume.bone, volume.fileName));
       volumes.push({ ...volume });
     }
   } else {
@@ -532,7 +514,7 @@ function crossProduct(left, right) {
   ];
 }
 
-function secondaryWeaponForesightFragment(sprocketAccessories, role) {
+function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOffset = [0, 0, 0]) {
   const instances = sprocketAccessories && sprocketAccessories.profile &&
     sprocketAccessories.profile.instances || [];
   return instances
@@ -548,6 +530,9 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role) {
             return [forward, right, normalizedDirection(crossProduct(forward, right))];
           })();
       const muzzleDistance = Math.max(0.1, Math.hypot(...(weapon.muzzlePositionLocalGem || [1, 0, 0])));
+      const position = weapon.positionGem.map((value, axis) =>
+        Number(value) + Number(positionOffset[axis] || 0)
+      );
       return [
         `{bone revolute "${weapon.yawBone}"`,
         `  {limits ${weapon.yawLimitsDeg.join(' ')}}`,
@@ -556,7 +541,7 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role) {
         `    ${basis[0].join(' ')}`,
         `    ${basis[1].join(' ')}`,
         `    ${basis[2].join(' ')}`,
-        `    ${weapon.positionGem.join(' ')}`,
+        `    ${position.join(' ')}`,
         '  }',
         `  {bone revolute "${weapon.pitchBone}"`,
         `    {limits ${weapon.pitchLimitsDeg.join(' ')}}`,
@@ -591,7 +576,14 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role) {
     .join('\n');
 }
 
-function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccessories = null, sprocketTextures = null) {
+function riggedHullFragment(
+  rig,
+  riggedGeometry,
+  sprocketWeapons,
+  sprocketAccessories = null,
+  sprocketTextures = null,
+  hullLiftGem = 0
+) {
   if (!rig || !riggedGeometry) return '';
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
   const hull = parts.get('hull');
@@ -640,7 +632,8 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
   const turretInternals = sprocketAccessories && sprocketAccessories.internalAssets.turret
     ? `  {VolumeView "${sprocketAccessories.internalAssets.turret.fileName}"}`
     : null;
-  const bodySecondaryWeapons = secondaryWeaponForesightFragment(sprocketAccessories, 'body');
+  const lift = Number(hullLiftGem) || 0;
+  const bodySecondaryWeapons = secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]);
   const turretSecondaryWeapons = secondaryWeaponForesightFragment(sprocketAccessories, 'turret');
   const bodyDecals = (sprocketTextures && sprocketTextures.instances || [])
     .filter((instance) => instance.role === 'body')
@@ -650,23 +643,28 @@ function riggedHullFragment(rig, riggedGeometry, sprocketWeapons, sprocketAccess
     .map((instance) => `  {VolumeView "${instance.fileName}"}`).join('\n');
   const gunPosition = rig.gunPositionInTurretGem;
   const turretView = turret ? `  {VolumeView "${turret.fileName}"}` : null;
+  const turretPosition = [...rig.turretPivotGem];
+  turretPosition[2] = Number(turretPosition[2]) + lift;
   return [
-    `{VolumeView "${hull.fileName}"}`,
-    bodyAccessories,
-    bodyInternals,
+    '{bone "s2g_hull_visual"',
+    `  {Position 0 0 ${lift}}`,
+    `  {VolumeView "${hull.fileName}"}`,
+    bodyAccessories && `  ${bodyAccessories}`,
+    bodyInternals && `  ${bodyInternals}`,
+    bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
+    '}',
     bodySecondaryWeapons,
-    bodyDecals,
     '{bone revolute "turret"',
     '  {parameters "id=turret;"}',
     '  {speed 0.007}',
-    `  {Position ${rig.turretPivotGem.join(' ')}}`,
+    `  {Position ${turretPosition.join(' ')}}`,
     turretView,
     turretAccessories,
     turretInternals,
     turretSecondaryWeapons,
     turretDecals,
     '  {bone revolute "gun_rot"',
-    '    {parameters "id=mantlet;"}',
+    '    {parameters "id=gun;"}',
     `    {limits ${rig.elevationDeg.min} ${rig.elevationDeg.max}}`,
     '    {speed 0.008}',
     '    {matrix34',
@@ -686,7 +684,8 @@ function multiRiggedHullFragment(
   riggedGeometry,
   sprocketWeapons,
   sprocketAccessories = null,
-  sprocketTextures = null
+  sprocketTextures = null,
+  hullLiftGem = 0
 ) {
   if (!rigPlan || !riggedGeometry || !sprocketWeapons) return '';
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
@@ -697,6 +696,7 @@ function multiRiggedHullFragment(
   const bodyDecals = (sprocketTextures && sprocketTextures.instances || [])
     .filter((instance) => instance.role === 'body')
     .map((instance) => `{VolumeView "${instance.fileName}"}`).join('\n');
+  const lift = Number(hullLiftGem) || 0;
   const turretBlocks = rigPlan.turrets.map((turret) => {
     const turretPart = parts.get(`turret_${turret.index}`);
     const turretRole = `turret_${turret.index}`;
@@ -734,7 +734,11 @@ function multiRiggedHullFragment(
       `  {parameters "id=${turret.bone};"}`,
       `  {limits ${turret.traverseDeg.min} ${turret.traverseDeg.max}}`,
       '  {speed 0.007}',
-      `  {Position ${turret.pivotGem.join(' ')}}`,
+      `  {Position ${[
+        Number(turret.pivotGem[0]),
+        Number(turret.pivotGem[1]),
+        Number(turret.pivotGem[2]) + lift
+      ].join(' ')}}`,
       turretPart ? `  {VolumeView "${turretPart.fileName}"}` : null,
       sprocketAccessories && sprocketAccessories.assets[turretRole]
         ? `  {VolumeView "${sprocketAccessories.assets[turretRole].fileName}"}` : null,
@@ -746,13 +750,16 @@ function multiRiggedHullFragment(
     ].filter(Boolean).join('\n');
   }).join('\n');
   return [
-    `{VolumeView "${hull.fileName}"}`,
+    '{bone "s2g_hull_visual"',
+    `  {Position 0 0 ${lift}}`,
+    `  {VolumeView "${hull.fileName}"}`,
     sprocketAccessories && sprocketAccessories.assets.body
-      ? `{VolumeView "${sprocketAccessories.assets.body.fileName}"}` : null,
+      ? `  {VolumeView "${sprocketAccessories.assets.body.fileName}"}` : null,
     sprocketAccessories && sprocketAccessories.internalAssets.body
-      ? `{VolumeView "${sprocketAccessories.internalAssets.body.fileName}"}` : null,
-    secondaryWeaponForesightFragment(sprocketAccessories, 'body'),
-    bodyDecals,
+      ? `  {VolumeView "${sprocketAccessories.internalAssets.body.fileName}"}` : null,
+    bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
+    '}',
+    secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]),
     turretBlocks
   ].filter(Boolean).join('\n');
 }
@@ -803,13 +810,58 @@ function validateVehicleVisual(modRoot) {
   }
   for (const filePath of [paths.defPath, paths.mdlPath, paths.materialPath, ...referencedPaths.filter((filePath) => filePath.endsWith('.mtl'))]) {
     if (!fs.existsSync(filePath)) continue;
+    const source = fs.readFileSync(filePath, 'utf8');
+    const unsafeNumbers = unsafeSdlNumbers(source);
+    if (unsafeNumbers.length) {
+      errors.push(`GEM-unsafe numeric notation in ${filePath}: ${unsafeNumbers.join(', ')}`);
+    }
     try {
-      parseSdl(fs.readFileSync(filePath, 'utf8'));
+      parseSdl(source);
     } catch (error) {
       errors.push(`Invalid SDL in ${filePath}: ${error.message}`);
     }
   }
   const modelSource = fs.existsSync(paths.mdlPath) ? fs.readFileSync(paths.mdlPath, 'utf8') : '';
+  if (modelSource) {
+    try {
+      const parsedModel = parseSdl(modelSource);
+      const groupName = (node) => node && node.children && node.children[0] && node.children[0].value;
+      const boneName = (node) => node && node.children &&
+        node.children.slice(1).find((item) => item.kind === 'string')?.value;
+      const directBone = (node, name) => (node && node.children || []).find((child) =>
+        child.children && groupName(child) === 'bone' && boneName(child) === name
+      );
+      const skeleton = (parsedModel.children || []).find((node) => groupName(node) === 'skeleton');
+      const names = [];
+      const collectBoneNames = (node) => {
+        for (const child of node && node.children || []) {
+          if (!child.children) continue;
+          if (groupName(child) === 'bone') {
+            const nameNode = child.children.slice(1).find((item) => item.kind === 'string');
+            if (nameNode) names.push(nameNode.value);
+          }
+          collectBoneNames(child);
+        }
+      };
+      collectBoneNames(skeleton);
+      const duplicateNames = [...new Set(names.filter((name, index) => names.indexOf(name) !== index))];
+      if (duplicateNames.length) {
+        errors.push(`Visual skeleton contains duplicate bone names: ${duplicateNames.join(', ')}.`);
+      }
+      const basis = directBone(skeleton, 'basis');
+      const body = directBone(basis, 'body');
+      const turret = directBone(body, 'turret');
+      const gunRot = directBone(turret, 'gun_rot');
+      if (modelSource.includes('{bone revolute "turret"') && !turret) {
+        errors.push('Gameplay turret bone must be a direct child of body, as in native GoH vehicle rigs.');
+      }
+      if (modelSource.includes('{bone revolute "gun_rot"') && !gunRot) {
+        errors.push('Gameplay gun_rot bone must be a direct child of turret, as in native GoH vehicle rigs.');
+      }
+    } catch (_error) {
+      // The SDL validation above already reports the parser error with its file path.
+    }
+  }
   for (const muzzle of manifest.sprocketWeapons && manifest.sprocketWeapons.muzzles || []) {
     if (!muzzle.foresightBone || !Array.isArray(muzzle.positionGem) ||
       !modelSource.includes(`{bone "${muzzle.foresightBone}"`)) {
@@ -933,8 +985,9 @@ function validateVehicleVisual(modRoot) {
         errors.push(`Armor polyhedron is not closed in ${volume.fileName}: ${JSON.stringify(topology)}.`);
       }
       const connectedComponentCount = volumeConnectedComponents(parsed.indices);
-      if (connectedComponentCount !== 1) {
-        errors.push(`Armor polyhedron must contain one connected collision solid in ${volume.fileName}, found ${connectedComponentCount}.`);
+      const expectedComponents = Number(volume.connectedComponentCount || 1);
+      if (connectedComponentCount !== expectedComponents) {
+        errors.push(`Armor polyhedron component count differs in ${volume.fileName}: expected ${expectedComponents}, found ${connectedComponentCount}.`);
       }
       if (!modelSource.includes(`{polyhedron "${volume.fileName}"}`)) {
         errors.push(`Armor polyhedron is not attached to the visual model: ${volume.fileName}.`);
@@ -1193,15 +1246,30 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     crewEntries && crewEntries.fragment,
     damageEffects && damageEffects.fragment
   ].filter(Boolean).join('\n');
-  fs.writeFileSync(paths.defPath, visualDefinition(entityId, primaryRig, multiRigPlan), 'utf8');
-  fs.writeFileSync(paths.mdlPath, visualModel(
+  fs.writeFileSync(paths.defPath, normalizeSdlNumbers(visualDefinition(entityId, primaryRig, multiRigPlan)), 'utf8');
+  const hullLiftGem = runningGear ? runningGear.hullLiftGem : 0;
+  fs.writeFileSync(paths.mdlPath, normalizeSdlNumbers(visualModel(
     additionalBones,
-    runningGear ? runningGear.hullLiftGem : 0,
+    hullLiftGem,
     multiRigPlan
-      ? multiRiggedHullFragment(multiRigPlan, riggedGeometry, sprocketWeapons, sprocketAccessories, sprocketTextures)
-      : riggedHullFragment(primaryRig, riggedGeometry, sprocketWeapons, sprocketAccessories, sprocketTextures),
+      ? multiRiggedHullFragment(
+        multiRigPlan,
+        riggedGeometry,
+        sprocketWeapons,
+        sprocketAccessories,
+        sprocketTextures,
+        hullLiftGem
+      )
+      : riggedHullFragment(
+        primaryRig,
+        riggedGeometry,
+        sprocketWeapons,
+        sprocketAccessories,
+        sprocketTextures,
+        hullLiftGem
+      ),
     physicalVolumes.fragment
-  ), 'utf8');
+  )), 'utf8');
   if (riggedGeometry) {
     for (const part of riggedGeometry.parts) {
       fs.writeFileSync(path.join(paths.entityDirectory, part.fileName), encodeEply(part.mesh));

@@ -176,13 +176,15 @@ sont convertis dans le même repère local. La reconstruction de la pose statiqu
 mesh combiné de moins de `0,000004` unité GEM, uniquement à cause du stockage
 float32 des EPLY.
 
-Les volumes blindés ne sont plus des boîtes englobantes. Chaque face Sprocket
-est extrudée vers l'intérieur selon son épaisseur physique. L'AV-3 produit 351
-EVLM fermés et indépendants pour 351 faces, de `5` à `80 mm`, sans face ignorée. Le validateur refuse
-toute arête ouverte ou non-manifold avant installation.
-Les noms des volumes commencent par `body`, `turret` ou `mantlet` et chaque
-volume est attaché à l'os destructible homonyme afin d'activer le routage des
-dégâts natif de GoH.
+Chaque face Sprocket est extrudée vers l'intérieur selon son épaisseur physique
+pour calculer les limites locales de son composant. Le runtime charge ensuite au
+plus trois boîtes convexes natives, `body_s2g`, `turret_s2g` et `mantlet_s2g`, au
+lieu d'un fichier par plaque. Cette représentation évite les EVLM disjoints que
+GEM refuse lors du chargement du squelette. Le validateur contrôle également que
+chaque nom d'os du squelette est unique. Chaque volume est attaché à l'os
+destructible homonyme afin d'activer le
+routage des dégâts natif de GoH. Le `.ext` conserve les statistiques
+directionnelles Sprocket avant, arrière, flanc, toit et plancher.
 Le squelette possède aussi la racine native `basis` et les ancrages de feu,
 fumée, échappement et traces dérivés des limites du véhicule et de la position
 du moteur Sprocket.

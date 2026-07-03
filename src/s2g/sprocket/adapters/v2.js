@@ -68,6 +68,26 @@ const SCENE_TAGS = [
 
 function extractScene(document) {
   const metadataKeys = new Set(['guid', 'vuid', 'pvuid', 'flags', 'transform']);
+  const blueprintsById = new Map((document.blueprints || []).map((entry) => [asInteger(entry.id), entry]));
+  const dynamicGeometry = (object) => {
+    const ring = dataOf(blueprintsById.get(asInteger(object.ringBlueprintVuid)));
+    const cannon = dataOf(blueprintsById.get(asInteger(object.cannonBlueprintVuid)));
+    const result = {};
+    if (Object.prototype.hasOwnProperty.call(object, 'turretRing')) {
+      result.turretRing = {
+        diameterM: mmToM(ring.ringDiameter),
+        heightM: mmToM(ring.ringHeight),
+        thicknessM: mmToM(ring.ringThickness)
+      };
+    }
+    if (Object.prototype.hasOwnProperty.call(object, 'cannon')) {
+      result.cannonBreech = {
+        breechLengthM: mmToM(cannon.breechLength),
+        caliberM: mmToM(cannon.caliber)
+      };
+    }
+    return Object.keys(result).length ? result : null;
+  };
   return {
     coordinateSystem: {
       unit: 'meter',
@@ -83,6 +103,7 @@ function extractScene(document) {
         Object.prototype.hasOwnProperty.call(object, tag)
       ),
       componentKeys: Object.keys(object).filter((key) => !metadataKeys.has(key)),
+      dynamicGeometry: dynamicGeometry(object),
       transform: normalizeTransform(object.transform)
     }))
   };

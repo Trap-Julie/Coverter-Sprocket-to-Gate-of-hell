@@ -9,6 +9,44 @@ class SdlParseError extends Error {
   }
 }
 
+const SCIENTIFIC_NUMBER = /(^|[^A-Za-z0-9_.])([-+]?(?:\d+\.?\d*|\.\d+)[eE][-+]?\d+)(?=$|[^A-Za-z0-9_.])/gm;
+const NON_FINITE_NUMBER = /(^|[^A-Za-z0-9_.])(?:NaN|[-+]?Infinity)(?=$|[^A-Za-z0-9_.])/gm;
+
+function formatSdlNumber(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) throw new TypeError(`Non-finite SDL number: ${value}`);
+  if (Object.is(number, -0)) return '0';
+  const fixed = number.toFixed(15).replace(/(?:\.0+|(?:(\.[0-9]*?)0+))$/, '$1');
+  return fixed === '-0' ? '0' : fixed;
+}
+
+function unsafeSdlNumbers(text) {
+  const source = String(text || '');
+  const matches = [];
+  for (const pattern of [SCIENTIFIC_NUMBER, NON_FINITE_NUMBER]) {
+    pattern.lastIndex = 0;
+    let match;
+    while ((match = pattern.exec(source)) !== null) {
+      matches.push(match[2] || match[0].trim());
+      if (match[0].length === 0) pattern.lastIndex += 1;
+    }
+  }
+  return matches;
+}
+
+function normalizeSdlNumbers(text) {
+  const source = String(text || '');
+  NON_FINITE_NUMBER.lastIndex = 0;
+  const invalid = NON_FINITE_NUMBER.exec(source);
+  if (invalid) {
+    const snippet = source.slice(Math.max(0, invalid.index - 60), invalid.index + invalid[0].length + 60)
+      .replace(/\s+/g, ' ');
+    throw new TypeError(`Non-finite SDL number: ${invalid[0].trim()} at offset ${invalid.index} near ${snippet}`);
+  }
+  SCIENTIFIC_NUMBER.lastIndex = 0;
+  return source.replace(SCIENTIFIC_NUMBER, (match, prefix, number) => `${prefix}${formatSdlNumber(number)}`);
+}
+
 function tokenize(text) {
   const tokens = [];
   let index = 0;
@@ -153,6 +191,9 @@ function positionalValues(node) {
 
 module.exports = {
   SdlParseError,
+  formatSdlNumber,
+  unsafeSdlNumbers,
+  normalizeSdlNumbers,
   tokenize,
   parseSdl,
   scalar,

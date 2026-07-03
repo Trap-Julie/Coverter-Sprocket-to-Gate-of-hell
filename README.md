@@ -274,8 +274,11 @@ et `mantlet`, ce qui permet de neutraliser la tourelle sans assimiler ses dégâ
 `s2g_av_3_f_1939_native_playable`. Elle raccorde le rig natif au `75mm_m3`
 sélectionné par le matching, crée cinq places d'équipage, applique la masse et
 la puissance dérivée du moteur Sprocket, et génère des volumes de caisse, tourelle,
-mantelet, chenilles, tube et culasse. Les 351 faces blindées deviennent 351
-polyèdres EVLM fermés, convexes et indépendants (`5` à `80 mm`). Des volumes
+mantelet, chenilles, tube et culasse. Les plaques servent à calculer au plus trois
+volumes convexes natifs : `body_s2g`, `turret_s2g` et, lorsqu'il existe,
+`mantlet_s2g`. Aucun EVLM constitué de solides disjoints n'est produit : GEM peut
+donc charger le squelette de façon fiable et le nombre de volumes au spawn ne
+dépend plus du nombre de plaques. Des volumes
 internes couvrent aussi le moteur, la transmission, les munitions et les
 réservoirs. Le proxy Sherman et le visuel de
 contrôle restent disponibles comme solutions de repli.
@@ -364,6 +367,9 @@ internes supplémentaires sont également exportés et attachés au bone correct
 direction, trois réservoirs, anneau de tourelle, mécanisme de pointage, tourillons
 et culasse. Ils restent naturellement masqués par le blindage fermé mais sont
 visibles dans les ouvertures et pourront piloter les futurs modules de dégâts.
+L'anneau est redimensionné depuis `ringDiameter` et `ringHeight`; la culasse
+utilise `breechLength` et les proportions du composant `cannonBreech`. Ces deux
+pièces ne dépendent plus de l'échelle visuelle du mantelet parent.
 Les réservoirs cylindriques posés sur une face utilisent l'ordre Euler Unity
 `Z→X→Y` : le baril extérieur de l'AV-3 est horizontal et son point bas reste sur
 la surface de placement, au lieu de traverser le pont à la verticale.

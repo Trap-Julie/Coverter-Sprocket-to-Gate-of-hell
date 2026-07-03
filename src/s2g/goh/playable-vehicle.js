@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseSdl } = require('./sdl-parser');
+const { parseSdl, normalizeSdlNumbers, unsafeSdlNumbers } = require('./sdl-parser');
 const { entitySlug } = require('./proxy-generator');
 const { PakArchive } = require('./pak-reader');
 const { writeStoredZip } = require('./zip-writer');
@@ -61,6 +61,45 @@ function playablePaths(modRoot, vehicleName, classification) {
     visualManifestPath: path.join(root, 's2g-vehicle-visual.json'),
     proxyManifestPath: path.join(root, 's2g-proxy-manifest.json')
   };
+}
+
+function stagePlayableVisualAssets(paths, visual) {
+  const sourceDirectory = path.join(
+    paths.root,
+    'resource',
+    'entity',
+    '-vehicle',
+    's2g',
+    'development',
+    visual.entityId
+  );
+  const modelFileName = `${visual.entityId}.mdl`;
+  const sourceModel = path.join(sourceDirectory, modelFileName);
+  if (!fs.existsSync(sourceModel)) {
+    throw new Error(`Playable generation requires the visual model ${sourceModel}.`);
+  }
+  fs.rmSync(paths.entityDirectory, { recursive: true, force: true });
+  fs.mkdirSync(paths.entityDirectory, { recursive: true });
+  const copyTree = (sourcePath, targetPath) => {
+    const stat = fs.statSync(sourcePath);
+    if (!stat.isDirectory()) {
+      fs.copyFileSync(sourcePath, targetPath);
+      return;
+    }
+    fs.mkdirSync(targetPath, { recursive: true });
+    for (const child of fs.readdirSync(sourcePath)) {
+      copyTree(path.join(sourcePath, child), path.join(targetPath, child));
+    }
+  };
+  const copied = [];
+  for (const entry of fs.readdirSync(sourceDirectory, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.toLowerCase().endsWith('.def')) continue;
+    const sourcePath = path.join(sourceDirectory, entry.name);
+    const targetPath = path.join(paths.entityDirectory, entry.name);
+    copyTree(sourcePath, targetPath);
+    copied.push(entry.name);
+  }
+  return { modelFileName, sourceDirectory, copied };
 }
 
 function resolvePlayableGun(ir, proxy = {}, referenceIndex = null) {
@@ -767,7 +806,46 @@ function playableExtension(ir, profile, visual = null) {
   const exactVolumes = (visual && visual.physicalVolumes || []).filter((volume) =>
     volume.shape === 'polyhedron' && Number.isFinite(Number(volume.thicknessMm))
   );
+  const optimizedVolumes = (visual && visual.physicalVolumes || []).filter((volume) =>
+    ['component_merged', 'component_bounds'].includes(volume.optimization)
+  );
   const internals = internalDamageExtension(visual);
+  if (optimizedVolumes.length) {
+    const profileByRole = { armor_hull: hull, armor_turret: turret, armor_mantlet: mantlet };
+    return {
+      text: `; Generated Sprocket armor bridge. One convex native volume per damage component for fast spawning.
+("${profile.tier}")
+("tracks" repair(30) thickness(20))
+("gun" repair(30) thickness(25))
+("mantlet" repair(30))
+${internals ? `\n${internals}` : ''}
+
+${optimizedVolumes.map((volume) => armorVolume(
+    volume.name,
+    profileByRole[volume.role],
+    armorComponent(volume)
+  )).join('\n')}`,
+      armor: {
+        method: 'one runtime convex body/turret/mantlet component with directional Sprocket thickness',
+        hull,
+        turret,
+        mantlet,
+        volumeCount: optimizedVolumes.length,
+        sourcePlatePrismCount: optimizedVolumes.reduce((sum, volume) => sum + Number(volume.faceCount || 0), 0),
+        volumes: optimizedVolumes.map((volume) => ({
+          name: volume.name,
+          bone: volume.bone,
+          role: volume.role,
+          optimization: volume.optimization,
+          meanThicknessMm: volume.meanThicknessMm,
+          faceCount: volume.faceCount,
+          shape: volume.shape,
+          bounds: volume.bounds,
+          fileName: volume.fileName || null
+        }))
+      }
+    };
+  }
   if (exactVolumes.length) {
     return {
       text: `; Generated Sprocket armor bridge. One closed convex collision prism per source plate face.
@@ -1073,7 +1151,7 @@ function playableDefinition(ir, context) {
   const powerHp = mobility.engine.powerHp;
   const elevation = context.visual.riggedVisual.primaryRig.elevationDeg;
   const traverse = context.visual.riggedVisual.primaryRig.traverseDeg;
-  const modelVfs = `/entity/-vehicle/s2g/development/${context.visual.entityId}/${context.visual.entityId}.mdl`;
+  const modelVfs = context.modelFileName;
   const fuel = sprocketFuelProfile(ir, context.visual);
   return {
     modelVfs,
@@ -1156,7 +1234,7 @@ function destroyedVariantDefinition(entityId, modelVfs, suffix, armorVolumes = [
   const breech = suffix === 'x' ? '  {volume "breech"}\n' : '';
   const wreckArmor = suffix === 'xx'
     ? [
-        ...armorVolumes.map((volume) => `{volume "${volume.name}"\n  {thickness ${Number(volume.thicknessMm).toFixed(3)}}\n}`),
+        ...armorVolumes.map((volume) => `{volume "${volume.name}"\n  {thickness ${Number(volume.thicknessMm ?? volume.meanThicknessMm ?? 20).toFixed(3)}}\n}`),
         '("tracks" thickness(20))'
       ].join('\n') + '\n'
     : '';
@@ -1246,22 +1324,37 @@ function validatePlayableVehicle(modRoot) {
       errors.push(`Missing destroyed vehicle variant: ${variant.defPath}`);
       continue;
     }
-    try { parseSdl(fs.readFileSync(variant.defPath, 'utf8')); } catch (error) {
+    const variantSource = fs.readFileSync(variant.defPath, 'utf8');
+    try { parseSdl(variantSource); } catch (error) {
       errors.push(`Invalid destroyed variant SDL ${variant.defPath}: ${error.message}`);
     }
+    const expectedVariant = (manifest.destroyedVariants || []).find((entry) => entry.suffix === variant.suffix);
+    if (!expectedVariant || !variantSource.includes(`{extension "${expectedVariant.modelVfs}"}`)) {
+      errors.push(`Destroyed variant ${variant.entityId} does not reference the staged playable model.`);
+    }
+    const unsafeNumbers = unsafeSdlNumbers(variantSource);
+    if (unsafeNumbers.length) errors.push(`GEM-unsafe numeric notation in ${variant.defPath}: ${unsafeNumbers.join(', ')}`);
   }
   for (const filePath of [paths.defPath, paths.extPath]) {
     if (!fs.existsSync(filePath)) continue;
-    try { parseSdl(fs.readFileSync(filePath, 'utf8')); } catch (error) { errors.push(`Invalid SDL ${filePath}: ${error.message}`); }
+    const source = fs.readFileSync(filePath, 'utf8');
+    try { parseSdl(source); } catch (error) { errors.push(`Invalid SDL ${filePath}: ${error.message}`); }
+    const unsafeNumbers = unsafeSdlNumbers(source);
+    if (unsafeNumbers.length) errors.push(`GEM-unsafe numeric notation in ${filePath}: ${unsafeNumbers.join(', ')}`);
   }
-  const visualDirectory = path.join(root, 'resource', 'entity', '-vehicle', 's2g', 'development', manifest.visual.entityId);
-  const modelPath = path.join(visualDirectory, `${manifest.visual.entityId}.mdl`);
+  const modelPath = path.join(paths.entityDirectory, manifest.visual.modelVfs || '');
   let visualModel = '';
   if (!fs.existsSync(modelPath)) {
     errors.push(`Missing playable visual model: ${modelPath}`);
   } else {
     visualModel = fs.readFileSync(modelPath, 'utf8');
     try { parseSdl(visualModel); } catch (error) { errors.push(`Invalid playable model SDL ${modelPath}: ${error.message}`); }
+    const unsafeNumbers = unsafeSdlNumbers(visualModel);
+    if (unsafeNumbers.length) errors.push(`GEM-unsafe numeric notation in ${modelPath}: ${unsafeNumbers.join(', ')}`);
+    for (const match of visualModel.matchAll(/\{(?:VolumeView|polyhedron)\s+"([^"]+)"/g)) {
+      const assetPath = path.join(paths.entityDirectory, ...match[1].replace(/\\/g, '/').split('/'));
+      if (!fs.existsSync(assetPath)) errors.push(`Playable local model asset is missing: ${assetPath}.`);
+    }
     for (const token of [
       '{bone "basis"', '{bone revolute "turret"', '{bone revolute "gun_rot"', '{bone "gun"',
       '{bone "foresight1"', '{bone "emit1"', '{bone "emit2"',
@@ -1282,6 +1375,11 @@ function validatePlayableVehicle(modRoot) {
   }
   if (fs.existsSync(paths.defPath)) {
     const definition = fs.readFileSync(paths.defPath, 'utf8');
+    if (!manifest.visual.modelVfs || path.basename(manifest.visual.modelVfs) !== manifest.visual.modelVfs) {
+      errors.push('Playable definition must use a model staged locally beside the entity definition.');
+    } else if (!definition.includes(`{extension "${manifest.visual.modelVfs}"}`)) {
+      errors.push(`Playable definition does not load its local model ${manifest.visual.modelVfs}.`);
+    }
     if (!definition.includes(`{weapon "${manifest.weapon.gunId}"`)) errors.push('Playable definition uses the wrong gun reference.');
     const primaryAmmunition = manifest.weapon && manifest.weapon.primaryAmmunition;
     if (!primaryAmmunition || !primaryAmmunition.operable || !(primaryAmmunition.totalRounds > 0)) {
@@ -1580,7 +1678,6 @@ function validatePlayableVehicle(modRoot) {
       }
     }
   }
-  warnings.push('Armor uses one closed connected Sprocket collision prism per source plate face.');
   warnings.push('Runtime track deformation on the generated EPLY SKIN still requires GEM Editor validation.');
   return { valid: errors.length === 0, errors, warnings, manifest, paths };
 }
@@ -1607,31 +1704,32 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   );
   const guns = customAmmunition.guns;
   const proxy = guns[0];
+  const stagedVisual = stagePlayableVisualAssets(paths, visual);
   const context = {
     entityId: paths.entityId,
     profile: paths.profile,
     visual,
     proxy,
     guns,
+    modelFileName: stagedVisual.modelFileName,
     loadoutOverrides: options.loadoutOverrides || {}
   };
   const definition = playableDefinition(ir, context);
   requireSecondaryWeaponReferences(options.gohInstall, definition.secondaryWeapons);
   const extension = playableExtension(ir, paths.profile, visual);
-  fs.mkdirSync(paths.entityDirectory, { recursive: true });
   fs.mkdirSync(path.dirname(paths.localizationPath), { recursive: true });
-  fs.writeFileSync(paths.defPath, definition.text, 'utf8');
-  fs.writeFileSync(paths.extPath, extension.text, 'utf8');
+  fs.writeFileSync(paths.defPath, normalizeSdlNumbers(definition.text), 'utf8');
+  fs.writeFileSync(paths.extPath, normalizeSdlNumbers(extension.text), 'utf8');
   for (const variant of paths.destroyedVariants) {
     fs.mkdirSync(variant.entityDirectory, { recursive: true });
     fs.writeFileSync(
       variant.defPath,
-      destroyedVariantDefinition(
+      normalizeSdlNumbers(destroyedVariantDefinition(
         paths.entityId,
-        definition.modelVfs,
+        `../../${paths.entityId}/${definition.modelVfs}`,
         variant.suffix,
         extension.armor.volumes
-      ),
+      )),
       'utf8'
     );
     if (fs.existsSync(variant.extPath)) fs.unlinkSync(variant.extPath);
@@ -1658,6 +1756,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     visual: {
       entityId: visual.entityId,
       modelVfs: definition.modelVfs,
+      sourceModelVfs: `/entity/-vehicle/s2g/development/${visual.entityId}/${visual.entityId}.mdl`,
+      stagedAssets: stagedVisual.copied,
       rigProfile: visual.riggedVisual.primaryRig.profile,
       physicalVolumes: visual.physicalVolumes.map((volume) => volume.name),
       damageModules: visual.damageModules,
@@ -1688,7 +1788,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     destroyedVariants: paths.destroyedVariants.map((variant) => ({
       suffix: variant.suffix,
       entityId: variant.entityId,
-      modelVfs: definition.modelVfs
+      modelVfs: `../../${paths.entityId}/${definition.modelVfs}`
     })),
     damageInterface
   };
@@ -1730,6 +1830,7 @@ module.exports = {
   playableExtension,
   playableDefinition,
   destroyedVariantDefinition,
+  stagePlayableVisualAssets,
   validatePlayableVehicle,
   generateShermanDamageInterface,
   generatePlayableVehicle

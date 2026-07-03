@@ -640,9 +640,13 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       '}'
     ].join('\n');
   };
+  const rigidMountCounters = new Map();
   for (const wheel of instances.filter((entry) => entry.kind !== 'roadwheel')) {
     const position = wheelPosition(wheel);
-    const mount = mountBlock(wheel, `s2g_${wheel.kind}_mount_${wheel.side}`, position);
+    const mountKey = `${wheel.kind}_${wheel.side}`;
+    const mountIndex = (rigidMountCounters.get(mountKey) || 0) + 1;
+    rigidMountCounters.set(mountKey, mountIndex);
+    const mount = mountBlock(wheel, `s2g_${wheel.kind}_mount_${wheel.side}_${mountIndex}`, position);
     if (mount) blocks.push(mount);
     blocks.push(wheelBlock(wheel, position).block);
   }

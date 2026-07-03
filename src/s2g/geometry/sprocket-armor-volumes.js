@@ -4,7 +4,6 @@ const fs = require('fs');
 const path = require('path');
 const { applyWorldTransform, applyWorldTransformWithNormalizedAxes } = require('./coordinate-system');
 const { sprocketToGem, polygonNormal } = require('./gem-mesh');
-const { encodeVolume } = require('../goh/volume');
 
 function subtract(left, right) {
   return left.map((value, axis) => Number(value) - Number(right[axis]));
@@ -74,6 +73,31 @@ function thicknessLabel(value) {
   return Number(value).toFixed(3).replace('.', 'p');
 }
 
+function mergePlateMeshes(plates) {
+  const vertices = [];
+  const indices = [];
+  for (const plate of plates) {
+    const offset = vertices.length;
+    vertices.push(...plate.mesh.vertices.map((vertex) => ({
+      position: [...vertex.position],
+      normal: [...vertex.normal]
+    })));
+    indices.push(...plate.mesh.indices.map((index) => index + offset));
+  }
+  return { vertices, indices };
+}
+
+function meshBounds(mesh) {
+  const points = mesh.vertices.map((vertex) => vertex.position);
+  const min = [0, 1, 2].map((axis) => Math.min(...points.map((point) => Number(point[axis]))));
+  const max = [0, 1, 2].map((axis) => Math.max(...points.map((point) => Number(point[axis]))));
+  return {
+    min,
+    max,
+    size: max.map((value, axis) => Math.max(0.05, value - min[axis]))
+  };
+}
+
 function buildSprocketArmorVolumes(ir, entityDirectory, options) {
   const gemScale = Number(options.gemScale);
   const rig = options.rig || null;
@@ -134,44 +158,55 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
   }
 
   fs.mkdirSync(entityDirectory, { recursive: true });
-  const roleCounters = new Map();
-  const volumes = plates.sort((left, right) =>
+  for (const fileName of fs.readdirSync(entityDirectory)) {
+    if (/^(?:body|turret|mantlet)_s2g(?:_\d{3}_[0-9p]+)?\.vol$/i.test(fileName)) {
+      fs.unlinkSync(path.join(entityDirectory, fileName));
+    }
+  }
+  const roleGroups = new Map();
+  for (const plate of plates.sort((left, right) =>
     left.role.localeCompare(right.role) || left.sourceOrder - right.sourceOrder
-  ).map((plate) => {
-    const label = thicknessLabel(plate.thicknessMm);
-    // GoH basic_armor routes damage by native volume-name prefixes.
-    const prefix = plate.role === 'hull' ? 'body' : plate.role;
-    const sequence = roleCounters.get(prefix) || 0;
-    roleCounters.set(prefix, sequence + 1);
-    const name = `${prefix}_s2g_${String(sequence + 1).padStart(3, '0')}_${label}`;
-    const fileName = `${name}.vol`;
-    fs.writeFileSync(path.join(entityDirectory, fileName), encodeVolume(plate.mesh));
+  )) {
+    if (!roleGroups.has(plate.role)) roleGroups.set(plate.role, []);
+    roleGroups.get(plate.role).push(plate);
+  }
+  const volumes = [...roleGroups.entries()].map(([role, rolePlates]) => {
+    const prefix = role === 'hull' ? 'body' : role;
+    const name = `${prefix}_s2g`;
+    const mesh = mergePlateMeshes(rolePlates);
+    const bounds = meshBounds(mesh);
+    const meanThicknessMm = rolePlates.reduce((sum, plate) => sum + plate.thicknessMm, 0) / rolePlates.length;
     return {
       name,
-      fileName,
-      bone: plate.bone,
-      role: `armor_${plate.role}`,
-      shape: 'polyhedron',
-      thicknessMm: plate.thicknessMm,
-      faceCount: 1,
-      connectedComponentCount: 1,
-      vertexCount: plate.mesh.vertices.length,
-      triangleCount: plate.mesh.indices.length / 3,
-      sourceStructureObjectVuids: [plate.sourceFaces[0].structureObjectVuid]
+      bone: rolePlates[0].bone,
+      role: `armor_${role}`,
+      shape: 'box',
+      bounds,
+      optimization: 'component_bounds',
+      meanThicknessMm,
+      minThicknessMm: Math.min(...rolePlates.map((plate) => plate.thicknessMm)),
+      maxThicknessMm: Math.max(...rolePlates.map((plate) => plate.thicknessMm)),
+      faceCount: rolePlates.length,
+      sourceStructureObjectVuids: [...new Set(rolePlates.map((plate) => plate.sourceFaces[0].structureObjectVuid))]
     };
   });
   return {
-    method: 'one closed convex inward-extruded collision prism per Sprocket plate face',
+    method: 'one native convex bounds volume per Sprocket body, turret and mantlet damage component',
+    optimization: 'component_bounds',
+    sourcePlatePrismCount: plates.length,
+    runtimeFileCount: volumes.length,
     volumeCount: volumes.length,
     sourceFaceCount: volumes.reduce((sum, volume) => sum + volume.faceCount, 0),
     skippedFaceCount,
     volumes,
-    references: volumes.map((volume) => volume.fileName)
+    references: []
   };
 }
 
 module.exports = {
   armorRole,
   buildFacePrism,
+  mergePlateMeshes,
+  meshBounds,
   buildSprocketArmorVolumes
 };

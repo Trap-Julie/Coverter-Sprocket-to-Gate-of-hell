@@ -229,6 +229,66 @@ function meshInWeaponBasis(mesh, anchor) {
   return { mesh: result, axes };
 }
 
+function dynamicPartTargetSize(node, part, gemScale) {
+  const dynamic = node && node.dynamicGeometry || {};
+  const ring = dynamic.turretRing;
+  if (ring && Number(ring.diameterM) > 0 && Number(ring.heightM) > 0) {
+    return {
+      kind: 'turret_ring',
+      modelFileId: 'ringModel',
+      sizeGem: [
+        Number(ring.diameterM) * gemScale,
+        Number(ring.diameterM) * gemScale,
+        Number(ring.heightM) * gemScale
+      ],
+      source: { ...ring }
+    };
+  }
+  const breech = dynamic.cannonBreech;
+  const breechComponent = part && (part.components || []).find((component) => component.type === 'cannonBreech');
+  const dimensions = breechComponent && breechComponent.info && breechComponent.info.dimensions;
+  if (breech && Number(breech.breechLengthM) > 0 && Array.isArray(dimensions) && dimensions.length === 3) {
+    const length = Number(breech.breechLengthM);
+    return {
+      kind: 'cannon_breech',
+      modelFileId: 'breechModel',
+      // Sprocket scales the canonical Unity breech by the authored breech
+      // length. GEM gun-local axes are forward(Z), lateral(X), vertical(Y).
+      sizeGem: [
+        Number(dimensions[2]) * length * gemScale,
+        Number(dimensions[0]) * length * gemScale,
+        Number(dimensions[1]) * length * gemScale
+      ],
+      source: {
+        ...breech,
+        partDimensions: dimensions.map(Number)
+      }
+    };
+  }
+  return null;
+}
+
+function resizeMeshAroundAnchor(mesh, anchor, targetSize) {
+  const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
+  const scale = targetSize.map((value, axis) => {
+    const current = Number(bounds.size[axis]);
+    return current > 1e-9 ? Number(value) / current : 1;
+  });
+  const result = {
+    ...mesh,
+    vertices: mesh.vertices.map((vertex) => ({
+      ...vertex,
+      position: vertex.position.map((value, axis) =>
+        Number(anchor[axis]) + (Number(value) - Number(anchor[axis])) * scale[axis]
+      ),
+      normal: normalize(vertex.normal.map((value, axis) => Number(value) / scale[axis]))
+    })),
+    indices: [...mesh.indices]
+  };
+  ensureGemWinding(result);
+  return { mesh: result, scale, originalBounds: bounds };
+}
+
 function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
   const gemScale = Number(options.gemScale);
   const role = options.role;
@@ -330,6 +390,10 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     if (!targetMeshes[role]) targetMeshes[role] = [];
     const convertedModels = [];
     const convertedMeshes = [];
+    const dynamicTarget = dynamicPartTargetSize(node, part, gemScale);
+    const dynamicAnchor = dynamicTarget
+      ? placedPartAnchor(node, nodesById, role, binding.rig, gemScale, unityEuler)
+      : null;
     for (const model of models) {
       try {
         let extracted = extractionCache.get(model.meshGuid);
@@ -338,13 +402,26 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           extractionCache.set(model.meshGuid, extracted);
         }
         const source = parseObjFile(extracted.objPath, material);
-        const mesh = transformPlacedPartModelMesh(source, model, node, nodesById, {
+        let mesh = transformPlacedPartModelMesh(source, model, node, nodesById, {
           gemScale,
           role,
           rig: binding.rig,
           material,
           unityEuler
         });
+        let dynamicScale = null;
+        if (dynamicTarget && model.fileId === dynamicTarget.modelFileId) {
+          const resized = resizeMeshAroundAnchor(mesh, dynamicAnchor.positionGem, dynamicTarget.sizeGem);
+          mesh = resized.mesh;
+          dynamicScale = {
+            kind: dynamicTarget.kind,
+            targetSizeGem: dynamicTarget.sizeGem,
+            appliedScale: resized.scale,
+            originalBounds: resized.originalBounds,
+            anchorGem: dynamicAnchor.positionGem,
+            source: dynamicTarget.source
+          };
+        }
         if (!secondaryWeapon) targetMeshes[role].push(mesh);
         convertedMeshes.push(mesh);
         convertedModels.push({
@@ -353,6 +430,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           meshGuid: model.meshGuid,
           bundleName: extracted.bundleName,
           rotationConvention: unityEuler ? 'Unity Z-X-Y' : 'legacy validated XYZ',
+          dynamicScale,
           bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
         });
       } catch (error) {
@@ -491,6 +569,8 @@ module.exports = {
   secondaryWeaponProfileByKind,
   placedPartAnchor,
   meshInWeaponBasis,
+  dynamicPartTargetSize,
+  resizeMeshAroundAnchor,
   isExternalAccessoryNode,
   transformPlacedPartModelMesh,
   buildSprocketAccessoryAssets

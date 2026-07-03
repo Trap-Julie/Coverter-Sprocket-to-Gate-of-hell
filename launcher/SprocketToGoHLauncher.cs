@@ -12,8 +12,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyDescription("Portable Windows launcher for the Sprocket to Gates of Hell converter")]
 [assembly: System.Reflection.AssemblyCompany("Sprocket to GoH Converter")]
 [assembly: System.Reflection.AssemblyProduct("Sprocket to Gates of Hell Converter")]
-[assembly: System.Reflection.AssemblyVersion("0.54.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.54.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.55.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.55.5.0")]
 
 namespace SprocketToGoH
 {
@@ -172,7 +172,7 @@ namespace SprocketToGoH
                 if (args.Data != null) Log("serveur erreur: " + args.Data);
             };
 
-            Log("Démarrage version 0.54.0 sur " + url);
+            Log("Démarrage version 0.55.5 sur " + url);
             if (!serverProcess.Start()) throw new InvalidOperationException("Le processus serveur n'a pas démarré.");
             serverProcess.BeginOutputReadLine();
             serverProcess.BeginErrorReadLine();
