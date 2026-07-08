@@ -73,6 +73,8 @@ const SECONDARY_WEAPON_PARTS = Object.freeze({
   }
 });
 
+const MAX_EPLY_VERTICES = 64000;
+
 function subtract(a, b) {
   return a.map((value, axis) => Number(value) - Number(b[axis]));
 }
@@ -289,6 +291,46 @@ function resizeMeshAroundAnchor(mesh, anchor, targetSize) {
   return { mesh: result, scale, originalBounds: bounds };
 }
 
+function makeMeshDoubleSided(mesh) {
+  const baseVertexCount = mesh.vertices.length;
+  const originalIndices = [...mesh.indices];
+  for (let index = 0; index < baseVertexCount; index += 1) {
+    const vertex = mesh.vertices[index];
+    mesh.vertices.push({
+      ...vertex,
+      position: [...vertex.position],
+      normal: vertex.normal.map((value) => -Number(value)),
+      uv: [...vertex.uv]
+    });
+  }
+  for (let index = 0; index < originalIndices.length; index += 3) {
+    mesh.indices.push(
+      baseVertexCount + originalIndices[index + 2],
+      baseVertexCount + originalIndices[index + 1],
+      baseVertexCount + originalIndices[index]
+    );
+  }
+  mesh.doubleSided = true;
+  return mesh;
+}
+
+function meshGroupsByVertexLimit(meshes, maximumVertices = MAX_EPLY_VERTICES) {
+  const groups = [];
+  let current = [];
+  let vertexCount = 0;
+  for (const mesh of meshes) {
+    if (current.length && vertexCount + mesh.vertices.length > maximumVertices) {
+      groups.push(current);
+      current = [];
+      vertexCount = 0;
+    }
+    current.push(mesh);
+    vertexCount += mesh.vertices.length;
+  }
+  if (current.length) groups.push(current);
+  return groups;
+}
+
 function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
   const gemScale = Number(options.gemScale);
   const role = options.role;
@@ -337,6 +379,14 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
     indices: [...source.indices]
   };
   ensureGemWinding(mesh);
+  if (options.doubleSided !== false) {
+    if (mesh.vertices.length * 2 <= MAX_EPLY_VERTICES) {
+      makeMeshDoubleSided(mesh);
+    } else {
+      mesh.doubleSided = false;
+      mesh.doubleSidedSkipped = 'vertex_limit';
+    }
+  }
   return mesh;
 }
 
@@ -520,17 +570,33 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
   ]) {
     for (const role of Object.keys(meshes).sort()) {
       if (!meshes[role].length) continue;
-      const mesh = mergePartModelMeshes(meshes[role], material);
-      addMeshTangents(mesh);
-      const fileName = `s2g_${kind}_${role}.ply`;
-      fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
-      references.push(fileName);
+      const files = [];
+      const groups = meshGroupsByVertexLimit(meshes[role]);
+      for (const [chunkIndex, group] of groups.entries()) {
+        const mesh = mergePartModelMeshes(group, material);
+        addMeshTangents(mesh);
+        const fileName = groups.length === 1
+          ? `s2g_${kind}_${role}.ply`
+          : `s2g_${kind}_${role}_${chunkIndex + 1}.ply`;
+        fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
+        references.push(fileName);
+        files.push({
+          fileName,
+          modelCount: group.length,
+          vertexCount: mesh.vertices.length,
+          triangleCount: mesh.indices.length / 3,
+          bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
+        });
+      }
+      const allPositions = meshes[role].flatMap((mesh) => mesh.vertices.map((vertex) => vertex.position));
       output[role] = {
-        fileName,
+        fileName: files[0].fileName,
+        files,
         modelCount: meshes[role].length,
-        vertexCount: mesh.vertices.length,
-        triangleCount: mesh.indices.length / 3,
-        bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
+        chunkCount: files.length,
+        vertexCount: files.reduce((sum, file) => sum + file.vertexCount, 0),
+        triangleCount: files.reduce((sum, file) => sum + file.triangleCount, 0),
+        bounds: calculateBounds(allPositions)
       };
     }
   }
@@ -585,6 +651,8 @@ module.exports = {
   placedPartAnchor,
   meshInWeaponBasis,
   dynamicPartTargetSize,
+  makeMeshDoubleSided,
+  meshGroupsByVertexLimit,
   resizeMeshAroundAnchor,
   isExternalAccessoryNode,
   transformPlacedPartModelMesh,

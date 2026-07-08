@@ -82,6 +82,7 @@ const {
   resolveLateralPlacement,
   wheelMeshFromObj,
   groupRoadwheelsForSuspension,
+  trackMeshesFromObj,
   trackSkinGroups,
   trackSkinInfluence,
   sprocketSuspensionProfile,
@@ -1500,6 +1501,28 @@ test('rotates rear-facing wheel mounts around their axle', () => {
   assert.deepStrictEqual(uprightEndpoint.vertices[0].position, [-3, 1, 2]);
 });
 
+test('keeps rear-facing visible suspension mounts upright when reversed', () => {
+  const source = {
+    vertices: [
+      { position: [1, 2, 3], normal: [0, 1, 0], uv: [0, 0] },
+      { position: [0, 2, 3], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [0, 2, 2], normal: [0, 1, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const mesh = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 1,
+    rearFacing: true,
+    rearFacingAxis: 'vertical',
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(mesh.vertices[0].position, [-3, 1, 2]);
+  mesh.vertices[0].normal.forEach((value, axis) =>
+    assert.ok(Math.abs(value - [0, 0, 1][axis]) < 1e-12)
+  );
+});
+
 test('ensures a minimum visible casemate barrel length', () => {
   const adjustment = casemateExposureAdjustment({
     weapons: [{ barrelLengthMm: 1000, caliberMm: 50 }]
@@ -1570,6 +1593,10 @@ test('places Sprocket accessory meshes through the vehicle scene transform', () 
     material: 'fixture.mtl'
   });
   assert.deepStrictEqual(mesh.vertices[0].position, [60, -20, 40]);
+  assert.strictEqual(mesh.doubleSided, true);
+  assert.strictEqual(mesh.vertices.length, 6);
+  assert.strictEqual(mesh.indices.length, 6);
+  assert.deepStrictEqual(mesh.vertices[3].normal, mesh.vertices[0].normal.map((value) => -value));
   const mirroredNode = {
     ...node,
     sourceFlags: 6,
@@ -1635,7 +1662,7 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   };
   const ir = {
     mobility: {
-      tracks: [{ contactLengthM: 5.412, rollersEnabled: false }],
+      tracks: [{ separationM: 1.462, contactLengthM: 5.412, rollersEnabled: false }],
       trackBelts: [{ widthM: 0.376, heightM: 0.086 }],
       runningGear
     }
@@ -1663,14 +1690,46 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(envelope.heightMin + 0.114) < 1e-9);
   assert.ok(Math.abs(envelope.heightMax - 0.893) < 1e-9);
   const lateral = resolveLateralPlacement(ir, 0.831, 0.02);
-  assert.ok(Math.abs(lateral.trackCenterM - 0.731) < 1e-9);
-  assert.strictEqual(lateral.outwardShiftM, 0);
-  assert.strictEqual(lateral.exactSourcePlacement, true);
+  assert.ok(Math.abs(lateral.trackSideDatumM - 0.731) < 1e-9);
+  assert.ok(Math.abs(lateral.separationHalfM - 0.731) < 1e-9);
+  assert.ok(Math.abs(lateral.wheelTrackCenterM - 0.831) < 1e-9);
+  assert.ok(Math.abs(lateral.innerEdgeM - 0.731) < 1e-9);
+  assert.ok(Math.abs(lateral.trackCenterM - 0.919) < 1e-9);
+  assert.ok(Math.abs(lateral.outwardShiftM - 0.088) < 1e-9);
+  assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.188) < 1e-9);
+  assert.strictEqual(lateral.exactSourcePlacement, false);
   const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
-  assert.ok(Math.abs(wideHull.trackCenterM - 0.731) < 1e-9);
-  assert.strictEqual(wideHull.outwardShiftM, 0);
-  assert.strictEqual(wideHull.exactSourcePlacement, true);
+  assert.ok(Math.abs(wideHull.trackCenterM - 0.919) < 1e-9);
+  assert.ok(Math.abs(wideHull.outwardShiftM - 0.088) < 1e-9);
+  assert.strictEqual(wideHull.exactSourcePlacement, false);
   assert.strictEqual(wideHull.possibleHullIntersection, true);
+});
+
+test('centres Sprocket track link meshes on the belt centreline', () => {
+  const source = {
+    vertices: [
+      { position: [0, 0, 0], normal: [0, 1, 0], uv: [0, 0] },
+      { position: [1, 0, 0], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [0, 0.1, 0.08], normal: [0, 1, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const tracks = trackMeshesFromObj(
+    source,
+    { widthM: 0.4, heightM: 0.08, depthM: 0.16, pitchM: 0.2 },
+    { width: 1000, thickness: 100, length: 160 },
+    [
+      { center: [0, 0], radius: 0.3 },
+      { center: [1, 0], radius: 0.3 }
+    ],
+    10,
+    's2g_vehicle.mtl'
+  );
+  const before = tracks.widthCentering.boundsBefore;
+  const after = tracks.widthCentering.boundsAfter;
+  assert.ok(Math.abs((before.min[1] + before.max[1]) / 2) > 0.1);
+  assert.ok(Math.abs((after.min[1] + after.max[1]) / 2) < 1e-9);
+  assert.ok(Math.abs(after.size[1] - 4) < 1e-9);
 });
 
 test('writes generated cannon faces with GEM clockwise exterior winding', () => {

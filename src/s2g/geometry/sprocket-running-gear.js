@@ -339,6 +339,21 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material,
       groundOffsetGem
     )));
   }
+  const widthBoundsBeforeCentering = calculateBounds(chunks.flatMap((mesh) =>
+    mesh.vertices.map((vertex) => vertex.position)
+  ));
+  const localWidthCenterGem = (
+    Number(widthBoundsBeforeCentering.min[1]) +
+    Number(widthBoundsBeforeCentering.max[1])
+  ) / 2;
+  if (Number.isFinite(localWidthCenterGem) && Math.abs(localWidthCenterGem) > 1e-9) {
+    for (const chunk of chunks) {
+      for (const vertex of chunk.vertices) vertex.position[1] -= localWidthCenterGem;
+    }
+  }
+  const widthBoundsAfterCentering = calculateBounds(chunks.flatMap((mesh) =>
+    mesh.vertices.map((vertex) => vertex.position)
+  ));
   return {
     chunks,
     groundOffsetGem,
@@ -350,7 +365,13 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material,
     circles,
     pathPointCount: pathPoints.length,
     skinGroups,
-    skinStatistics
+    skinStatistics,
+    widthCentering: {
+      localCenterGemBefore: localWidthCenterGem,
+      boundsBefore: widthBoundsBeforeCentering,
+      boundsAfter: widthBoundsAfterCentering,
+      method: 'track segment mesh is recentered so the bone is the true belt centreline'
+    }
   };
 }
 
@@ -363,32 +384,72 @@ function circlesFromWheelInstances(instances) {
   }));
 }
 
-function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02) {
+function median(values) {
+  const finite = values.map(Number).filter(Number.isFinite).sort((left, right) => left - right);
+  if (!finite.length) return null;
+  const middle = Math.floor(finite.length / 2);
+  return finite.length % 2
+    ? finite[middle]
+    : (finite[middle - 1] + finite[middle]) / 2;
+}
+
+function representativeWheelTrackCenterM(instances) {
+  const wheels = (instances || []).filter((wheel) =>
+    wheel && Array.isArray(wheel.sourcePosition) && Number.isFinite(Number(wheel.sourcePosition[0]))
+  );
+  if (!wheels.length) return null;
+  const preferred = wheels
+    .filter((wheel) => wheel.kind === 'sprocket' || wheel.kind === 'idler')
+    .map((wheel) => Math.abs(Number(wheel.sourcePosition[0])));
+  if (preferred.length) return median(preferred);
+  return median(wheels.map((wheel) => Math.abs(Number(wheel.sourcePosition[0]))));
+}
+
+function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelInstances = null) {
   const sidePositions = ir.mobility.runningGear.trackSides.map((side) =>
     Math.abs(Number(side.transform.positionM[0]))
   );
-  const sourceTrackCenterM = Math.max(...sidePositions);
+  const trackSideDatumM = Math.max(...sidePositions);
+  const separationHalfM = Number.isFinite(Number(ir.mobility.tracks && ir.mobility.tracks[0] && ir.mobility.tracks[0].separationM))
+    ? Number(ir.mobility.tracks[0].separationM) / 2
+    : trackSideDatumM;
+  const innerEdgeDatumM = Math.max(trackSideDatumM, separationHalfM);
+  const wheelTrackCenterM = representativeWheelTrackCenterM(
+    wheelInstances || automaticWheelInstances(ir)
+  );
   const beltHalfWidthM = Number(ir.mobility.trackBelts[0].widthM) / 2;
   const measuredHullHalfWidthM = Number.isFinite(Number(hullHalfWidthM))
     ? Number(hullHalfWidthM)
     : Number(ir.physical.dimensionsM.width) / 2;
   const minimumOutsideCenterM = measuredHullHalfWidthM + beltHalfWidthM + Number(clearanceM);
-  // The Sprocket side transform is the authoritative suspension/track datum.
-  // Never widen or narrow it from rendered hull bounds: sloped armor, skirts
-  // and fenders legitimately overlap that envelope and previously caused the
-  // exported tracks and wheels to drift away from their authored position.
-  const trackCenterM = sourceTrackCenterM;
-  const innerEdgeM = trackCenterM - beltHalfWidthM;
+  // Sprocket's track separation controls the distance from the chassis/centre
+  // to the inner side of the belt. The rendered belt bone must therefore sit
+  // half a belt width outboard of that datum. A fixed wheel offset works only
+  // for belts that happen to be 0.20 m wide; wide tracks otherwise remain
+  // visibly sunk into the hull/fenders.
+  const trackCenterM = innerEdgeDatumM + beltHalfWidthM;
+  const innerEdgeM = innerEdgeDatumM;
   const hullOverlapM = Math.max(0, measuredHullHalfWidthM - innerEdgeM);
+  const wheelCenterDatumM = Number.isFinite(Number(wheelTrackCenterM))
+    ? Number(wheelTrackCenterM)
+    : trackSideDatumM;
+  const outwardShiftM = trackCenterM - wheelCenterDatumM;
+  const trackOutwardCorrectionM = trackCenterM - trackSideDatumM;
   return {
-    sourceTrackCenterM,
+    sourceTrackCenterM: trackSideDatumM,
+    trackSideDatumM,
+    separationHalfM,
+    innerEdgeDatumM,
+    wheelTrackCenterM,
+    wheelCenterDatumM,
     hullHalfWidthM: measuredHullHalfWidthM,
     beltHalfWidthM,
     clearanceM: Number(clearanceM),
     trackCenterM,
-    outwardShiftM: 0,
-    exactSourcePlacement: true,
-    placementMethod: 'exact Sprocket track-side transform; hull bounds are diagnostic only',
+    outwardShiftM,
+    trackOutwardCorrectionM,
+    exactSourcePlacement: Math.abs(outwardShiftM) <= 1e-6,
+    placementMethod: 'Sprocket track separation is treated as the belt inner-edge datum; wheels/suspensions are shifted to the same belt centre',
     innerEdgeM,
     hullOverlapM,
     possibleHullIntersection: hullOverlapM > Number(clearanceM),
@@ -414,7 +475,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const lateralPlacement = resolveLateralPlacement(
     ir,
     Number(options.hullHalfWidthM),
-    options.hullTrackClearanceM === undefined ? 0.02 : options.hullTrackClearanceM
+    options.hullTrackClearanceM === undefined ? 0.02 : options.hullTrackClearanceM,
+    instances
   );
   const wheelAssets = {};
   const mountAssets = {};
@@ -478,23 +540,24 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         const sourceBounds = calculateBounds(source.vertices.map((vertex) => vertex.position));
         const dynamicScale = wheelMountSourceAxisScale(model, sourceBounds, wheel);
         const endpointSupport = model.type === 'wheelMountModel';
-        const sourceAxisScale = [...dynamicScale.scale];
-        // The leading endpoint uses the same support mesh from the opposite
-        // vertical orientation. Reflect around the source bounds centre so
-        // its placement and overall height remain unchanged.
-        if (endpointSupport && wheel.kind === 'idler' && !wheel.mountRearFacing) {
-          sourceAxisScale[1] *= -1;
-        }
         const sourceAxisConvention = dynamicScale.role === 'scaled_axle_rod' ||
           (model.drivenBy || []).some((driver) => driver.type === 'torsionBar')
           ? 'assetstudio_lateral_driver'
           : 'unity';
+        const sourceAxisScale = [...dynamicScale.scale];
+        // The leading endpoint can reuse a rear-facing support mesh, but the
+        // reflection must be longitudinal. Reflecting the source vertical axis
+        // makes visible suspension plates appear upside-down in GEM.
+        if (endpointSupport && wheel.kind === 'idler' && !wheel.mountRearFacing) {
+          const longitudinalSourceAxis = sourceAxisConvention === 'unity' ? 2 : 0;
+          sourceAxisScale[longitudinalSourceAxis] *= -1;
+        }
         const gemOffset = [0, 0, 0];
         const transformed = transformPartModelMesh(source, model, {
           gemScale,
           partScale: wheel.mountScale || 1,
           rearFacing: wheel.mountRearFacing,
-          rearFacingAxis: endpointSupport ? 'vertical' : 'axle',
+          rearFacingAxis: 'vertical',
           mirrorLateral: side === 'right',
           material: wheelMaterialName,
           sourceBounds,
@@ -515,9 +578,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           role: dynamicScale.role,
           endpointOrientation: endpointSupport
             ? wheel.kind === 'idler' && !wheel.mountRearFacing
-              ? 'upright front support, vertically reflected around model centre'
+              ? 'upright front support, longitudinally reflected around model centre'
               : 'upright rear support, reversed around vehicle vertical axis'
-            : 'suspension component reversed around wheel axle',
+            : 'suspension component reversed around vehicle vertical axis to preserve top/bottom orientation',
           sourceAxisConvention,
           sourceAxisScale,
           gemOffset,
@@ -754,6 +817,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         files: trackFiles,
         localBounds: trackLocalBounds,
         scales: tracks.scales,
+        widthCentering: tracks.widthCentering,
         skinGroups: tracks.skinGroups,
         skinStatistics: tracks.skinStatistics
       },

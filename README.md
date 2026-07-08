@@ -39,11 +39,11 @@ utilisent maintenant les vraies textures `BaseColour`, `Normal`, `ARM` et
 Le paint job `Powertrain` est appliqué par-dessus le masque de peinture ; les
 anciens matériaux visuels M24 et Sherman ne sont plus utilisés.
 
-La carrosserie utilise maintenant un atlas principal unique. Caisse, tourelle,
-canon, accessoires, pièces fixes et emblèmes occupent des zones UV distinctes
-avec marge. Le plan éditable est écrit dans
-`textures/editable/s2g_vehicle_atlas.json`; metallic, roughness, saleté, usure,
-peinture et normales sont appliqués aux textures runtime.
+La carrosserie conserve maintenant les UV Sprocket d'origine pour la texture
+runtime, afin d'éviter l'étirement des camouflages et de garder la même densité
+de motif qu'en jeu. Un atlas éditable reste généré en parallèle
+(`textures/editable/s2g_vehicle_atlas.json`) pour les décals, emblèmes et le futur
+éditeur de zones, mais il n'écrase plus les UV caisse/tourelle/canon/accessoires.
 
 Les normal maps runtime sont maintenant encodées en DDS BC3/DXT5 avec mipmaps.
 Les meshes bump utilisent le layout EPLY vanilla de 48 octets avec tangentes,
@@ -264,10 +264,14 @@ L'option recommandée `--sprocket-running-gear --sprocket <installation>` résou
 les GUID du blueprint dans le catalogue Addressables, extrait les vrais meshes
 LOD0 de Sprocket et reconstruit la chenille avec le vrai maillon sélectionné.
 Pour l'AV-3, le résultat utilise 20 roues (les rouleaux sont désactivés) et 77
-maillons B1 par côté, tous positionnés automatiquement. Une contrainte de
-collision place maintenant le bord intérieur des chenilles `2 cm` au-delà du
-flanc de caisse. Le canon de 75 mm est généré séparément depuis ses quatre
-segments Sprocket sous le bone `gun_rot`. Sa longueur et son diamètre ignorent
+maillons B1 par côté, tous positionnés automatiquement. Le placement latéral
+utilise `track.separation / 2` comme bord intérieur de chenille, puis ajoute la
+demi-largeur réelle du maillon Sprocket. Les supports de suspension sont
+retournés avant/arrière en conservant l'axe vertical, et la mesh de maillon est
+recentrée sur sa largeur pour éviter que la bande rentre visuellement dans la
+caisse. Le canon de 75 mm est généré
+séparément depuis ses quatre segments Sprocket sous le bone `gun_rot`. Sa
+longueur et son diamètre ignorent
 le scale visuel `0,5` du mantlet parent afin de conserver les dimensions du
 blueprint. La structure blindée du mantelet suit maintenant la même règle : sa
 position et sa rotation restent hiérarchiques, mais ses dimensions Sprocket ne

@@ -398,6 +398,63 @@ function installedManagedConversions(gohInstall) {
   return result.sort((left, right) => left.name.localeCompare(right.name));
 }
 
+function samePath(left, right) {
+  return path.resolve(left).toLowerCase() === path.resolve(right).toLowerCase();
+}
+
+function collectPlayableVisualCopyTargets(modRoot, visualEntityId, visualEntityDirectory) {
+  const s2gRoot = path.join(path.resolve(modRoot), 'resource', 'entity', '-vehicle', 's2g');
+  if (!fs.existsSync(s2gRoot)) return [];
+  const modelName = `${visualEntityId}.mdl`;
+  const targets = new Set();
+  const walk = (directory) => {
+    if (samePath(directory, visualEntityDirectory)) return;
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile() && entry.name === modelName) {
+        targets.add(directory);
+      }
+    }
+  };
+  walk(s2gRoot);
+  return [...targets].sort((left, right) => left.localeCompare(right));
+}
+
+function copyVisualAssetsIntoPlayable(sourceDirectory, targetDirectory) {
+  let copiedFiles = 0;
+  const copyTree = (sourcePath, targetPath) => {
+    const stat = fs.statSync(sourcePath);
+    if (!stat.isDirectory()) {
+      if (!sourcePath.toLowerCase().endsWith('.def')) {
+        fs.copyFileSync(sourcePath, targetPath);
+        copiedFiles += 1;
+      }
+      return;
+    }
+    fs.mkdirSync(targetPath, { recursive: true });
+    for (const child of fs.readdirSync(sourcePath)) {
+      copyTree(path.join(sourcePath, child), path.join(targetPath, child));
+    }
+  };
+  for (const entry of fs.readdirSync(sourceDirectory)) {
+    copyTree(path.join(sourceDirectory, entry), path.join(targetDirectory, entry));
+  }
+  return copiedFiles;
+}
+
+function refreshPlayableVisualCopies(modRoot, visualEntityId, visualEntityDirectory, options = {}) {
+  const targets = collectPlayableVisualCopyTargets(modRoot, visualEntityId, visualEntityDirectory);
+  let copiedFiles = 0;
+  if (!options.dryRun) {
+    for (const target of targets) {
+      copiedFiles += copyVisualAssetsIntoPlayable(visualEntityDirectory, target);
+    }
+  }
+  return { targets, copiedFiles };
+}
+
 function refreshInstalledVisuals(options = {}) {
   if (!options.gohInstall || !options.sprocketInstall || !options.stagingRoot) {
     throw new Error('Visual refresh requires gohInstall, sprocketInstall and stagingRoot.');
@@ -466,6 +523,7 @@ function refreshInstalledVisuals(options = {}) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupRoot = path.join(gohInstall, 's2g_backups', installed.name, stamp, 'visual-refresh');
     const backupEntity = path.join(backupRoot, 'entity');
+    let playableRefresh = { targets: [], copiedFiles: 0 };
     if (!options.dryRun) {
       fs.mkdirSync(backupRoot, { recursive: true });
       const temporary = `${targetEntityDirectory}.s2g-visual-refresh-${process.pid}`;
@@ -487,6 +545,12 @@ function refreshInstalledVisuals(options = {}) {
         fs.copyFileSync(path.join(stage, 's2g-visual-validation-report.json'), path.join(installed.root, 's2g-visual-validation-report.json'));
         const finalValidation = validateVehicleVisual(installed.root);
         if (!finalValidation.valid) throw new Error(finalValidation.errors.join(' '));
+        playableRefresh = refreshPlayableVisualCopies(
+          installed.root,
+          generated.entityId,
+          targetEntityDirectory,
+          { dryRun: false }
+        );
       } catch (error) {
         if (fs.existsSync(temporary)) fs.rmSync(temporary, { recursive: true, force: true });
         if (fs.existsSync(targetEntityDirectory)) fs.rmSync(targetEntityDirectory, { recursive: true, force: true });
@@ -497,6 +561,13 @@ function refreshInstalledVisuals(options = {}) {
         }
         throw error;
       }
+    } else {
+      playableRefresh = refreshPlayableVisualCopies(
+        installed.root,
+        generated.entityId,
+        targetEntityDirectory,
+        { dryRun: true }
+      );
     }
     results.push({
       mod: installed.name,
@@ -506,10 +577,11 @@ function refreshInstalledVisuals(options = {}) {
       scale,
       staging: stage,
       target: targetEntityDirectory,
+      playableTargets: playableRefresh.targets,
       backup: options.dryRun ? null : backupRoot,
       valid: true,
       warnings: stagedValidation.warnings || [],
-      gameplayFilesModified: 0,
+      gameplayFilesModified: playableRefresh.copiedFiles,
       dryRun: Boolean(options.dryRun)
     });
   }

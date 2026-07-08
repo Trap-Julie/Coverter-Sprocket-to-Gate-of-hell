@@ -576,6 +576,20 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
     .join('\n');
 }
 
+function assetFileNames(asset) {
+  if (!asset) return [];
+  if (Array.isArray(asset.files) && asset.files.length) {
+    return asset.files.map((file) => file && file.fileName).filter(Boolean);
+  }
+  return asset.fileName ? [asset.fileName] : [];
+}
+
+function volumeViewsForAsset(asset, indent = '') {
+  const files = assetFileNames(asset);
+  if (!files.length) return null;
+  return files.map((fileName) => `${indent}{VolumeView "${fileName}"}`).join('\n');
+}
+
 function riggedHullFragment(
   rig,
   riggedGeometry,
@@ -610,28 +624,18 @@ function riggedHullFragment(
   const mantletView = gunMount ? `    {VolumeView "${gunMount.fileName}"}` : '';
   const gunVolumes = [
     mantletView,
-    sprocketAccessories && sprocketAccessories.assets.gun &&
-      `    {VolumeView "${sprocketAccessories.assets.gun.fileName}"}`,
-    sprocketAccessories && sprocketAccessories.internalAssets.gun &&
-      `    {VolumeView "${sprocketAccessories.internalAssets.gun.fileName}"}`,
+    volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.gun, '    '),
+    volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.gun, '    '),
     secondaryWeaponForesightFragment(sprocketAccessories, 'gun'),
     ...(sprocketTextures && sprocketTextures.instances || [])
       .filter((instance) => instance.role === 'gun')
       .map((instance) => `    {VolumeView "${instance.fileName}"}`),
     gunBone
   ].filter(Boolean).join('\n');
-  const bodyAccessories = sprocketAccessories && sprocketAccessories.assets.body
-    ? `{VolumeView "${sprocketAccessories.assets.body.fileName}"}`
-    : null;
-  const turretAccessories = sprocketAccessories && sprocketAccessories.assets.turret
-    ? `  {VolumeView "${sprocketAccessories.assets.turret.fileName}"}`
-    : null;
-  const bodyInternals = sprocketAccessories && sprocketAccessories.internalAssets.body
-    ? `{VolumeView "${sprocketAccessories.internalAssets.body.fileName}"}`
-    : null;
-  const turretInternals = sprocketAccessories && sprocketAccessories.internalAssets.turret
-    ? `  {VolumeView "${sprocketAccessories.internalAssets.turret.fileName}"}`
-    : null;
+  const bodyAccessories = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.body, '  ');
+  const turretAccessories = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.turret, '  ');
+  const bodyInternals = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.body, '  ');
+  const turretInternals = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.turret, '  ');
   const lift = Number(hullLiftGem) || 0;
   const bodySecondaryWeapons = secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]);
   const turretSecondaryWeapons = secondaryWeaponForesightFragment(sprocketAccessories, 'turret');
@@ -649,8 +653,8 @@ function riggedHullFragment(
     '{bone "s2g_hull_visual"',
     `  {Position 0 0 ${lift}}`,
     `  {VolumeView "${hull.fileName}"}`,
-    bodyAccessories && `  ${bodyAccessories}`,
-    bodyInternals && `  ${bodyInternals}`,
+    bodyAccessories,
+    bodyInternals,
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
     bodySecondaryWeapons,
@@ -716,10 +720,8 @@ function multiRiggedHullFragment(
         `      ${gun.pivotInTurretGem.join(' ')}`,
         '    }',
         gunPart ? `    {VolumeView "${gunPart.fileName}"}` : null,
-        sprocketAccessories && sprocketAccessories.assets[gunRole]
-          ? `    {VolumeView "${sprocketAccessories.assets[gunRole].fileName}"}` : null,
-        sprocketAccessories && sprocketAccessories.internalAssets[gunRole]
-          ? `    {VolumeView "${sprocketAccessories.internalAssets[gunRole].fileName}"}` : null,
+        volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets[gunRole], '    '),
+        volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[gunRole], '    '),
         secondaryWeaponForesightFragment(sprocketAccessories, gunRole),
         weapon ? `    {bone "${gun.modelBone}"` : null,
         weapon ? `      {parameters "id=${gun.modelBone};"}` : null,
@@ -740,10 +742,8 @@ function multiRiggedHullFragment(
         Number(turret.pivotGem[2]) + lift
       ].join(' ')}}`,
       turretPart ? `  {VolumeView "${turretPart.fileName}"}` : null,
-      sprocketAccessories && sprocketAccessories.assets[turretRole]
-        ? `  {VolumeView "${sprocketAccessories.assets[turretRole].fileName}"}` : null,
-      sprocketAccessories && sprocketAccessories.internalAssets[turretRole]
-        ? `  {VolumeView "${sprocketAccessories.internalAssets[turretRole].fileName}"}` : null,
+      volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets[turretRole], '  '),
+      volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[turretRole], '  '),
       secondaryWeaponForesightFragment(sprocketAccessories, turretRole),
       gunBlocks,
       '}'
@@ -753,10 +753,8 @@ function multiRiggedHullFragment(
     '{bone "s2g_hull_visual"',
     `  {Position 0 0 ${lift}}`,
     `  {VolumeView "${hull.fileName}"}`,
-    sprocketAccessories && sprocketAccessories.assets.body
-      ? `  {VolumeView "${sprocketAccessories.assets.body.fileName}"}` : null,
-    sprocketAccessories && sprocketAccessories.internalAssets.body
-      ? `  {VolumeView "${sprocketAccessories.internalAssets.body.fileName}"}` : null,
+    volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.body, '  '),
+    volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.body, '  '),
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
     secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]),
@@ -824,45 +822,88 @@ function remapEplyFileToAtlas(filePath, rect, atlas) {
   };
 }
 
-function applyVehicleAtlasUv(paths, atlas, mesh, riggedGeometry, sprocketWeapons, sprocketAccessories) {
-  if (!atlas || !atlas.layout || !atlas.layout.zones) return null;
-  const mapped = [];
-  const remapMesh = (target, zone, fileName) => {
-    const rect = atlas.layout.zones[zone];
-    remapMeshUvToAtlas(target, rect, atlas.size, atlas.layout.paddingPixels);
-    addMeshTangents(target);
-    mapped.push({ fileName, zone, rect, vertexCount: target.vertices.length, triangleCount: target.indices.length / 3 });
-  };
-  if (riggedGeometry) {
-    for (const part of riggedGeometry.parts) remapMesh(part.mesh, atlasZoneForRigPart(part), part.fileName);
-  } else {
-    remapMesh(mesh, 'hull', 'body.ply');
+function meshUvBounds(mesh) {
+  const vertices = mesh && mesh.vertices || [];
+  if (!vertices.length) return null;
+  const min = [Infinity, Infinity];
+  const max = [-Infinity, -Infinity];
+  let nonFinite = 0;
+  for (const vertex of vertices) {
+    const uv = Array.isArray(vertex.uv) ? vertex.uv : [NaN, NaN];
+    for (let axis = 0; axis < 2; axis += 1) {
+      const value = Number(uv[axis]);
+      if (!Number.isFinite(value)) {
+        nonFinite += 1;
+        continue;
+      }
+      min[axis] = Math.min(min[axis], value);
+      max[axis] = Math.max(max[axis], value);
+    }
   }
-  const remapWritten = (fileName, zone) => {
-    if (!fileName || !fileName.endsWith('.ply')) return;
-    const filePath = path.join(paths.entityDirectory, fileName);
-    const result = remapEplyFileToAtlas(filePath, atlas.layout.zones[zone], atlas);
-    if (result) mapped.push({ ...result, zone, rect: atlas.layout.zones[zone] });
-  };
-  for (const fileName of sprocketWeapons && sprocketWeapons.references || []) remapWritten(fileName, 'gun');
-  for (const asset of Object.values(sprocketAccessories && sprocketAccessories.assets || {})) {
-    remapWritten(asset.fileName, 'accessories');
-  }
-  for (const asset of Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {})) {
-    remapWritten(asset.fileName, 'fixed');
-  }
-  const knownAccessoryFiles = new Set([
-    ...Object.values(sprocketAccessories && sprocketAccessories.assets || {}).map((asset) => asset.fileName),
-    ...Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {}).map((asset) => asset.fileName)
-  ]);
-  for (const fileName of sprocketAccessories && sprocketAccessories.references || []) {
-    if (fileName.endsWith('.ply') && !knownAccessoryFiles.has(fileName)) remapWritten(fileName, 'accessories');
+  if (!Number.isFinite(min[0]) || !Number.isFinite(min[1]) ||
+      !Number.isFinite(max[0]) || !Number.isFinite(max[1])) {
+    return { min: null, max: null, size: null, nonFinite };
   }
   return {
-    method: 'logical non-overlapping component zones in one editable vehicle atlas',
+    min,
+    max,
+    size: max.map((value, axis) => value - min[axis]),
+    nonFinite
+  };
+}
+
+function applyVehicleAtlasUv(paths, atlas, mesh, riggedGeometry, sprocketWeapons, sprocketAccessories) {
+  if (!atlas || !atlas.layout || !atlas.layout.zones) return null;
+  const preserved = [];
+  const preserveMesh = (target, zone, fileName) => {
+    const bounds = meshUvBounds(target);
+    preserved.push({
+      fileName,
+      zone,
+      uvBounds: bounds,
+      vertexCount: target.vertices.length,
+      triangleCount: target.indices.length / 3
+    });
+  };
+  if (riggedGeometry) {
+    for (const part of riggedGeometry.parts) preserveMesh(part.mesh, atlasZoneForRigPart(part), part.fileName);
+  } else {
+    preserveMesh(mesh, 'hull', 'body.ply');
+  }
+  const preserveWritten = (fileName, zone) => {
+    if (!fileName || !fileName.endsWith('.ply')) return;
+    const filePath = path.join(paths.entityDirectory, fileName);
+    if (!fs.existsSync(filePath)) return;
+    const parsed = parseEply(fs.readFileSync(filePath));
+    preserved.push({
+      fileName,
+      zone,
+      uvBounds: meshUvBounds(parsedEplyMesh(parsed)),
+      vertexCount: parsed.vertexCount,
+      triangleCount: parsed.indexCount / 3
+    });
+  };
+  for (const fileName of sprocketWeapons && sprocketWeapons.references || []) preserveWritten(fileName, 'gun');
+  for (const asset of Object.values(sprocketAccessories && sprocketAccessories.assets || {})) {
+    for (const fileName of assetFileNames(asset)) preserveWritten(fileName, 'accessories');
+  }
+  for (const asset of Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {})) {
+    for (const fileName of assetFileNames(asset)) preserveWritten(fileName, 'fixed');
+  }
+  const knownAccessoryFiles = new Set([
+    ...Object.values(sprocketAccessories && sprocketAccessories.assets || {}).flatMap(assetFileNames),
+    ...Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {}).flatMap(assetFileNames)
+  ]);
+  for (const fileName of sprocketAccessories && sprocketAccessories.references || []) {
+    if (fileName.endsWith('.ply') && !knownAccessoryFiles.has(fileName)) preserveWritten(fileName, 'accessories');
+  }
+  return {
+    method: 'Sprocket source UVs preserved for runtime vehicle paint; editable atlas kept for decals and future zone editing',
+    runtimeUvMode: 'preserve_sprocket_source_uv',
     atlasSize: atlas.size,
     paddingPixels: atlas.layout.paddingPixels,
-    mapped
+    mapped: [],
+    preserved
   };
 }
 
@@ -955,8 +996,10 @@ function validateVehicleVisual(modRoot) {
   }
   const internalAssets = manifest.sprocketAccessories && manifest.sprocketAccessories.internalAssets;
   for (const asset of Object.values(internalAssets || {})) {
-    if (!modelSource.includes(`{VolumeView "${asset.fileName}"}`)) {
-      errors.push(`Internal Sprocket asset is not attached to the visual rig: ${asset.fileName}.`);
+    for (const fileName of assetFileNames(asset)) {
+      if (!modelSource.includes(`{VolumeView "${fileName}"}`)) {
+        errors.push(`Internal Sprocket asset is not attached to the visual rig: ${fileName}.`);
+      }
     }
   }
   if (manifest.sprocketTextures) {
@@ -1102,13 +1145,19 @@ function validateVehicleVisual(modRoot) {
   const runningGear = manifest.sprocketRunningGear;
   if (runningGear && runningGear.lateralPlacement) {
     const lateral = runningGear.lateralPlacement;
-    const deviation = Math.abs(Number(lateral.trackCenterM) - Number(lateral.sourceTrackCenterM));
-    if (!Number.isFinite(deviation) || deviation > 1e-6 || Number(lateral.outwardShiftM) !== 0 || !lateral.exactSourcePlacement) {
-      errors.push(`Track lateral placement differs from Sprocket by ${deviation} m.`);
+    const expectedCenter = Number(lateral.innerEdgeDatumM) + Number(lateral.beltHalfWidthM);
+    const deviation = Math.abs(Number(lateral.trackCenterM) - expectedCenter);
+    const wheelDeviation = Math.abs(
+      Number(lateral.wheelCenterDatumM || lateral.wheelTrackCenterM || lateral.sourceTrackCenterM) +
+      Number(lateral.outwardShiftM || 0) -
+      Number(lateral.trackCenterM)
+    );
+    if (!Number.isFinite(deviation) || deviation > 1e-6 || !Number.isFinite(wheelDeviation) || wheelDeviation > 1e-6) {
+      errors.push(`Track lateral placement differs from Sprocket separation/belt-width datum by ${deviation} m.`);
     }
     if (lateral.possibleHullIntersection) {
       warnings.push(
-        `Authored Sprocket track envelope overlaps the rendered hull/fender bound by ${Number(lateral.hullOverlapM).toFixed(4)} m; no automatic offset was applied.`
+        `Authored Sprocket track envelope overlaps the rendered hull/fender bound by ${Number(lateral.hullOverlapM).toFixed(4)} m after wheel-centreline placement.`
       );
     }
   }
@@ -1540,10 +1589,11 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     sourcePath: vehicleIr.source.path,
     problemsDetected: [...validation.errors, ...validation.warnings],
     correctionsApplied: [
-      'Exact Sprocket track-side lateral placement retained without hull-width offset.',
+      'Track belt lateral placement follows Sprocket separation plus half belt width.',
+      'Track-link meshes recentered on their Sprocket belt centreline before left/right placement.',
       'Placed 3D parts transformed with Unity Quaternion.Euler Z-X-Y surface frames.',
-      'Sprocket paint, condition, grime, roughness, metallic and normal data baked into one logical atlas.',
-      'Hull, turret, gun, accessories, fixed parts and emblems assigned separate editable atlas zones.'
+      'Sprocket paint, condition, grime, roughness, metallic and normal data baked into source-UV runtime textures.',
+      'Editable atlas still generated for decals, emblems and future per-zone repainting without stretching runtime UVs.'
     ],
     filesModified: [...new Set([
       path.relative(paths.root, paths.mdlPath),

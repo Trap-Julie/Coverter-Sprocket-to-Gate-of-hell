@@ -35,23 +35,28 @@ node src/s2g/cli.js calibrate-scale `
 - duplication par face pour conserver des normales franches ;
 - correction des normales orientées vers le centre de chaque structure ;
 - winding horaire GEM ;
-- UV planaires appliqués à la peinture Sprocket exportée ;
+- UV Sprocket conservés pour la texture runtime ;
 - matériau local éditable, sans texture de carrosserie vanilla.
 
 ## Peintures et emblèmes éditables
 
 Le premier `paintJob` du blueprint fournit la texture principale. Le générateur
-écrit `textures/editable/s2g_vehicle_atlas.png` et son plan
-`s2g_vehicle_atlas.json`. Caisse, tourelle, canon, accessoires, pièces fixes et
-emblèmes occupent des zones séparées avec quatre pixels de marge. Le runtime
-utilise un diffuse unique, une carte specular dérivée de l'ARM et une normal map
-BC3 avec mipmaps.
+écrit une texture runtime complète (`textures/runtime/s2g_vehicle_diffuse.tga`)
+qui garde les UV Sprocket d'origine afin de conserver la densité du camouflage.
+Il écrit aussi `textures/editable/s2g_vehicle_atlas.png` et son plan
+`s2g_vehicle_atlas.json` pour les décals, emblèmes et le futur éditeur par zones.
+Le runtime utilise un diffuse unique, une carte specular dérivée de l'ARM et une
+normal map BC3 avec mipmaps.
 
 Chaque objet `decal`/`decalTransform` résolu produit un petit mesh projeté,
 attaché à `body`, `turret` ou `gun` selon sa hiérarchie. Les images d'emblème
 sont dédupliquées, copiées en PNG éditable et converties en TGA avec alpha. Le
 M6A1 de contrôle exporte 25 instances pour 6 emblèmes uniques ; l'AV-3 actuel
 n'a aucun décal placé et exporte seulement son camouflage.
+
+Les accessoires et plaques Sprocket placés sont exportés en double-face. Les
+pièces très fines restent donc visibles dans GoH même lorsque leur normale
+source pointe du mauvais côté pour le backface culling GEM.
 
 Résultat AV-3 :
 
@@ -139,17 +144,23 @@ Il n'utilise aucun mesh T-35. Pour chaque blueprint, le convertisseur :
 - extrait automatiquement les vrais meshes LOD0 avec AssetStudio CLI ;
 - développe les groupes de roues et leur espacement longitudinal ;
 - place les roues gauche et droite selon la séparation et les déports Sprocket ;
+- utilise `track.separation / 2` comme bord intérieur de bande, puis ajoute la
+  demi-largeur réelle de la chenille ;
 - redimensionne chaque mesh avec les dimensions de la pièce et du blueprint ;
 - calcule l'enveloppe tendue autour des roues actives ;
 - répète le vrai maillon Sprocket selon le pitch du blueprint ;
+- recentre la mesh de maillon sur sa largeur pour que le bone `trackl`/`trackr`
+  soit vraiment le centre de bande ;
+- garde les supports et bras de suspension à l'endroit lors des inversions
+  avant/arrière ;
 - recale le train sur le sol, puis relève seulement la caisse selon
   `groundClearance`.
 
 Pour l'AV-3, cela produit 20 roues, car `rollersEnabled` vaut `false`, 77
-maillons B1 par côté, des centres de chenilles à `±0,731 m`, une largeur de
-chenille de `0,376 m` et une garde au sol de caisse de `0,211 m`. Le placement
-utilise directement les centres Sprocket à `±0,731 m`. La largeur du châssis
-sert uniquement au diagnostic et ne déplace plus les roues ou les chenilles.
+maillons B1 par côté, un bord intérieur de bande à `±0,731 m` et une largeur de
+chenille de `0,376 m`. Le visuel place donc les centres de bandes à `±0,919 m`,
+avec une garde au sol de caisse de `0,211 m`. La largeur du châssis sert
+uniquement au diagnostic et ne déplace plus les roues.
 L'entité anti-cache est
 `s2g_av_3_f_1939_visual_scale25_sprocketnative24rg`.
 

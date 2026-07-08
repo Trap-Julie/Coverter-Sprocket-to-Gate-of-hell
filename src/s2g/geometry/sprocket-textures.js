@@ -295,11 +295,17 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const runtimeName = 's2g_vehicle_diffuse.tga';
   const specularName = 's2g_vehicle_specular.tga';
   const normalName = 's2g_vehicle_normal_bc3.dds';
+  const atlasRuntimeName = 's2g_vehicle_atlas_diffuse.tga';
+  const atlasSpecularName = 's2g_vehicle_atlas_specular.tga';
+  const atlasNormalName = 's2g_vehicle_atlas_normal_bc3.dds';
   fs.writeFileSync(path.join(editableDirectory, editableName), encodePng(sourceAtlas));
   fs.writeFileSync(path.join(editableDirectory, bakedName), encodePng(bakedAtlas));
-  fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedAtlas));
-  fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularAtlas));
-  fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalAtlas));
+  fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
+  fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularPaint));
+  fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalPaint));
+  fs.writeFileSync(path.join(runtimeDirectory, atlasRuntimeName), encodeTga(bakedAtlas));
+  fs.writeFileSync(path.join(runtimeDirectory, atlasSpecularName), encodeTga(specularAtlas));
+  fs.writeFileSync(path.join(runtimeDirectory, atlasNormalName), encodeDdsBc3(normalAtlas));
   const atlasMetadata = {
     schemaVersion: '1.0.0',
     size: atlasSize,
@@ -315,6 +321,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       source: asset.source,
       rect: asset.rect
     })),
+    runtimeUvMode: 'source Sprocket UVs preserved for hull, turret, gun and accessories; atlas is used for decals/editing sidecar',
     editing: 'Edit one logical zone in s2g_vehicle_atlas.png, then rebuild the runtime TGA without changing UVs.'
   };
   fs.writeFileSync(
@@ -328,16 +335,22 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     `textures/editable/${parametersName}`,
     `textures/runtime/${runtimeName}`,
     `textures/runtime/${specularName}`,
-    `textures/runtime/${normalName}`
+    `textures/runtime/${normalName}`,
+    `textures/runtime/${atlasRuntimeName}`,
+    `textures/runtime/${atlasSpecularName}`,
+    `textures/runtime/${atlasNormalName}`
   );
   const vehicleDiffuse = 'textures/runtime/s2g_vehicle_diffuse';
   const vehicleSpecular = 'textures/runtime/s2g_vehicle_specular';
   const vehicleNormal = 'textures/runtime/s2g_vehicle_normal_bc3';
+  const atlasDiffuse = 'textures/runtime/s2g_vehicle_atlas_diffuse';
+  const atlasSpecular = 'textures/runtime/s2g_vehicle_atlas_specular';
+  const atlasNormal = 'textures/runtime/s2g_vehicle_atlas_normal_bc3';
   const decalMaterialName = 's2g_vehicle_decal.mtl';
   if (assetsByImage.size) {
     fs.writeFileSync(
       path.join(entityDirectory, decalMaterialName),
-      textureMaterial(vehicleDiffuse, 'blend'),
+      textureMaterial(atlasDiffuse, 'blend'),
       'utf8'
     );
     references.push(decalMaterialName);
@@ -364,7 +377,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       materialName: decalMaterialName,
       atlasRect: asset.rect,
       editableTexture: `textures/editable/${bakedName}`,
-      runtimeTexture: `textures/runtime/${runtimeName}`
+      runtimeTexture: `textures/runtime/${atlasRuntimeName}`
     });
   }
   return {
@@ -372,12 +385,16 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     vehicleDiffuse,
     vehicleSpecular,
     vehicleNormal,
+    atlasDiffuse,
+    atlasSpecular,
+    atlasNormal,
     material: textureMaterial(vehicleDiffuse, 'test', {
       bump: vehicleNormal,
       specular: vehicleSpecular
     }),
     primaryPaint,
-    bakeMethod: 'single logical atlas; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
+    bakeMethod: 'source Sprocket UVs for runtime paint; editable atlas sidecar for decals/logical zones; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
+    runtimeUvMode: 'preserve_sprocket_source_uv',
     paintSource,
     paintResolution,
     atlas: atlasMetadata,
