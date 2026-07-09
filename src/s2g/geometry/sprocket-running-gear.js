@@ -119,8 +119,10 @@ function groupRoadwheelsForSuspension(instances) {
   for (const side of ['left', 'right']) {
     const wheels = instances.filter((wheel) => wheel.side === side && wheel.kind === 'roadwheel');
     const perGroup = Math.max(1, Number(wheels[0] && wheels[0].array && wheels[0].array.perGroup || 1));
-    for (let start = 0; start < wheels.length; start += perGroup) {
-      result[side].push(wheels.slice(start, start + perGroup));
+    const perAxle = Math.max(1, Number(wheels[0] && wheels[0].perAxle || 1));
+    const wheelsPerSuspension = perGroup * perAxle;
+    for (let start = 0; start < wheels.length; start += wheelsPerSuspension) {
+      result[side].push(wheels.slice(start, start + wheelsPerSuspension));
     }
   }
   return result;
@@ -158,7 +160,7 @@ function sprocketSuspensionProfile(ir) {
     limitsM: [-travelM, travelM],
     responseSpeed,
     mapping: {
-      grouping: 'roadwheel array perGroup',
+      grouping: 'roadwheel array perGroup * perAxle',
       travel: hasArmLength
         ? 'armLength(mm) / 1000 * abs(cos(targetAngle)), clamped to GoH 0.03..0.16 m'
         : 'fallback 0.08 m',

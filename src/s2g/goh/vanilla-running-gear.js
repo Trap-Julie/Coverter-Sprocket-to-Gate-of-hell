@@ -156,27 +156,43 @@ function automaticWheelInstances(ir) {
       const perGroup = definition.array
         ? Math.max(1, Math.round(Number(definition.array.perGroup) || 1))
         : 1;
-      const axleSpacing = definition.array ? Number(definition.array.spacingM) || 0 : 0;
+      const perAxle = kind === 'roadwheel'
+        ? Math.max(1, Math.round(Number(definition.perAxle) || 1))
+        : 1;
+      const groupSpacing = definition.array ? Number(definition.array.spacingM) || 0 : 0;
+      const pairedWheelStepM = kind === 'roadwheel' && perGroup > 1
+        ? Math.max(0, Number(definition.diameterM) || 0) + Math.max(0, groupSpacing)
+        : groupSpacing;
+      const pairedAxleStepM = kind === 'roadwheel' && perAxle > 1
+        ? Math.max(0.02, Number(definition.widthM) || 0.02)
+        : 0;
       lengths.forEach((length, groupIndex) => {
         for (let axleIndex = 0; axleIndex < perGroup; axleIndex += 1) {
-          const lateralOffset = (axleIndex - (perGroup - 1) / 2) * axleSpacing;
-          result.push({
-            kind,
-            objectVuid: definition.objectVuid,
-            partGuid: definition.partGuid || null,
-            mountPartGuid: definition.mountPartGuid || null,
-            mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
-            mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
-            mountRearFacing: Boolean(definition.mountRearFacing),
-            side: sideName,
-            index: groupIndex * perGroup + axleIndex,
-            groupIndex,
-            axleIndex,
-            sourcePosition: [width + sideSign * lateralOffset, height, length],
-            diameterM: Number(definition.diameterM),
-            widthM: Number(definition.widthM),
-            array: definition.array ? { ...definition.array } : null
-          });
+          const groupOffset = (axleIndex - (perGroup - 1) / 2) * pairedWheelStepM;
+          for (let wheelIndex = 0; wheelIndex < perAxle; wheelIndex += 1) {
+            const axlePairOffset = (wheelIndex - (perAxle - 1) / 2) * pairedAxleStepM;
+            const lateralOffset = kind === 'roadwheel' ? axlePairOffset : groupOffset;
+            const longitudinalOffset = kind === 'roadwheel' ? groupOffset : 0;
+            result.push({
+              kind,
+              objectVuid: definition.objectVuid,
+              partGuid: definition.partGuid || null,
+              mountPartGuid: definition.mountPartGuid || null,
+              mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
+              mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
+              mountRearFacing: Boolean(definition.mountRearFacing),
+              side: sideName,
+              index: groupIndex * perGroup * perAxle + axleIndex * perAxle + wheelIndex,
+              groupIndex,
+              axleIndex,
+              wheelIndex,
+              perAxle,
+              sourcePosition: [width + sideSign * lateralOffset, height, length + longitudinalOffset],
+              diameterM: Number(definition.diameterM),
+              widthM: Number(definition.widthM),
+              array: definition.array ? { ...definition.array } : null
+            });
+          }
         }
       });
     }

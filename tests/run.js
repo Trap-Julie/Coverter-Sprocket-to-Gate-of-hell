@@ -1706,6 +1706,40 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.strictEqual(wideHull.possibleHullIntersection, true);
 });
 
+test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
+  const runningGear = {
+    trackSides: [
+      { transform: { positionM: [-0.7885, 0, 0] } },
+      { transform: { positionM: [0.7885, 0, 0] } }
+    ],
+    sprockets: [],
+    idlers: [],
+    rollers: [],
+    roadwheels: [{
+      transform: { positionM: [0, 0.025, -2.14] },
+      diameterM: 0.3,
+      widthM: 0.07,
+      perAxle: 2,
+      array: { count: 1, perGroup: 2, spacingM: 0.135, lengthM: 6, xOffsetM: 0.36 }
+    }]
+  };
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 6, rollersEnabled: false }],
+      runningGear
+    }
+  });
+  const groups = groupRoadwheelsForSuspension(wheels);
+  assert.deepStrictEqual(groups.left.map((group) => group.length), [4]);
+  assert.deepStrictEqual(groups.right.map((group) => group.length), [4]);
+  const left = groups.left[0];
+  const numericSort = (leftValue, rightValue) => leftValue - rightValue;
+  const longitudinal = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort(numericSort);
+  const lateral = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort(numericSort);
+  assert.deepStrictEqual(longitudinal, [-2.3575, -1.9225]);
+  assert.deepStrictEqual(lateral, [-0.8235, -0.7535]);
+});
+
 test('centres Sprocket track link meshes on the belt centreline', () => {
   const source = {
     vertices: [
