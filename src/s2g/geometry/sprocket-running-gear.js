@@ -457,7 +457,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     wheelInstances || automaticWheelInstances(ir)
   );
   const beltHalfWidthM = Number(ir.mobility.trackBelts[0].widthM) / 2;
-  const visualOutwardClearanceM = 0.035;
+  const visualOutwardClearanceM = 0.055;
   const measuredHullHalfWidthM = Number.isFinite(Number(hullHalfWidthM))
     ? Number(hullHalfWidthM)
     : Number(ir.physical.dimensionsM.width) / 2;

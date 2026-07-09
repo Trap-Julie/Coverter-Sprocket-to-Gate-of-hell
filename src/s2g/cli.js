@@ -368,7 +368,8 @@ function refreshInstalledVisualsCommand(options) {
     `${options.dryRun ? 'Simulation' : 'Rafraichissement visuel'} : ${results.length} vehicule(s)`,
     ...results.flatMap((result) => [
       `- ${result.mod}: ${result.entityId} (${result.valid ? 'valide' : 'invalide'})`,
-      `  copies jouables: ${(result.playableTargets || []).length} dossier(s), fichiers remplaces: ${result.gameplayFilesModified}`
+      `  copies jouables: ${(result.playableTargets || []).length} dossier(s), fichiers remplaces: ${result.gameplayFilesModified}`,
+      `  blindage spare: ${result.playableExtensionRefresh && result.playableExtensionRefresh.externalSpareArmorCount || 0}`
     ]),
     ''
   ].join('\n'));

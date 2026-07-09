@@ -166,7 +166,8 @@ function riggedVolumeFragment(
   runningGear,
   sprocketWeapons,
   armorPolyhedra = {},
-  damageModules = null
+  damageModules = null,
+  spareArmor = null
 ) {
   if (!riggedGeometry) return { fragment: '', volumes: [] };
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
@@ -236,6 +237,24 @@ function riggedVolumeFragment(
       max: [...half],
       size: [...module.sizeGem]
     }, `internal_${module.component}`);
+  }
+
+  for (const module of spareArmor && spareArmor.modules || []) {
+    if (!module || !module.bounds) continue;
+    definitions.push(boxVolume(module.volumeName, module.bone, module.bounds));
+    volumes.push({
+      name: module.volumeName,
+      bone: module.bone,
+      shape: 'box',
+      role: 'spare_armor',
+      component: module.component,
+      kind: module.kind,
+      partGuid: module.partGuid,
+      partName: module.partName,
+      thicknessMm: module.thicknessMm,
+      detachable: true,
+      bounds: module.bounds
+    });
   }
 
   if (sprocketWeapons) {
@@ -590,6 +609,17 @@ function volumeViewsForAsset(asset, indent = '') {
   return files.map((fileName) => `${indent}{VolumeView "${fileName}"}`).join('\n');
 }
 
+function spareArmorFragmentsForRole(sprocketAccessories, role, indent = '') {
+  const fragments = sprocketAccessories &&
+    sprocketAccessories.spareArmor &&
+    sprocketAccessories.spareArmor.fragmentsByRole &&
+    sprocketAccessories.spareArmor.fragmentsByRole[role] || [];
+  if (!fragments.length) return null;
+  return fragments.map((fragment) =>
+    fragment.split(/\r?\n/).map((line) => `${indent}${line}`).join('\n')
+  ).join('\n');
+}
+
 function riggedHullFragment(
   rig,
   riggedGeometry,
@@ -626,6 +656,7 @@ function riggedHullFragment(
     mantletView,
     volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.gun, '    '),
     volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.gun, '    '),
+    spareArmorFragmentsForRole(sprocketAccessories, 'gun', '    '),
     secondaryWeaponForesightFragment(sprocketAccessories, 'gun'),
     ...(sprocketTextures && sprocketTextures.instances || [])
       .filter((instance) => instance.role === 'gun')
@@ -634,6 +665,8 @@ function riggedHullFragment(
   ].filter(Boolean).join('\n');
   const bodyAccessories = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.body, '  ');
   const turretAccessories = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.turret, '  ');
+  const bodySpareArmor = spareArmorFragmentsForRole(sprocketAccessories, 'body', '  ');
+  const turretSpareArmor = spareArmorFragmentsForRole(sprocketAccessories, 'turret', '  ');
   const bodyInternals = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.body, '  ');
   const turretInternals = volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.turret, '  ');
   const lift = Number(hullLiftGem) || 0;
@@ -654,6 +687,7 @@ function riggedHullFragment(
     `  {Position 0 0 ${lift}}`,
     `  {VolumeView "${hull.fileName}"}`,
     bodyAccessories,
+    bodySpareArmor,
     bodyInternals,
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
@@ -664,6 +698,7 @@ function riggedHullFragment(
     `  {Position ${turretPosition.join(' ')}}`,
     turretView,
     turretAccessories,
+    turretSpareArmor,
     turretInternals,
     turretSecondaryWeapons,
     turretDecals,
@@ -722,6 +757,7 @@ function multiRiggedHullFragment(
         gunPart ? `    {VolumeView "${gunPart.fileName}"}` : null,
         volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets[gunRole], '    '),
         volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[gunRole], '    '),
+        spareArmorFragmentsForRole(sprocketAccessories, gunRole, '    '),
         secondaryWeaponForesightFragment(sprocketAccessories, gunRole),
         weapon ? `    {bone "${gun.modelBone}"` : null,
         weapon ? `      {parameters "id=${gun.modelBone};"}` : null,
@@ -744,6 +780,7 @@ function multiRiggedHullFragment(
       turretPart ? `  {VolumeView "${turretPart.fileName}"}` : null,
       volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets[turretRole], '  '),
       volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[turretRole], '  '),
+      spareArmorFragmentsForRole(sprocketAccessories, turretRole, '  '),
       secondaryWeaponForesightFragment(sprocketAccessories, turretRole),
       gunBlocks,
       '}'
@@ -755,6 +792,7 @@ function multiRiggedHullFragment(
     `  {VolumeView "${hull.fileName}"}`,
     volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.body, '  '),
     volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.body, '  '),
+    spareArmorFragmentsForRole(sprocketAccessories, 'body', '  '),
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
     secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]),
@@ -1428,7 +1466,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     runningGear,
     sprocketWeapons,
     armorPolyhedra,
-    damageModules
+    damageModules,
+    sprocketAccessories && sprocketAccessories.spareArmor
   );
   const crewEntries = primaryRig ? crewEntryFragment(mesh, runningGear) : null;
   const damageEffects = primaryRig
@@ -1523,6 +1562,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     } : null,
     physicalVolumes: physicalVolumes.volumes,
     sprocketArmor: armorPolyhedra,
+    spareArmor: sprocketAccessories && sprocketAccessories.spareArmor,
     damageModules,
     damageEffects,
     crewEntryPoints: crewEntries && crewEntries.points,

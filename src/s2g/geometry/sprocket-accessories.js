@@ -4,11 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const { calculateBounds } = require('../sprocket/geometry');
 const { loadCatalog } = require('../sprocket/addressables-catalog');
-const { loadPartRegistry, sprocketDataDirectory } = require('../sprocket/part-registry');
+const { loadPartRegistry, requirePart, sprocketDataDirectory } = require('../sprocket/part-registry');
 const { extractAddressableMesh } = require('../sprocket/assetstudio-extractor');
 const { parseObjFile, normalize, ensureGemWinding } = require('./obj-mesh');
 const { applyWorldTransform, applyWorldTransformUnityEuler } = require('./coordinate-system');
 const { sprocketToGem } = require('./gem-mesh');
+const { automaticWheelInstances } = require('../goh/vanilla-running-gear');
 const {
   collectPartModels,
   applyChain,
@@ -75,6 +76,65 @@ const SECONDARY_WEAPON_PARTS = Object.freeze({
 });
 
 const MAX_EPLY_VERTICES = 64000;
+
+const NATIVE_DECORATION_TEXTURE_NAMES = new Set([
+  'sandbag1',
+  'sandbag2',
+  'sandbag3',
+  'woodenblock',
+  'tarp',
+  'shovelandaxe',
+  'log',
+  'fireextinguisherandcutters',
+  'bedrolls',
+  'woodentrimvane',
+  'usjerrycan',
+  'woodencrate'
+]);
+
+const NATIVE_DECORATION_TEXTURE_GUIDS = new Set([
+  'e003986a-95c7-47ea-9fa5-fb346796043b',
+  '0498f201-cd4b-43ff-9356-2c10daf226ad',
+  '812e4632-ea57-464e-8b73-2eb9cc1761f2',
+  '47e83e22-9b97-4dc1-a9d3-12ca2d043453',
+  '7d9815e2-29ff-4bec-8761-0246203bb460',
+  '2f657c6e-8ef0-4340-a177-4db561ba97bf',
+  '5ab6e921-8670-49d4-b31a-7bcb33a8855f',
+  'e8fb9555-27cf-48e6-bac2-30c2cd5b139c',
+  'a89dc3f5-3c13-4705-beec-76df9d096d39',
+  '80fc743a-3525-467e-ae14-58b62d6b08cf',
+  '381303cf-dbb9-435f-8ce0-2bf73549deaf',
+  'ee365e3e-2234-4f8a-bb64-63f1c74ca4d7'
+]);
+
+const SPARE_TRACKS_GUID = '3c589b94-9a52-43a6-9efa-8994fa4c2c3b';
+const SPARE_WHEEL_GUID = '293e9b84-7aa7-4d9b-9159-5e7a38cc5c89';
+
+function normalizedPartName(part) {
+  return String(part && part.name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function accessoryUsesNativeDecorationTexture(part) {
+  if (!part) return false;
+  const guid = String(part.guid || '').toLowerCase();
+  return NATIVE_DECORATION_TEXTURE_GUIDS.has(guid) ||
+    NATIVE_DECORATION_TEXTURE_NAMES.has(normalizedPartName(part));
+}
+
+function spareArmorKind(part) {
+  if (!part) return null;
+  const guid = String(part.guid || '').toLowerCase();
+  const name = normalizedPartName(part);
+  if (guid === SPARE_TRACKS_GUID || name === 'sparetracks') return 'spare_tracks';
+  if (guid === SPARE_WHEEL_GUID || name === 'sparewheel') return 'spare_wheel';
+  return null;
+}
+
+function isSpareArmorPart(part) {
+  return Boolean(spareArmorKind(part));
+}
 
 function subtract(a, b) {
   return a.map((value, axis) => Number(value) - Number(b[axis]));
@@ -406,6 +466,126 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
   return mesh;
 }
 
+function transformPlacedUnityLocalMesh(source, node, nodesById, options) {
+  const gemScale = Number(options.gemScale);
+  const role = options.role;
+  const rig = options.rig;
+  const worldTransform = options.unityEuler === false
+    ? applyWorldTransform
+    : applyWorldTransformUnityEuler;
+  const objectOrigin = worldTransform([0, 0, 0], node.objectVuid, nodesById);
+  const mesh = {
+    material: options.material || source.material,
+    vertices: source.vertices.map((vertex) => {
+      const worldPosition = worldTransform(vertex.position, node.objectVuid, nodesById);
+      const normalEndpoint = worldTransform(vertex.normal, node.objectVuid, nodesById);
+      const worldNormal = normalize(subtract(normalEndpoint, objectOrigin));
+      const bodyPosition = sprocketToGem(worldPosition, gemScale);
+      const bodyNormal = normalize([worldNormal[2], -worldNormal[0], worldNormal[1]]);
+      const transformed = roleTransform(bodyPosition, bodyNormal, role, rig);
+      return {
+        position: transformed.position,
+        normal: transformed.normal,
+        uv: [...vertex.uv]
+      };
+    }),
+    indices: [...source.indices]
+  };
+  ensureGemWinding(mesh);
+  addMeshTangents(mesh);
+  return mesh;
+}
+
+function localSpareWheelMesh(source, wheel, partInfo, material) {
+  const bounds = calculateBounds(source.vertices.map((vertex) => vertex.position));
+  const widthCenter = (Number(bounds.min[2]) + Number(bounds.max[2])) / 2;
+  const radialScale = Number(wheel.diameterM) / (Number(partInfo.diameter) / 1000);
+  const widthScale = Number(wheel.widthM) / (Number(partInfo.width) / 1000);
+  if (![radialScale, widthScale].every((value) => Number.isFinite(value) && value > 0)) {
+    throw new Error('Invalid Sprocket spare-wheel scaling.');
+  }
+  return {
+    material,
+    vertices: source.vertices.map((vertex) => ({
+      position: [
+        Number(vertex.position[0]) * radialScale,
+        Number(vertex.position[1]) * radialScale,
+        (Number(vertex.position[2]) - widthCenter) * widthScale
+      ],
+      normal: normalize([
+        Number(vertex.normal[0]) / radialScale,
+        Number(vertex.normal[1]) / radialScale,
+        Number(vertex.normal[2]) / widthScale
+      ]),
+      uv: [...vertex.uv]
+    })),
+    indices: [...source.indices]
+  };
+}
+
+function localSpareTrackMesh(source, belt, partInfo, node, material) {
+  const scales = {
+    width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
+    thickness: Number(belt.heightM) / (Number(partInfo.thickness) / 1000),
+    length: Number(belt.depthM) / (Number(partInfo.length) / 1000)
+  };
+  if (!Object.values(scales).every((value) => Number.isFinite(value) && value > 0)) {
+    throw new Error('Invalid Sprocket spare-track scaling.');
+  }
+  const nodeScale = Array.isArray(node.transform && node.transform.scale)
+    ? node.transform.scale.map((value) => Math.abs(Number(value)) || 1)
+    : [1, 1, 1];
+  const requestedCount = Math.round(4 + Math.max(...nodeScale) * 2);
+  const count = Math.max(3, Math.min(10, requestedCount));
+  const pitchM = Math.max(
+    Number(belt.pitchM) || 0,
+    Number(belt.depthM) || 0,
+    Number(partInfo.length) / 1000 || 0.1
+  );
+  const vertices = [];
+  const indices = [];
+  for (let linkIndex = 0; linkIndex < count; linkIndex += 1) {
+    const base = vertices.length;
+    const lengthOffsetM = (linkIndex - (count - 1) / 2) * pitchM;
+    for (const vertex of source.vertices) {
+      vertices.push({
+        position: [
+          -Number(vertex.position[0]) * scales.width,
+          Number(vertex.position[1]) * scales.thickness,
+          Number(vertex.position[2]) * scales.length + lengthOffsetM
+        ],
+        normal: normalize([
+          -Number(vertex.normal[0]) / scales.width,
+          Number(vertex.normal[1]) / scales.thickness,
+          Number(vertex.normal[2]) / scales.length
+        ]),
+        uv: [...vertex.uv]
+      });
+    }
+    for (const index of source.indices) indices.push(base + index);
+  }
+  return { material, vertices, indices, linkCount: count, pitchM, scales };
+}
+
+function selectSpareWheelSource(ir) {
+  const wheels = automaticWheelInstances(ir);
+  return wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left') ||
+    wheels.find((wheel) => wheel.kind === 'roadwheel') ||
+    wheels.find((wheel) => wheel.kind === 'idler') ||
+    wheels.find((wheel) => wheel.kind === 'sprocket') ||
+    wheels[0] ||
+    null;
+}
+
+function spareArmorBoneFragment(module) {
+  return [
+    `{bone "${module.bone}"`,
+    `  {parameters "id=${module.component};"}`,
+    `  {VolumeView "${module.fileName}"}`,
+    '}'
+  ].join('\n');
+}
+
 function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
   if (!options.rig && !options.rigPlan) return null;
   const sprocketInstall = options.sprocketInstall;
@@ -415,6 +595,9 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
   const registry = loadPartRegistry(sprocketInstall);
   const cacheDirectory = path.resolve(options.cacheDirectory || path.join('out', 'cache', 'sprocket-addressables'));
   const material = options.material || 's2g_vehicle.mtl';
+  const powertrainPaint = (ir.appearance && ir.appearance.paintJobs || []).find((paint) =>
+    String(paint.name || '').toLowerCase() === 'powertrain'
+  ) || (ir.appearance && ir.appearance.paintJobs || [])[1] || null;
   const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
   const weaponIndexByObject = new Map(ir.scene.nodes
     .filter((node) => {
@@ -433,7 +616,26 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
   const materialInspectionsByGuid = new Map();
   const materialAssetsByGuid = new Map();
   const materialFailuresByGuid = new Map();
+  const spareMaterialAssetsByKey = new Map();
+  const spareArmorAssets = [];
+  const requireSpareMaterial = (materialGuid, id) => {
+    const key = `${id}:${String(materialGuid || '')}`;
+    if (!materialGuid) throw new Error(`Sprocket spare material GUID is missing for ${id}.`);
+    if (!spareMaterialAssetsByKey.has(key)) {
+      spareMaterialAssetsByKey.set(key, exportSprocketPartMaterial({
+        id,
+        materialGuid,
+        paintJob: powertrainPaint,
+        sprocketInstall,
+        entityDirectory,
+        cacheDirectory,
+        catalog
+      }));
+    }
+    return spareMaterialAssetsByKey.get(key);
+  };
   const resolveModelMaterial = (model, part, node) => {
+    if (!accessoryUsesNativeDecorationTexture(part)) return material;
     const materialGuid = modelMaterialGuid(model);
     if (!materialGuid) return material;
     if (materialFailuresByGuid.has(materialGuid)) return material;
@@ -491,6 +693,141 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
   for (const node of ir.scene.nodes) {
     const part = node.guid ? registry.byGuid.get(String(node.guid)) : null;
     if (!part) continue;
+    const spareKind = spareArmorKind(part);
+    if (spareKind) {
+      const category = accessoryExportCategory(node);
+      if (category !== 'external') {
+        skipped.push({
+          objectVuid: node.objectVuid,
+          partGuid: part.guid,
+          partName: part.name,
+          reason: 'spare_armor_not_external'
+        });
+        continue;
+      }
+      const binding = accessoryRigBinding(node, nodesById, options.rig, options.rigPlan);
+      const role = binding.role;
+      const unityEuler = true;
+      const surfaceAnchor = placedPartAnchor(
+        node,
+        nodesById,
+        role,
+        binding.rig,
+        gemScale,
+        unityEuler
+      );
+      try {
+        let mesh;
+        let sourceProfile;
+        if (spareKind === 'spare_wheel') {
+          const wheel = selectSpareWheelSource(ir);
+          if (!wheel) throw new Error('vehicle has no equipped wheel to clone');
+          const { part: wheelPart, info } = requirePart(registry, wheel.partGuid, 'trackWheel');
+          const materialAsset = requireSpareMaterial(info.materialGuid, 's2g_spare_wheel');
+          const extracted = extractAddressableMesh(sprocketInstall, info.meshGuid, cacheDirectory, { catalog });
+          const source = parseObjFile(extracted.objPath, materialAsset.materialName);
+          const localMesh = localSpareWheelMesh(source, wheel, info, materialAsset.materialName);
+          mesh = transformPlacedUnityLocalMesh(localMesh, node, nodesById, {
+            gemScale,
+            role,
+            rig: binding.rig,
+            material: materialAsset.materialName,
+            unityEuler
+          });
+          sourceProfile = {
+            kind: wheel.kind,
+            partGuid: wheelPart.guid,
+            partName: wheelPart.name,
+            meshGuid: info.meshGuid,
+            materialGuid: info.materialGuid,
+            diameterM: wheel.diameterM,
+            widthM: wheel.widthM
+          };
+        } else {
+          const belt = ir.mobility && ir.mobility.trackBelts && ir.mobility.trackBelts[0];
+          if (!belt) throw new Error('vehicle has no equipped track belt to clone');
+          const { part: beltPart, info } = requirePart(registry, belt.segmentPartGuid, 'trackBeltSegment');
+          const materialAsset = requireSpareMaterial(info.materialGuid, 's2g_spare_track');
+          const extracted = extractAddressableMesh(sprocketInstall, info.meshGuid, cacheDirectory, { catalog });
+          const source = parseObjFile(extracted.objPath, materialAsset.materialName);
+          const localMesh = localSpareTrackMesh(source, belt, info, node, materialAsset.materialName);
+          mesh = transformPlacedUnityLocalMesh(localMesh, node, nodesById, {
+            gemScale,
+            role,
+            rig: binding.rig,
+            material: materialAsset.materialName,
+            unityEuler
+          });
+          sourceProfile = {
+            kind: 'track_belt_segment_array',
+            partGuid: beltPart.guid,
+            partName: beltPart.name,
+            meshGuid: info.meshGuid,
+            materialGuid: info.materialGuid,
+            widthM: belt.widthM,
+            heightM: belt.heightM,
+            depthM: belt.depthM,
+            pitchM: belt.pitchM,
+            linkCount: localMesh.linkCount
+          };
+        }
+        const component = `shield${spareArmorAssets.length + 1}`;
+        const fileName = `${component}.ply`;
+        const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
+        const module = {
+          component,
+          bone: component,
+          volumeName: component,
+          fileName,
+          role,
+          kind: spareKind,
+          partGuid: part.guid,
+          partName: part.name,
+          thicknessMm: 20,
+          sourceProfile,
+          bounds,
+          surfaceAttachment: {
+            method: 'exact Sprocket placed spare object transform using equipped running-gear mesh',
+            rotationConvention: 'Unity Quaternion.Euler Z-X-Y',
+            parentVuid: node.parentVuid,
+            worldPositionM: surfaceAnchor.worldPositionM,
+            positionGem: surfaceAnchor.positionGem,
+            surfaceNormalGem: surfaceAnchor.forwardGem
+          }
+        };
+        spareArmorAssets.push({
+          module,
+          mesh,
+          fragment: spareArmorBoneFragment(module)
+        });
+        instances.push({
+          objectVuid: node.objectVuid,
+          parentVuid: node.parentVuid,
+          partGuid: part.guid,
+          partName: part.name,
+          partTags: Array.isArray(part.tags) ? [...part.tags] : [],
+          category,
+          role,
+          spareArmor: module,
+          surfaceAttachment: module.surfaceAttachment,
+          secondaryWeapon: null,
+          fuelTank: null,
+          modelCount: 1,
+          models: [{
+            generatedFrom: sourceProfile,
+            bounds
+          }]
+        });
+      } catch (error) {
+        skipped.push({
+          objectVuid: node.objectVuid,
+          partGuid: part.guid,
+          partName: part.name,
+          reason: `spare_armor_export_failed: ${error.message}`
+        });
+      }
+      continue;
+    }
     const models = collectPartModels(part);
     if (!models.length) continue;
     const category = accessoryExportCategory(node);
@@ -691,13 +1028,33 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     fs.writeFileSync(path.join(entityDirectory, asset.fileName), encodeEply(asset.mesh));
     references.push(asset.fileName);
   }
+  for (const asset of spareArmorAssets) {
+    fs.writeFileSync(path.join(entityDirectory, asset.module.fileName), encodeEply(asset.mesh));
+    references.push(asset.module.fileName);
+  }
   for (const materialAsset of materialAssetsByGuid.values()) {
     references.push(...materialAsset.references);
   }
+  for (const materialAsset of spareMaterialAssetsByKey.values()) {
+    references.push(...materialAsset.references);
+  }
+  const spareArmorFragmentsByRole = {};
+  for (const asset of spareArmorAssets) {
+    const role = asset.module.role || 'body';
+    if (!spareArmorFragmentsByRole[role]) spareArmorFragmentsByRole[role] = [];
+    spareArmorFragmentsByRole[role].push(asset.fragment);
+  }
+  const spareArmor = {
+    source: 'Sprocket spareTracks/spareWheel generated from the vehicle equipped running gear',
+    count: spareArmorAssets.length,
+    modules: spareArmorAssets.map((asset) => asset.module),
+    fragmentsByRole: spareArmorFragmentsByRole
+  };
   return {
     references,
     assets,
     internalAssets,
+    spareArmor,
     profile: {
       source: 'Sprocket placed part GUIDs and Addressables LOD0 meshes',
       visibleGeometry: 'external and renderable internal parts attached to matching rig bones',
@@ -706,8 +1063,19 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       uniquePartCount: new Set(instances.map((instance) => instance.partGuid)).size,
       instances,
       secondaryWeaponAssetCount: secondaryWeaponAssets.length,
+      spareArmorCount: spareArmor.count,
+      spareArmor,
       accessoryMaterialCount: materialAssetsByGuid.size,
       accessoryMaterials: [...materialAssetsByGuid.values()].map((asset) => ({
+        id: asset.id,
+        materialName: asset.materialName,
+        materialGuid: asset.materialGuid,
+        sourceBundle: asset.sourceBundle,
+        diffuseVfs: asset.diffuseVfs,
+        bumpVfs: asset.bumpVfs,
+        specularVfs: asset.specularVfs
+      })),
+      spareArmorMaterials: [...spareMaterialAssetsByKey.values()].map((asset) => ({
         id: asset.id,
         materialName: asset.materialName,
         materialGuid: asset.materialGuid,
@@ -742,6 +1110,10 @@ module.exports = {
   EXCLUDED_COMPONENT_KEYS,
   ALREADY_CONVERTED_COMPONENT_KEYS,
   INTERNAL_COMPONENT_KEYS,
+  NATIVE_DECORATION_TEXTURE_NAMES,
+  NATIVE_DECORATION_TEXTURE_GUIDS,
+  SPARE_TRACKS_GUID,
+  SPARE_WHEEL_GUID,
   ancestry,
   accessoryRigRole,
   accessoryRigBinding,
@@ -755,6 +1127,10 @@ module.exports = {
   meshGroupsByVertexLimit,
   resizeMeshAroundAnchor,
   isExternalAccessoryNode,
+  accessoryUsesNativeDecorationTexture,
+  spareArmorKind,
+  isSpareArmorPart,
+  transformPlacedUnityLocalMesh,
   transformPlacedPartModelMesh,
   buildSprocketAccessoryAssets
 };

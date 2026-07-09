@@ -13,7 +13,13 @@ const {
   modInfo
 } = require('./goh/proxy-generator');
 const { generateVehicleVisual, validateVehicleVisual, visualPaths } = require('./goh/vehicle-visual');
-const { generatePlayableVehicle, validatePlayableVehicle } = require('./goh/playable-vehicle');
+const {
+  generatePlayableVehicle,
+  validatePlayableVehicle,
+  playablePaths,
+  playableExtension
+} = require('./goh/playable-vehicle');
+const { normalizeSdlNumbers } = require('./goh/sdl-parser');
 const { createOperationReporter } = require('./operation');
 const { version: CONVERTER_VERSION } = require('../../package.json');
 
@@ -467,6 +473,34 @@ function refreshPlayableVisualCopies(modRoot, visualEntityId, visualEntityDirect
   return { targets, copiedFiles };
 }
 
+function refreshPlayableExtension(ir, modRoot, visual, options = {}) {
+  const paths = playablePaths(modRoot, ir.identity.name, ir.classification.type);
+  if (!fs.existsSync(paths.extPath)) {
+    return { updated: false, manifestUpdated: false, extPath: paths.extPath };
+  }
+  const extension = playableExtension(ir, paths.profile, visual);
+  let manifestUpdated = false;
+  if (!options.dryRun) {
+    fs.writeFileSync(paths.extPath, normalizeSdlNumbers(extension.text), 'utf8');
+    if (fs.existsSync(paths.manifestPath)) {
+      const manifest = JSON.parse(fs.readFileSync(paths.manifestPath, 'utf8'));
+      manifest.armor = extension.armor;
+      fs.writeFileSync(paths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+      manifestUpdated = true;
+    }
+    const validation = validatePlayableVehicle(modRoot);
+    if (!validation.valid) throw new Error(`Refreshed playable extension is invalid: ${validation.errors.join(' ')}`);
+  }
+  return {
+    updated: true,
+    manifestUpdated,
+    extPath: paths.extPath,
+    externalSpareArmorCount: extension.armor &&
+      extension.armor.externalSpareArmor &&
+      extension.armor.externalSpareArmor.count || 0
+  };
+}
+
 function refreshInstalledVisuals(options = {}) {
   if (!options.gohInstall || !options.sprocketInstall || !options.stagingRoot) {
     throw new Error('Visual refresh requires gohInstall, sprocketInstall and stagingRoot.');
@@ -535,6 +569,7 @@ function refreshInstalledVisuals(options = {}) {
     const backupRoot = path.join(gohInstall, 's2g_backups', installed.name, stamp, 'visual-refresh');
     const backupEntity = path.join(backupRoot, 'entity');
     let playableRefresh = { targets: [], copiedFiles: 0 };
+    let playableExtensionRefresh = { updated: false, manifestUpdated: false, externalSpareArmorCount: 0 };
     if (!options.dryRun) {
       fs.mkdirSync(backupRoot, { recursive: true });
       const temporary = `${targetEntityDirectory}.s2g-visual-refresh-${process.pid}`;
@@ -562,6 +597,12 @@ function refreshInstalledVisuals(options = {}) {
           targetEntityDirectory,
           { dryRun: false }
         );
+        playableExtensionRefresh = refreshPlayableExtension(
+          ir,
+          installed.root,
+          finalValidation.manifest,
+          { dryRun: false }
+        );
         stripDevelopmentVisuals(installed.root);
       } catch (error) {
         if (fs.existsSync(temporary)) fs.rmSync(temporary, { recursive: true, force: true });
@@ -580,6 +621,12 @@ function refreshInstalledVisuals(options = {}) {
         targetEntityDirectory,
         { dryRun: true }
       );
+      playableExtensionRefresh = refreshPlayableExtension(
+        ir,
+        installed.root,
+        stagedValidation.manifest,
+        { dryRun: true }
+      );
     }
     results.push({
       mod: installed.name,
@@ -590,10 +637,13 @@ function refreshInstalledVisuals(options = {}) {
       staging: stage,
       target: targetEntityDirectory,
       playableTargets: playableRefresh.targets,
+      playableExtensionRefresh,
       backup: options.dryRun ? null : backupRoot,
       valid: true,
       warnings: stagedValidation.warnings || [],
-      gameplayFilesModified: playableRefresh.copiedFiles,
+      gameplayFilesModified: playableRefresh.copiedFiles +
+        (playableExtensionRefresh.updated ? 1 : 0) +
+        (playableExtensionRefresh.manifestUpdated ? 1 : 0),
       dryRun: Boolean(options.dryRun)
     });
   }

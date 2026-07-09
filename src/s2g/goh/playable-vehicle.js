@@ -808,6 +808,45 @@ function internalDamageExtension(visual) {
   }).filter(Boolean).join('\n');
 }
 
+function spareArmorModules(visual) {
+  return visual && visual.spareArmor && visual.spareArmor.modules ||
+    visual && visual.sprocketAccessories && visual.sprocketAccessories.spareArmor &&
+      visual.sprocketAccessories.spareArmor.modules ||
+    [];
+}
+
+function externalSpareArmorExtension(visual) {
+  const modules = spareArmorModules(visual);
+  if (!modules.length) return '';
+  const shieldTracks = modules.map((module) =>
+    `("shield_track" args "${module.component}" ${Number(module.thicknessMm || 20).toFixed(0)})`
+  ).join('\n');
+  const components = modules.map((module) =>
+    `{component "${module.component}" {tags "cut_part"}}`
+  ).join('\n');
+  return `${shieldTracks}\n${components}`;
+}
+
+function externalSpareArmorProfile(visual) {
+  const modules = spareArmorModules(visual);
+  return {
+    enabled: modules.length > 0,
+    method: 'Sprocket spareTracks/spareWheel mapped to GoH shield_track cut_part components',
+    count: modules.length,
+    modules: modules.map((module) => ({
+      component: module.component,
+      volumeName: module.volumeName,
+      bone: module.bone,
+      role: module.role,
+      kind: module.kind,
+      partGuid: module.partGuid,
+      partName: module.partName,
+      thicknessMm: module.thicknessMm,
+      sourceProfile: module.sourceProfile
+    }))
+  };
+}
+
 function playableExtension(ir, profile, visual = null) {
   const hull = armorProfile(ir, 'hull');
   const turret = armorProfile(ir, 'turret');
@@ -819,6 +858,8 @@ function playableExtension(ir, profile, visual = null) {
     ['component_merged', 'component_bounds'].includes(volume.optimization)
   );
   const internals = internalDamageExtension(visual);
+  const externalSpareArmor = externalSpareArmorExtension(visual);
+  const externalSpareArmorInfo = externalSpareArmorProfile(visual);
   if (optimizedVolumes.length) {
     const profileByRole = { armor_hull: hull, armor_turret: turret, armor_mantlet: mantlet };
     return {
@@ -828,6 +869,7 @@ function playableExtension(ir, profile, visual = null) {
 ("gun" repair(30) thickness(25))
 ("mantlet" repair(30))
 ${internals ? `\n${internals}` : ''}
+${externalSpareArmor ? `\n${externalSpareArmor}` : ''}
 
 ${optimizedVolumes.map((volume) => armorVolume(
     volume.name,
@@ -840,6 +882,7 @@ ${optimizedVolumes.map((volume) => armorVolume(
         turret,
         mantlet,
         volumeCount: optimizedVolumes.length,
+        externalSpareArmor: externalSpareArmorInfo,
         sourcePlatePrismCount: optimizedVolumes.reduce((sum, volume) => sum + Number(volume.faceCount || 0), 0),
         volumes: optimizedVolumes.map((volume) => ({
           name: volume.name,
@@ -863,6 +906,7 @@ ${optimizedVolumes.map((volume) => armorVolume(
 ("gun" repair(30) thickness(25))
 ("mantlet" repair(30))
 ${internals ? `\n${internals}` : ''}
+${externalSpareArmor ? `\n${externalSpareArmor}` : ''}
 
 ${exactVolumes.map((volume) => exactArmorVolume(
     volume.name,
@@ -875,6 +919,7 @@ ${exactVolumes.map((volume) => exactArmorVolume(
         turret,
         mantlet,
         volumeCount: exactVolumes.length,
+        externalSpareArmor: externalSpareArmorInfo,
         faceCount: exactVolumes.reduce((sum, volume) => sum + Number(volume.faceCount || 0), 0),
         volumes: exactVolumes.map((volume) => ({
           name: volume.name,
@@ -894,12 +939,21 @@ ${exactVolumes.map((volume) => exactArmorVolume(
 ("gun" repair(30) thickness(25))
 ("mantlet" repair(30))
 ${internals ? `\n${internals}` : ''}
+${externalSpareArmor ? `\n${externalSpareArmor}` : ''}
 
 ${armorVolume('body_s2g', hull, 'body')}
 ${armorVolume('turret_s2g', turret, 'turret')}
 ${armorVolume('mantlet_s2g', mantlet, 'mantlet')}
 `,
-    armor: { method: 'directional fallback bounds', hull, turret, mantlet, volumeCount: 3, volumes: [] }
+    armor: {
+      method: 'directional fallback bounds',
+      hull,
+      turret,
+      mantlet,
+      volumeCount: 3,
+      externalSpareArmor: externalSpareArmorInfo,
+      volumes: []
+    }
   };
 }
 
@@ -1830,6 +1884,9 @@ module.exports = {
   sprocketSecondaryWeaponProfile,
   sprocketSmokeLauncherProfile,
   smokeScreenDefinition,
+  spareArmorModules,
+  externalSpareArmorExtension,
+  externalSpareArmorProfile,
   secondaryWeaponDefinition,
   secondaryWeaponControllerDefinition,
   secondaryAmmoInventory,

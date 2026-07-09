@@ -124,6 +124,8 @@ const {
   accessoryRigRole,
   accessoryExportCategory,
   isExternalAccessoryNode,
+  accessoryUsesNativeDecorationTexture,
+  spareArmorKind,
   transformPlacedPartModelMesh,
   dynamicPartTargetSize,
   secondaryWeaponPartProfile
@@ -161,6 +163,8 @@ const {
   sprocketSecondaryWeaponProfile,
   sprocketSmokeLauncherProfile,
   smokeScreenDefinition,
+  externalSpareArmorExtension,
+  externalSpareArmorProfile,
   secondaryWeaponDefinition,
   secondaryAmmoInventory,
   applyCannonAmmunitionOverrides,
@@ -612,6 +616,30 @@ test('maps each Sprocket smoke-launcher object to three native grenades', () => 
   assert.strictEqual(smoke.item, 'nbks grenade');
   assert.ok(smokeScreenDefinition(smoke).includes('{itemTags "grenade nbks"}'));
   assert.ok(vehicleAmmoInventory([], { weapons: [] }, smoke).includes('{item "nbks grenade" 6}'));
+});
+
+test('maps spare tracks and wheels to detachable GoH shield components', () => {
+  const visual = {
+    sprocketAccessories: {
+      spareArmor: {
+        modules: [{
+          component: 'shield1',
+          volumeName: 'shield1',
+          bone: 'shield1',
+          role: 'body',
+          kind: 'spare_tracks',
+          partName: 'spareTracks',
+          thicknessMm: 20
+        }]
+      }
+    }
+  };
+  const text = externalSpareArmorExtension(visual);
+  assert.ok(text.includes('("shield_track" args "shield1" 20)'));
+  assert.ok(text.includes('{component "shield1" {tags "cut_part"}}'));
+  const profile = externalSpareArmorProfile(visual);
+  assert.strictEqual(profile.enabled, true);
+  assert.strictEqual(profile.modules[0].kind, 'spare_tracks');
 });
 
 test('shares duplicate Sprocket rack pools instead of doubling multi-cannon inventory', () => {
@@ -1597,6 +1625,16 @@ test('classifies placed Sprocket accessories by rig ancestry', () => {
   assert.strictEqual(accessoryExportCategory({ componentKeys: ['model'] }), 'external');
 });
 
+test('limits native accessory textures to the approved decoration list', () => {
+  assert.strictEqual(accessoryUsesNativeDecorationTexture({ name: 'sandbag1' }), true);
+  assert.strictEqual(accessoryUsesNativeDecorationTexture({ name: 'Wooden Crate' }), true);
+  assert.strictEqual(accessoryUsesNativeDecorationTexture({ guid: '381303cf-dbb9-435f-8ce0-2bf73549deaf' }), true);
+  assert.strictEqual(accessoryUsesNativeDecorationTexture({ name: 'smoke launcher german' }), false);
+  assert.strictEqual(accessoryUsesNativeDecorationTexture({ name: 'antenna' }), false);
+  assert.strictEqual(spareArmorKind({ name: 'spareTracks' }), 'spare_tracks');
+  assert.strictEqual(spareArmorKind({ guid: '293e9b84-7aa7-4d9b-9159-5e7a38cc5c89' }), 'spare_wheel');
+});
+
 test('derives exact dynamic turret-ring and cannon-breech dimensions', () => {
   const ring = dynamicPartTargetSize({
     dynamicGeometry: { turretRing: { diameterM: 1.6, heightM: 0.03, thicknessM: 0.02 } }
@@ -1736,14 +1774,14 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(lateral.separationHalfM - 0.731) < 1e-9);
   assert.ok(Math.abs(lateral.wheelTrackCenterM - 0.831) < 1e-9);
   assert.ok(Math.abs(lateral.innerEdgeM - 0.731) < 1e-9);
-  assert.ok(Math.abs(lateral.trackCenterM - 0.954) < 1e-9);
-  assert.ok(Math.abs(lateral.outwardShiftM - 0.223) < 1e-9);
-  assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.223) < 1e-9);
-  assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.035) < 1e-9);
+  assert.ok(Math.abs(lateral.trackCenterM - 0.974) < 1e-9);
+  assert.ok(Math.abs(lateral.outwardShiftM - 0.243) < 1e-9);
+  assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.243) < 1e-9);
+  assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.055) < 1e-9);
   assert.strictEqual(lateral.exactSourcePlacement, false);
   const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
-  assert.ok(Math.abs(wideHull.trackCenterM - 0.954) < 1e-9);
-  assert.ok(Math.abs(wideHull.outwardShiftM - 0.223) < 1e-9);
+  assert.ok(Math.abs(wideHull.trackCenterM - 0.974) < 1e-9);
+  assert.ok(Math.abs(wideHull.outwardShiftM - 0.243) < 1e-9);
   assert.strictEqual(wideHull.exactSourcePlacement, false);
   assert.strictEqual(wideHull.possibleHullIntersection, true);
 });
