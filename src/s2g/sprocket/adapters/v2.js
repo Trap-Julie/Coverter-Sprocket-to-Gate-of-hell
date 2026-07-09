@@ -566,6 +566,16 @@ function blueprintDataById(document, id) {
   return dataOf(entry);
 }
 
+const VVSS_WHEEL_MOUNT_GUIDS = new Set([
+  'c9314baa-f287-4752-aca5-fa2b78ce4f02'
+]);
+
+function wheelMountSuspensionKind(mount) {
+  const mountId = String(mount && mount.mountID || '').toLowerCase();
+  if (VVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'vvss';
+  return 'generic';
+}
+
 function runningGearWheel(document, object, kind) {
   if (!object) return null;
   const wheelBlueprintId = object.wheelBlueprintVuid !== undefined
@@ -591,15 +601,19 @@ function runningGearWheel(document, object, kind) {
       : asInteger(object.wheelMountArrayBlueprintVuid),
     mountBlueprintId: asInteger(mountBlueprintId),
     mountPartGuid: mount.mountID || null,
+    suspensionKind: wheelMountSuspensionKind(mount),
     mountScale: finiteNumber(mount.scale),
     mountOffsetM: [mmToM(mount.x), mmToM(mount.y), mmToM(mount.z)],
     mountRearFacing: Boolean(mount.rearFacing),
     partGuid: wheel.wheelID || null,
     diameterM,
     widthM,
+    spacingOnAxleM: finiteNumber(wheel.spacingOnAxle),
+    wheelOffsetM: finiteNumber(wheel.xOffset),
     perAxle: finiteNumber(wheel.perAxle),
     transform: normalizeTransform(object.transform),
     array: array ? {
+      spacingMode: finiteNumber(array.spacingMode),
       count: finiteNumber(array.count),
       perGroup: finiteNumber(array.perGroup),
       spacingM: mmToM(array.spacing),

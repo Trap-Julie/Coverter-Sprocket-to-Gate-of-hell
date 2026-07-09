@@ -457,6 +457,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     wheelInstances || automaticWheelInstances(ir)
   );
   const beltHalfWidthM = Number(ir.mobility.trackBelts[0].widthM) / 2;
+  const visualOutwardClearanceM = 0.035;
   const measuredHullHalfWidthM = Number.isFinite(Number(hullHalfWidthM))
     ? Number(hullHalfWidthM)
     : Number(ir.physical.dimensionsM.width) / 2;
@@ -466,7 +467,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
   // half a belt width outboard of that datum. A fixed wheel offset works only
   // for belts that happen to be 0.20 m wide; wide tracks otherwise remain
   // visibly sunk into the hull/fenders.
-  const trackCenterM = innerEdgeDatumM + beltHalfWidthM;
+  const trackCenterM = innerEdgeDatumM + beltHalfWidthM + visualOutwardClearanceM;
   const innerEdgeM = innerEdgeDatumM;
   const hullOverlapM = Math.max(0, measuredHullHalfWidthM - innerEdgeM);
   // Wheel definitions in Sprocket are authored relative to the track-side
@@ -487,6 +488,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     wheelCenterDatumM,
     hullHalfWidthM: measuredHullHalfWidthM,
     beltHalfWidthM,
+    visualOutwardClearanceM,
     clearanceM: Number(clearanceM),
     trackCenterM,
     outwardShiftM,

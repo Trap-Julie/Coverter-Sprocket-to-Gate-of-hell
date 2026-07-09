@@ -31,12 +31,7 @@ function materialText(diffuse, bump, specular) {
   ].join('\n');
 }
 
-function exportSprocketPartMaterial(options) {
-  const id = options.id;
-  const editableDirectory = path.join(options.entityDirectory, 'textures', 'editable');
-  const runtimeDirectory = path.join(options.entityDirectory, 'textures', 'runtime');
-  fs.mkdirSync(editableDirectory, { recursive: true });
-  fs.mkdirSync(runtimeDirectory, { recursive: true });
+function inspectSprocketPartMaterial(options) {
   const extracted = extractAddressableTextures(
     options.sprocketInstall,
     options.materialGuid,
@@ -47,6 +42,25 @@ function exportSprocketPartMaterial(options) {
   const normal = chooseTexture(extracted.textures, /normal/i);
   const arm = chooseTexture(extracted.textures, /(?:^|[_-])arm(?:[_.-]|$)/i);
   const mask = chooseTexture(extracted.textures, /(?:dpmask|damage.*paint.*mask)/i);
+  return {
+    materialGuid: String(options.materialGuid),
+    extracted,
+    base,
+    normal,
+    arm,
+    mask,
+    hasPaintMask: Boolean(mask)
+  };
+}
+
+function exportSprocketPartMaterial(options) {
+  const id = options.id;
+  const editableDirectory = path.join(options.entityDirectory, 'textures', 'editable');
+  const runtimeDirectory = path.join(options.entityDirectory, 'textures', 'runtime');
+  fs.mkdirSync(editableDirectory, { recursive: true });
+  fs.mkdirSync(runtimeDirectory, { recursive: true });
+  const inspection = options.inspection || inspectSprocketPartMaterial(options);
+  const { extracted, base, normal, arm, mask } = inspection;
   const references = [];
   const copyEditable = (source, suffix) => {
     if (!source) return null;
@@ -113,4 +127,4 @@ function exportSprocketPartMaterial(options) {
   };
 }
 
-module.exports = { chooseTexture, materialText, exportSprocketPartMaterial };
+module.exports = { chooseTexture, materialText, inspectSprocketPartMaterial, exportSprocketPartMaterial };

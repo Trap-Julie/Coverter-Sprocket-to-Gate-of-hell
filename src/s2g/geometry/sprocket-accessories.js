@@ -16,6 +16,7 @@ const {
   mergePartModelMeshes
 } = require('./sprocket-part-models');
 const { addMeshTangents } = require('./mesh-tangents');
+const { inspectSprocketPartMaterial, exportSprocketPartMaterial } = require('./sprocket-materials');
 const { encodeEply } = require('../goh/eply');
 const { GUN_LOCAL_AXES } = require('./sprocket-rig');
 
@@ -331,6 +332,21 @@ function meshGroupsByVertexLimit(meshes, maximumVertices = MAX_EPLY_VERTICES) {
   return groups;
 }
 
+function safeAssetId(value, fallback = 'accessory') {
+  const cleaned = String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return cleaned || fallback;
+}
+
+function modelMaterialGuid(model) {
+  if (!model || !Array.isArray(model.materialGuids)) return null;
+  const guid = model.materialGuids.find((entry) => String(entry || '').trim().length > 0);
+  return guid ? String(guid) : null;
+}
+
 function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
   const gemScale = Number(options.gemScale);
   const role = options.role;
@@ -414,6 +430,63 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
   const skipped = [];
   const secondaryWeaponAssets = [];
   const extractionCache = new Map();
+  const materialInspectionsByGuid = new Map();
+  const materialAssetsByGuid = new Map();
+  const materialFailuresByGuid = new Map();
+  const resolveModelMaterial = (model, part, node) => {
+    const materialGuid = modelMaterialGuid(model);
+    if (!materialGuid) return material;
+    if (materialFailuresByGuid.has(materialGuid)) return material;
+    if (!materialInspectionsByGuid.has(materialGuid)) {
+      try {
+        materialInspectionsByGuid.set(materialGuid, inspectSprocketPartMaterial({
+          materialGuid,
+          sprocketInstall,
+          cacheDirectory,
+          catalog
+        }));
+      } catch (error) {
+        materialFailuresByGuid.set(materialGuid, error.message);
+        skipped.push({
+          objectVuid: node.objectVuid,
+          partGuid: part && part.guid,
+          partName: part && part.name,
+          materialGuid,
+          reason: `material_inspection_failed: ${error.message}`
+        });
+        return material;
+      }
+    }
+    const inspection = materialInspectionsByGuid.get(materialGuid);
+    if (inspection.hasPaintMask) return material;
+    if (!materialAssetsByGuid.has(materialGuid)) {
+      const materialIndex = materialAssetsByGuid.size + 1;
+      const materialId = `s2g_accessory_${materialIndex}_${safeAssetId(part && part.name, 'part')}`;
+      try {
+        materialAssetsByGuid.set(materialGuid, exportSprocketPartMaterial({
+          id: materialId,
+          materialGuid,
+          inspection,
+          paintJob: null,
+          sprocketInstall,
+          entityDirectory,
+          cacheDirectory,
+          catalog
+        }));
+      } catch (error) {
+        materialFailuresByGuid.set(materialGuid, error.message);
+        skipped.push({
+          objectVuid: node.objectVuid,
+          partGuid: part && part.guid,
+          partName: part && part.name,
+          materialGuid,
+          reason: `material_export_failed: ${error.message}`
+        });
+        return material;
+      }
+    }
+    return materialAssetsByGuid.get(materialGuid).materialName;
+  };
 
   for (const node of ir.scene.nodes) {
     const part = node.guid ? registry.byGuid.get(String(node.guid)) : null;
@@ -458,12 +531,13 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           extracted = extractAddressableMesh(sprocketInstall, model.meshGuid, cacheDirectory, { catalog });
           extractionCache.set(model.meshGuid, extracted);
         }
-        const source = parseObjFile(extracted.objPath, material);
+        const meshMaterial = resolveModelMaterial(model, part, node);
+        const source = parseObjFile(extracted.objPath, meshMaterial);
         let mesh = transformPlacedPartModelMesh(source, model, node, nodesById, {
           gemScale,
           role,
           rig: binding.rig,
-          material,
+          material: meshMaterial,
           unityEuler
         });
         let dynamicScale = null;
@@ -513,7 +587,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     }
     if (secondaryWeapon && weaponAnchor && convertedMeshes.length) {
       const weaponIndex = weaponIndexByObject.get(node.objectVuid);
-      const merged = mergePartModelMeshes(convertedMeshes, material);
+      const weaponMaterial = convertedMeshes[0].material || material;
+      const merged = mergePartModelMeshes(convertedMeshes, weaponMaterial);
       const local = meshInWeaponBasis(merged, weaponAnchor);
       addMeshTangents(local.mesh);
       secondaryWeapon.index = weaponIndex;
@@ -571,22 +646,34 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     for (const role of Object.keys(meshes).sort()) {
       if (!meshes[role].length) continue;
       const files = [];
-      const groups = meshGroupsByVertexLimit(meshes[role]);
-      for (const [chunkIndex, group] of groups.entries()) {
-        const mesh = mergePartModelMeshes(group, material);
-        addMeshTangents(mesh);
-        const fileName = groups.length === 1
-          ? `s2g_${kind}_${role}.ply`
-          : `s2g_${kind}_${role}_${chunkIndex + 1}.ply`;
-        fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
-        references.push(fileName);
-        files.push({
-          fileName,
-          modelCount: group.length,
-          vertexCount: mesh.vertices.length,
-          triangleCount: mesh.indices.length / 3,
-          bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
-        });
+      const meshesByMaterial = new Map();
+      for (const mesh of meshes[role]) {
+        const meshMaterial = mesh.material || material;
+        if (!meshesByMaterial.has(meshMaterial)) meshesByMaterial.set(meshMaterial, []);
+        meshesByMaterial.get(meshMaterial).push(mesh);
+      }
+      let fileIndex = 0;
+      const materialGroups = [...meshesByMaterial.entries()].sort(([left], [right]) => left.localeCompare(right));
+      for (const [meshMaterial, materialMeshes] of materialGroups) {
+        const groups = meshGroupsByVertexLimit(materialMeshes);
+        for (const [chunkIndex, group] of groups.entries()) {
+          const mesh = mergePartModelMeshes(group, meshMaterial);
+          addMeshTangents(mesh);
+          fileIndex += 1;
+          const fileName = materialGroups.length === 1 && groups.length === 1
+            ? `s2g_${kind}_${role}.ply`
+            : `s2g_${kind}_${role}_${fileIndex}.ply`;
+          fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
+          references.push(fileName);
+          files.push({
+            fileName,
+            material: meshMaterial,
+            modelCount: group.length,
+            vertexCount: mesh.vertices.length,
+            triangleCount: mesh.indices.length / 3,
+            bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
+          });
+        }
       }
       const allPositions = meshes[role].flatMap((mesh) => mesh.vertices.map((vertex) => vertex.position));
       output[role] = {
@@ -604,6 +691,9 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     fs.writeFileSync(path.join(entityDirectory, asset.fileName), encodeEply(asset.mesh));
     references.push(asset.fileName);
   }
+  for (const materialAsset of materialAssetsByGuid.values()) {
+    references.push(...materialAsset.references);
+  }
   return {
     references,
     assets,
@@ -616,6 +706,16 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       uniquePartCount: new Set(instances.map((instance) => instance.partGuid)).size,
       instances,
       secondaryWeaponAssetCount: secondaryWeaponAssets.length,
+      accessoryMaterialCount: materialAssetsByGuid.size,
+      accessoryMaterials: [...materialAssetsByGuid.values()].map((asset) => ({
+        id: asset.id,
+        materialName: asset.materialName,
+        materialGuid: asset.materialGuid,
+        sourceBundle: asset.sourceBundle,
+        diffuseVfs: asset.diffuseVfs,
+        bumpVfs: asset.bumpVfs,
+        specularVfs: asset.specularVfs
+      })),
       internal: {
         visibility: 'attached to the default visual skeleton and naturally occluded by armor',
         intendedUse: 'open-top detail, future damage modules and optional cutaway/debug view',

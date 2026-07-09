@@ -144,6 +144,41 @@ function appendLocalFrustum(mesh, localToGem, startZ, endZ, startRadius, endRadi
   return appendSolid(mesh, faces);
 }
 
+function uniformRoadwheelGroupPositions(entry, count, start, end) {
+  const array = entry && entry.array || {};
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  if (
+    entry.kind !== 'roadwheel' ||
+    entry.suspensionKind !== 'vvss' ||
+    spacingMode !== 0 ||
+    perGroup <= 1 ||
+    count <= 1
+  ) return null;
+
+  const diameterM = Math.max(0, Number(entry.diameterM) || 0);
+  const spacingM = Math.max(0, Number(array.spacingM) || 0);
+  if (!Number.isFinite(diameterM) || diameterM <= 0 || !Number.isFinite(spacingM)) return null;
+
+  // VVSS-specific mapping: Sprocket's "Uniform" wheel-array spacing is the
+  // visible gap; centre-to-centre pitch is wheel diameter plus that gap.
+  // The array transform/Forward value is the
+  // leading start of the sequence, not the centre of the whole generated
+  // block. The old converter spread group centres over the full length
+  // envelope, so the spacing looked right only after losing the Forward
+  // placement.
+  const axleStepM = diameterM + spacingM;
+  const groupStepM = perGroup * axleStepM;
+  if (!Number.isFinite(groupStepM) || groupStepM <= 0) return null;
+
+  const direction = Math.sign(end - start) || 1;
+  const firstWheelCenter = start + direction * (diameterM / 2);
+  const firstGroupCenter = firstWheelCenter + direction * ((perGroup - 1) * axleStepM / 2);
+  return Array.from({ length: count }, (_unused, group) =>
+    firstGroupCenter + direction * group * groupStepM
+  );
+}
+
 function expandedArrayPositions(entry, contactLengthM) {
   if (!entry || !entry.array) return [];
   const count = Math.max(1, Math.round(Number(entry.array.count) || 1));
@@ -153,6 +188,8 @@ function expandedArrayPositions(entry, contactLengthM) {
   const end = Number.isFinite(offset) && Number.isFinite(arrayLength)
     ? (arrayLength / 2) - offset
     : -start;
+  const uniformRoadwheelGroups = uniformRoadwheelGroupPositions(entry, count, start, end);
+  if (uniformRoadwheelGroups) return uniformRoadwheelGroups;
   const groupStep = count > 1 ? (end - start) / (count - 1) : 0;
   const positions = [];
   for (let group = 0; group < count; group += 1) {

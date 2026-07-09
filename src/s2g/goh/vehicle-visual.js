@@ -1145,7 +1145,9 @@ function validateVehicleVisual(modRoot) {
   const runningGear = manifest.sprocketRunningGear;
   if (runningGear && runningGear.lateralPlacement) {
     const lateral = runningGear.lateralPlacement;
-    const expectedCenter = Number(lateral.innerEdgeDatumM) + Number(lateral.beltHalfWidthM);
+    const expectedCenter = Number(lateral.innerEdgeDatumM) +
+      Number(lateral.beltHalfWidthM) +
+      Number(lateral.visualOutwardClearanceM || 0);
     const deviation = Math.abs(Number(lateral.trackCenterM) - expectedCenter);
     const wheelDeviation = Math.abs(
       Number(lateral.wheelCenterDatumM || lateral.wheelTrackCenterM || lateral.sourceTrackCenterM) +

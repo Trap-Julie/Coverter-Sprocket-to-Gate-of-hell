@@ -137,6 +137,12 @@ function roadwheelLongitudinalAxleStepM(definition) {
   return diameterM + spacingM;
 }
 
+function roadwheelLateralAxleStepM(definition) {
+  const widthM = Math.max(0.02, Number(definition && definition.widthM) || 0.02);
+  const spacingOnAxleM = Math.max(0, Number(definition && definition.spacingOnAxleM) || 0);
+  return widthM + spacingOnAxleM;
+}
+
 function automaticWheelInstances(ir) {
   const gear = ir.mobility && ir.mobility.runningGear;
   const track = ir.mobility && ir.mobility.tracks && ir.mobility.tracks[0];
@@ -170,7 +176,7 @@ function automaticWheelInstances(ir) {
         ? roadwheelLongitudinalAxleStepM(definition)
         : groupSpacing;
       const pairedAxleStepM = kind === 'roadwheel' && perAxle > 1
-        ? Math.max(0.02, Number(definition.widthM) || 0.02)
+        ? roadwheelLateralAxleStepM(definition)
         : 0;
       lengths.forEach((length, groupIndex) => {
         for (let axleIndex = 0; axleIndex < perGroup; axleIndex += 1) {
@@ -184,6 +190,7 @@ function automaticWheelInstances(ir) {
               objectVuid: definition.objectVuid,
               partGuid: definition.partGuid || null,
               mountPartGuid: definition.mountPartGuid || null,
+              suspensionKind: definition.suspensionKind || 'generic',
               mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
               mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
               mountRearFacing: Boolean(definition.mountRearFacing),
@@ -196,6 +203,7 @@ function automaticWheelInstances(ir) {
               sourcePosition: [width + sideSign * lateralOffset, height, length + longitudinalOffset],
               diameterM: Number(definition.diameterM),
               widthM: Number(definition.widthM),
+              spacingOnAxleM: Number(definition.spacingOnAxleM || 0),
               array: definition.array ? { ...definition.array } : null
             });
           }
@@ -398,6 +406,7 @@ module.exports = {
   absoluteVolumeViews,
   referencedVolumeViews,
   roadwheelLongitudinalAxleStepM,
+  roadwheelLateralAxleStepM,
   automaticWheelInstances,
   sprocketTrackEnvelope,
   buildVanillaRunningGearFragment,

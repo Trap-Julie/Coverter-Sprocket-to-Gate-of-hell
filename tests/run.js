@@ -133,6 +133,7 @@ const {
   absoluteVolumeViews,
   referencedVolumeViews,
   roadwheelLongitudinalAxleStepM,
+  roadwheelLateralAxleStepM,
   automaticWheelInstances,
   sprocketTrackEnvelope
 } = require('../src/s2g/goh/vanilla-running-gear');
@@ -1320,12 +1321,48 @@ test('expands Sprocket wheel arrays by longitudinal axle groups', () => {
   assert.ok(Math.abs(positions[3] - 1.715) < 1e-9);
 });
 
+test('uses Sprocket uniform spacing for paired roadwheel suspension groups', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'vvss',
+    diameterM: 0.3,
+    transform: { positionM: [0, 0.025, -2.14] },
+    array: {
+      spacingMode: 0,
+      count: 4,
+      perGroup: 2,
+      spacingM: 0.135,
+      lengthM: 6,
+      xOffsetM: 0.36
+    }
+  }, 6);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.7725, -0.9025, -0.0325, 0.8375]);
+});
+
+test('does not apply VVSS wheel-array placement to generic suspensions', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'generic',
+    diameterM: 0.3,
+    transform: { positionM: [0, 0.025, -2.14] },
+    array: {
+      spacingMode: 0,
+      count: 4,
+      perGroup: 2,
+      spacingM: 0.135,
+      lengthM: 6,
+      xOffsetM: 0.36
+    }
+  }, 6);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.14, -0.546667, 1.046667, 2.64]);
+});
+
 test('preserves Sprocket wheel dimensions and part GUIDs', () => {
   const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
   document.blueprints.push({
     id: 900,
     type: 'trackWheel',
-    blueprint: { wheelID: 'fixture-wheel-guid', diameter: 0.8, width: 0.13, perAxle: 1 }
+    blueprint: { wheelID: 'fixture-wheel-guid', diameter: 0.8, width: 0.13, perAxle: 1, spacingOnAxle: 0.04 }
   }, {
     id: 901,
     type: 'trackWheelMount',
@@ -1352,7 +1389,9 @@ test('preserves Sprocket wheel dimensions and part GUIDs', () => {
   const wheel = convertV2(document, fixture).mobility.runningGear.sprockets[0];
   assert.strictEqual(wheel.partGuid, 'fixture-wheel-guid');
   assert.strictEqual(wheel.diameterM, 0.8);
+  assert.strictEqual(wheel.spacingOnAxleM, 0.04);
   assert.strictEqual(wheel.mountPartGuid, 'fixture-mount-guid');
+  assert.strictEqual(wheel.suspensionKind, 'generic');
   assert.strictEqual(wheel.mountScale, 0.6);
   assert.strictEqual(wheel.mountRearFacing, true);
 });
@@ -1697,13 +1736,14 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(lateral.separationHalfM - 0.731) < 1e-9);
   assert.ok(Math.abs(lateral.wheelTrackCenterM - 0.831) < 1e-9);
   assert.ok(Math.abs(lateral.innerEdgeM - 0.731) < 1e-9);
-  assert.ok(Math.abs(lateral.trackCenterM - 0.919) < 1e-9);
-  assert.ok(Math.abs(lateral.outwardShiftM - 0.188) < 1e-9);
-  assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.188) < 1e-9);
+  assert.ok(Math.abs(lateral.trackCenterM - 0.954) < 1e-9);
+  assert.ok(Math.abs(lateral.outwardShiftM - 0.223) < 1e-9);
+  assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.223) < 1e-9);
+  assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.035) < 1e-9);
   assert.strictEqual(lateral.exactSourcePlacement, false);
   const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
-  assert.ok(Math.abs(wideHull.trackCenterM - 0.919) < 1e-9);
-  assert.ok(Math.abs(wideHull.outwardShiftM - 0.188) < 1e-9);
+  assert.ok(Math.abs(wideHull.trackCenterM - 0.954) < 1e-9);
+  assert.ok(Math.abs(wideHull.outwardShiftM - 0.223) < 1e-9);
   assert.strictEqual(wideHull.exactSourcePlacement, false);
   assert.strictEqual(wideHull.possibleHullIntersection, true);
 });
@@ -1721,6 +1761,7 @@ test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
       transform: { positionM: [0, 0.025, -2.14] },
       diameterM: 0.3,
       widthM: 0.07,
+      spacingOnAxleM: 0.08,
       perAxle: 2,
       array: { count: 1, perGroup: 2, spacingM: 0.135, lengthM: 6, xOffsetM: 0.36 }
     }]
@@ -1739,8 +1780,9 @@ test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
   const longitudinal = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort(numericSort);
   const lateral = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort(numericSort);
   assert.deepStrictEqual(longitudinal, [-2.3575, -1.9225]);
-  assert.deepStrictEqual(lateral, [-0.8235, -0.7535]);
+  assert.deepStrictEqual(lateral, [-0.8635, -0.7135]);
   assert.ok(Math.abs(roadwheelLongitudinalAxleStepM(runningGear.roadwheels[0]) - 0.435) < 1e-9);
+  assert.ok(Math.abs(roadwheelLateralAxleStepM(runningGear.roadwheels[0]) - 0.15) < 1e-9);
   const visualGapM = longitudinal[1] - longitudinal[0] - runningGear.roadwheels[0].diameterM;
   assert.ok(Math.abs(visualGapM - runningGear.roadwheels[0].array.spacingM) < 1e-9);
 });
