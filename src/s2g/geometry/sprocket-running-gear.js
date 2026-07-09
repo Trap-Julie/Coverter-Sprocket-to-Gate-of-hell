@@ -197,6 +197,35 @@ function wheelMountSourceAxisScale(model, sourceBounds, wheel) {
   };
 }
 
+function wheelMountMaximumRadiusM(model) {
+  const wheelMount = (model && model.drivenBy || []).find((driver) =>
+    driver.type === 'wheelMount' && driver.info
+  );
+  const raw = Number(wheelMount && wheelMount.info && wheelMount.info.maxWheelRadius);
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  return raw > 5 ? raw / 1000 : raw;
+}
+
+function roadwheelSuspensionVisualOffsetGem(model, wheel, gemScale, partMaximumRadiusM = null) {
+  if (!model || !wheel || wheel.kind !== 'roadwheel') return { offset: 0, reason: null };
+  const driverTypes = new Set((model.drivenBy || []).map((driver) => driver.type));
+  if (!driverTypes.has('wheelMount') && !driverTypes.has('suspensionArm')) {
+    return { offset: 0, reason: null };
+  }
+  const maximumRadiusM = wheelMountMaximumRadiusM(model) ||
+    (Number.isFinite(Number(partMaximumRadiusM)) && Number(partMaximumRadiusM) > 0
+      ? Number(partMaximumRadiusM)
+      : null);
+  const mountScale = Number(wheel.mountScale || 1);
+  const wheelRadiusM = Number(wheel.diameterM) / 2;
+  const offsetM = Math.max(maximumRadiusM ? maximumRadiusM * mountScale : 0, wheelRadiusM);
+  if (!Number.isFinite(offsetM) || offsetM <= 0) return { offset: 0, reason: null };
+  return {
+    offset: offsetM * Number(gemScale),
+    reason: `roadwheel ${[...driverTypes].join('+')} lifted by wheelMount.maxWheelRadius`
+  };
+}
+
 function alignAxleRodInward(mesh, side) {
   const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
   // After the Unity -> GEM handedness conversion, the vehicle's left side is
@@ -430,9 +459,13 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
   const trackCenterM = innerEdgeDatumM + beltHalfWidthM;
   const innerEdgeM = innerEdgeDatumM;
   const hullOverlapM = Math.max(0, measuredHullHalfWidthM - innerEdgeM);
-  const wheelCenterDatumM = Number.isFinite(Number(wheelTrackCenterM))
-    ? Number(wheelTrackCenterM)
-    : trackSideDatumM;
+  // Wheel definitions in Sprocket are authored relative to the track-side
+  // datum.  When the belt is moved from the inner-edge datum to the rendered
+  // belt centre, every wheel must receive the same datum correction.  Using a
+  // median/representative wheel centre breaks two-wheels-per-bogie layouts:
+  // the inner wheel keeps too much of its original offset and sinks into the
+  // hull while the outer wheel appears correctly on the track.
+  const wheelCenterDatumM = trackSideDatumM;
   const outwardShiftM = trackCenterM - wheelCenterDatumM;
   const trackOutwardCorrectionM = trackCenterM - trackSideDatumM;
   return {
@@ -449,7 +482,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     outwardShiftM,
     trackOutwardCorrectionM,
     exactSourcePlacement: Math.abs(outwardShiftM) <= 1e-6,
-    placementMethod: 'Sprocket track separation is treated as the belt inner-edge datum; wheels/suspensions are shifted to the same belt centre',
+    placementMethod: 'Sprocket track separation is treated as the belt inner-edge datum; wheels/suspensions keep their local offsets and receive the same datum-to-belt-centre correction',
     innerEdgeM,
     hullOverlapM,
     possibleHullIntersection: hullOverlapM > Number(clearanceM),
@@ -531,6 +564,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     if (!models.length) continue;
     mountAssets[kind] = {};
     const wheelMaterialName = wheelAssets[kind].material.materialName;
+    const partMaximumRadiusM = Math.max(0, ...models
+      .map(wheelMountMaximumRadiusM)
+      .filter((value) => Number.isFinite(Number(value)) && Number(value) > 0));
     for (const side of ['left', 'right']) {
       const meshes = [];
       const modelDetails = [];
@@ -553,6 +589,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxisScale[longitudinalSourceAxis] *= -1;
         }
         const gemOffset = [0, 0, 0];
+        const visualOffset = roadwheelSuspensionVisualOffsetGem(model, wheel, gemScale, partMaximumRadiusM);
+        gemOffset[2] = visualOffset.offset;
         const transformed = transformPartModelMesh(source, model, {
           gemScale,
           partScale: wheel.mountScale || 1,
@@ -584,6 +622,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxisConvention,
           sourceAxisScale,
           gemOffset,
+          visualOffsetGem: visualOffset.offset,
+          visualOffsetReason: visualOffset.reason,
           targetLengthM: dynamicScale.targetLengthM || null,
           targetDiameterM: dynamicScale.targetDiameterM || null,
           alignment: 'outer endpoint at wheel center; full mount points inward',
@@ -835,6 +875,8 @@ module.exports = {
   groupRoadwheelsForSuspension,
   sprocketSuspensionProfile,
   wheelMountSourceAxisScale,
+  wheelMountMaximumRadiusM,
+  roadwheelSuspensionVisualOffsetGem,
   alignAxleRodInward,
   trackMeshesFromObj,
   trackSkinGroups,

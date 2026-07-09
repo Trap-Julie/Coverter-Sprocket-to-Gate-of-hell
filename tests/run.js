@@ -87,6 +87,7 @@ const {
   trackSkinInfluence,
   sprocketSuspensionProfile,
   wheelMountSourceAxisScale,
+  roadwheelSuspensionVisualOffsetGem,
   alignAxleRodInward
 } = require('../src/s2g/geometry/sprocket-running-gear');
 const { readCatalogObject } = require('../src/s2g/sprocket/addressables-catalog');
@@ -1695,12 +1696,12 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(lateral.wheelTrackCenterM - 0.831) < 1e-9);
   assert.ok(Math.abs(lateral.innerEdgeM - 0.731) < 1e-9);
   assert.ok(Math.abs(lateral.trackCenterM - 0.919) < 1e-9);
-  assert.ok(Math.abs(lateral.outwardShiftM - 0.088) < 1e-9);
+  assert.ok(Math.abs(lateral.outwardShiftM - 0.188) < 1e-9);
   assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.188) < 1e-9);
   assert.strictEqual(lateral.exactSourcePlacement, false);
   const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
   assert.ok(Math.abs(wideHull.trackCenterM - 0.919) < 1e-9);
-  assert.ok(Math.abs(wideHull.outwardShiftM - 0.088) < 1e-9);
+  assert.ok(Math.abs(wideHull.outwardShiftM - 0.188) < 1e-9);
   assert.strictEqual(wideHull.exactSourcePlacement, false);
   assert.strictEqual(wideHull.possibleHullIntersection, true);
 });
@@ -1797,6 +1798,26 @@ test('scales generic Sprocket axle rods to the authored roadwheel dimensions', (
   assert.ok(Math.abs(finalSize[0] - 0.2) < 1e-12);
   assert.ok(Math.abs(finalSize[1] - 0.03456) < 1e-12);
   assert.ok(Math.abs(finalSize[2] - 0.03456) < 1e-12);
+});
+
+test('lifts VVSS roadwheel suspension visuals above paired roadwheels without moving axle rods', () => {
+  const wheel = {
+    kind: 'roadwheel',
+    mountScale: 0.67,
+    diameterM: 0.3
+  };
+  const mount = roadwheelSuspensionVisualOffsetGem({
+    drivenBy: [{ type: 'wheelMount', info: { maxWheelRadius: 0.35 } }]
+  }, wheel, 20);
+  const arm = roadwheelSuspensionVisualOffsetGem({
+    drivenBy: [{ type: 'suspensionArm', info: {} }]
+  }, wheel, 20, 0.35);
+  const axle = roadwheelSuspensionVisualOffsetGem({
+    drivenBy: [{ type: 'axleRod', info: { modelLength: 1000 } }]
+  }, wheel, 20);
+  assert.ok(Math.abs(mount.offset - 4.69) < 1e-12);
+  assert.ok(Math.abs(arm.offset - 4.69) < 1e-12);
+  assert.strictEqual(axle.offset, 0);
 });
 
 test('aligns Sprocket wheel mounts entirely inward from the wheel center', () => {
