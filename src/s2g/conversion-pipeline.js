@@ -12,7 +12,7 @@ const {
   installedTemplateVersions,
   modInfo
 } = require('./goh/proxy-generator');
-const { generateVehicleVisual, validateVehicleVisual } = require('./goh/vehicle-visual');
+const { generateVehicleVisual, validateVehicleVisual, visualPaths } = require('./goh/vehicle-visual');
 const { generatePlayableVehicle, validatePlayableVehicle } = require('./goh/playable-vehicle');
 const { createOperationReporter } = require('./operation');
 const { version: CONVERTER_VERSION } = require('../../package.json');
@@ -30,6 +30,17 @@ function conversionPaths(modRoot) {
     manifestPath: path.join(root, 's2g-conversion-manifest.json'),
     reportPath: path.join(root, 'conversion-report.md')
   };
+}
+
+function developmentEntityRoot(modRoot) {
+  return path.join(path.resolve(modRoot), 'resource', 'entity', '-vehicle', 's2g', 'development');
+}
+
+function stripDevelopmentVisuals(modRoot) {
+  const root = developmentEntityRoot(modRoot);
+  if (!fs.existsSync(root)) return { removed: false, path: root };
+  fs.rmSync(root, { recursive: true, force: true });
+  return { removed: true, path: root };
 }
 
 function assertManagedOutput(paths) {
@@ -288,6 +299,7 @@ function installConvertedMod(modRoot, gohInstall, options = {}) {
         target,
         backup
       }, null, 2)}\n`, 'utf8');
+      stripDevelopmentVisuals(temporary);
       if (backup) {
         fs.mkdirSync(backupRoot, { recursive: true });
         fs.renameSync(target, backup);
@@ -517,8 +529,7 @@ function refreshInstalledVisuals(options = {}) {
     if (!stagedValidation.valid) {
       throw new Error(`Staged visual is invalid for ${installed.name}: ${stagedValidation.errors.join(' ')}`);
     }
-    const targetValidation = validateVehicleVisual(installed.root);
-    const targetEntityDirectory = targetValidation.paths.entityDirectory;
+    const targetEntityDirectory = visualPaths(installed.root, installed.visual.entityId).entityDirectory;
     const stagedEntityDirectory = stagedValidation.paths.entityDirectory;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupRoot = path.join(gohInstall, 's2g_backups', installed.name, stamp, 'visual-refresh');
@@ -551,6 +562,7 @@ function refreshInstalledVisuals(options = {}) {
           targetEntityDirectory,
           { dryRun: false }
         );
+        stripDevelopmentVisuals(installed.root);
       } catch (error) {
         if (fs.existsSync(temporary)) fs.rmSync(temporary, { recursive: true, force: true });
         if (fs.existsSync(targetEntityDirectory)) fs.rmSync(targetEntityDirectory, { recursive: true, force: true });

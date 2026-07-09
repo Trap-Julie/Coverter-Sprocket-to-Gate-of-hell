@@ -238,6 +238,14 @@ function alignAxleRodInward(mesh, side) {
   return { lateralOffsetGem, bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position)) };
 }
 
+function centerMountBetweenPairedRoadwheels(mesh) {
+  const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
+  const center = (Number(bounds.min[1]) + Number(bounds.max[1])) / 2;
+  const lateralOffsetGem = Number.isFinite(center) ? -center : 0;
+  for (const vertex of mesh.vertices) vertex.position[1] += lateralOffsetGem;
+  return { lateralOffsetGem, bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position)) };
+}
+
 function transformedTrackLink(source, placement, scales, gemScale, material) {
   const { tangent, outward, point } = placement;
   const mesh = {
@@ -605,11 +613,6 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxisConvention,
           gemOffset
         });
-        // Every wheel-mount model is authored from the wheel hub towards the
-        // hull. Axis conversion or rear-facing mirroring can otherwise leave
-        // the whole arm/torsion bar outside the track. Anchor the outermost
-        // point at the hub so all of the mount geometry points inward.
-        gemOffset[1] = alignAxleRodInward(transformed, side).lateralOffsetGem;
         meshes.push(transformed);
         modelDetails.push({
           fileId: model.fileId,
@@ -628,7 +631,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           visualOffsetReason: visualOffset.reason,
           targetLengthM: dynamicScale.targetLengthM || null,
           targetDiameterM: dynamicScale.targetDiameterM || null,
-          alignment: 'outer endpoint at wheel center; full mount points inward',
+          alignment: 'component keeps Sprocket-relative lateral offset; assembled mount is aligned once after merge',
           bounds: calculateBounds(transformed.vertices.map((vertex) => vertex.position))
         });
         extraction.push({
@@ -648,6 +651,10 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         });
       }
       const mesh = mergePartModelMeshes(meshes, wheelMaterialName);
+      const pairedRoadwheelMount = kind === 'roadwheel' && Number(wheel.perAxle || 1) > 1;
+      const mountAlignment = pairedRoadwheelMount
+        ? centerMountBetweenPairedRoadwheels(mesh)
+        : alignAxleRodInward(mesh, side);
       addMeshTangents(mesh);
       const fileName = `s2g_${kind}_mount_${side}.ply`;
       fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
@@ -657,7 +664,11 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         partName: part.name,
         modelCount: models.length,
         models: modelDetails,
-        bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
+        assemblyLateralOffsetGem: mountAlignment.lateralOffsetGem,
+        alignment: pairedRoadwheelMount
+          ? 'merged VVSS mount centered between inner and outer paired roadwheels'
+          : 'merged mount anchored once so suspension arms preserve their relative Sprocket layout',
+        bounds: mountAlignment.bounds
       };
     }
   }
@@ -880,6 +891,7 @@ module.exports = {
   wheelMountMaximumRadiusM,
   roadwheelSuspensionVisualOffsetGem,
   alignAxleRodInward,
+  centerMountBetweenPairedRoadwheels,
   trackMeshesFromObj,
   trackSkinGroups,
   trackSkinInfluence,

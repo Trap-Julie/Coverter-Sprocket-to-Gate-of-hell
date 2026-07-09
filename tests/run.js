@@ -88,7 +88,8 @@ const {
   sprocketSuspensionProfile,
   wheelMountSourceAxisScale,
   roadwheelSuspensionVisualOffsetGem,
-  alignAxleRodInward
+  alignAxleRodInward,
+  centerMountBetweenPairedRoadwheels
 } = require('../src/s2g/geometry/sprocket-running-gear');
 const { readCatalogObject } = require('../src/s2g/sprocket/addressables-catalog');
 const { parsePartJson } = require('../src/s2g/sprocket/part-registry');
@@ -131,6 +132,7 @@ const {
   extractBraceBlock,
   absoluteVolumeViews,
   referencedVolumeViews,
+  roadwheelLongitudinalAxleStepM,
   automaticWheelInstances,
   sprocketTrackEnvelope
 } = require('../src/s2g/goh/vanilla-running-gear');
@@ -1738,6 +1740,9 @@ test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
   const lateral = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort(numericSort);
   assert.deepStrictEqual(longitudinal, [-2.3575, -1.9225]);
   assert.deepStrictEqual(lateral, [-0.8235, -0.7535]);
+  assert.ok(Math.abs(roadwheelLongitudinalAxleStepM(runningGear.roadwheels[0]) - 0.435) < 1e-9);
+  const visualGapM = longitudinal[1] - longitudinal[0] - runningGear.roadwheels[0].diameterM;
+  assert.ok(Math.abs(visualGapM - runningGear.roadwheels[0].array.spacingM) < 1e-9);
 });
 
 test('centres Sprocket track link meshes on the belt centreline', () => {
@@ -1869,6 +1874,19 @@ test('aligns Sprocket wheel mounts entirely inward from the wheel center', () =>
   assert.deepStrictEqual(leftResult.bounds.max, [0, 0, 0]);
   assert.deepStrictEqual(rightResult.bounds.min, [0, 0, 0]);
   assert.deepStrictEqual(rightResult.bounds.max, [0, 5, 0]);
+});
+
+test('centres VVSS mounts between paired inner and outer roadwheels', () => {
+  const mesh = {
+    vertices: [
+      { position: [0, -10, 0] },
+      { position: [0, 0, 0] }
+    ]
+  };
+  const result = centerMountBetweenPairedRoadwheels(mesh);
+  assert.strictEqual(result.lateralOffsetGem, 5);
+  assert.deepStrictEqual(result.bounds.min, [0, -5, 0]);
+  assert.deepStrictEqual(result.bounds.max, [0, 5, 0]);
 });
 
 test('parses AssetStudio OBJ decimal commas and enforces GEM winding', () => {

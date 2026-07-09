@@ -131,6 +131,12 @@ function boneWithVolume(name, matrix, volumePath, parameters = null) {
   ].filter(Boolean).join('\n');
 }
 
+function roadwheelLongitudinalAxleStepM(definition) {
+  const diameterM = Math.max(0, Number(definition && definition.diameterM) || 0);
+  const spacingM = Math.max(0, Number(definition && definition.array && definition.array.spacingM) || 0);
+  return diameterM + spacingM;
+}
+
 function automaticWheelInstances(ir) {
   const gear = ir.mobility && ir.mobility.runningGear;
   const track = ir.mobility && ir.mobility.tracks && ir.mobility.tracks[0];
@@ -161,7 +167,7 @@ function automaticWheelInstances(ir) {
         : 1;
       const groupSpacing = definition.array ? Number(definition.array.spacingM) || 0 : 0;
       const pairedWheelStepM = kind === 'roadwheel' && perGroup > 1
-        ? Math.max(0, Number(definition.diameterM) || 0) + Math.max(0, groupSpacing)
+        ? roadwheelLongitudinalAxleStepM(definition)
         : groupSpacing;
       const pairedAxleStepM = kind === 'roadwheel' && perAxle > 1
         ? Math.max(0.02, Number(definition.widthM) || 0.02)
@@ -391,6 +397,7 @@ module.exports = {
   extractNamedBone,
   absoluteVolumeViews,
   referencedVolumeViews,
+  roadwheelLongitudinalAxleStepM,
   automaticWheelInstances,
   sprocketTrackEnvelope,
   buildVanillaRunningGearFragment,
