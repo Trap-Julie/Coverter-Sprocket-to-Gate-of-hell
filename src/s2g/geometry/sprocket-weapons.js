@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { encodeEply } = require('../goh/eply');
 const { calculateBounds } = require('../sprocket/geometry');
+const { loadPartRegistry } = require('../sprocket/part-registry');
 const { appendCannons } = require('./procedural-parts');
 const { GUN_LOCAL_AXES, bodyMeshToGunLocal, bodyPointToGunLocal } = require('./sprocket-rig');
 const { addMeshTangents } = require('./mesh-tangents');
@@ -73,19 +74,60 @@ function casemateExposureAdjustment(ir, rig, hullBounds, scale, muzzleLocalGem) 
   };
 }
 
+function partHasModel(part) {
+  const components = part && part.components || [];
+  const objectComponents = part && part.transform && Array.isArray(part.transform.objects)
+    ? part.transform.objects.flatMap((object) => object && object.components || [])
+    : [];
+  return [...components, ...objectComponents].some((component) =>
+    component && component.info && component.info.meshGuid
+  );
+}
+
+function muzzlePartMetadata(part) {
+  if (!part) return null;
+  return {
+    guid: part.guid || null,
+    name: part.name || null,
+    tags: Array.isArray(part.tags) ? [...part.tags] : [],
+    hasModel: partHasModel(part)
+  };
+}
+
+function withSprocketMuzzleParts(ir, sprocketInstall) {
+  if (!sprocketInstall || !Array.isArray(ir && ir.weapons)) return ir;
+  let registry;
+  try {
+    registry = loadPartRegistry(sprocketInstall);
+  } catch (_error) {
+    return ir;
+  }
+  return {
+    ...ir,
+    weapons: ir.weapons.map((weapon) => {
+      const guid = weapon && weapon.muzzleGuid ? String(weapon.muzzleGuid) : null;
+      if (!guid) return weapon;
+      const part = registry.byGuid.get(guid);
+      const metadata = muzzlePartMetadata(part);
+      return metadata ? { ...weapon, muzzlePart: metadata } : weapon;
+    })
+  };
+}
+
 function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
-  if (!Array.isArray(ir.weapons) || !ir.weapons.length) return null;
+  const sourceIr = withSprocketMuzzleParts(ir, options.sprocketInstall);
+  if (!Array.isArray(sourceIr.weapons) || !sourceIr.weapons.length) return null;
   const scale = Number(options.gemScale);
   const hullLiftGem = Number(options.hullLiftGem) || 0;
   const mesh = { vertices: [], indices: [], material: 's2g_vehicle.mtl' };
-  const statistics = appendCannons(mesh, ir, scale, { ignoreHierarchyScale: true });
+  const statistics = appendCannons(mesh, sourceIr, scale, { ignoreHierarchyScale: true });
   if (!mesh.vertices.length || !mesh.indices.length) return null;
   if (options.rig) bodyMeshToGunLocal(mesh, options.rig);
   const sourceMuzzles = (statistics.muzzles || []).map((muzzle) =>
     bodyPointToGunLocal(muzzle.positionGem, options.rig)
   );
   const exposure = casemateExposureAdjustment(
-    ir,
+    sourceIr,
     options.rig,
     options.hullBounds,
     scale,
@@ -100,7 +142,12 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
   const muzzles = (statistics.muzzles || []).map((muzzle, index) => ({
     index: index + 1,
     objectVuid: muzzle.objectVuid,
+    muzzleGuid: muzzle.muzzleGuid || null,
+    muzzleMassKg: muzzle.muzzleMassKg,
+    muzzleDevice: muzzle.muzzleDevice || null,
     foresightBone: `foresight${index + 1}`,
+    muzzleBone: `muzzle${index + 1}`,
+    muzzleAliasBone: index === 0 ? 'muzzle' : null,
     positionGem: sourceMuzzles[index].map((value, axis) =>
       axis === 0 ? value * exposure.forwardScale : value
     )
@@ -116,13 +163,16 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
   const fileName = 's2g_cannons.ply';
   fs.mkdirSync(entityDirectory, { recursive: true });
   fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
-  const weaponMetadata = ir.weapons.map((weapon) => ({
+  const weaponMetadata = sourceIr.weapons.map((weapon) => ({
     objectVuid: weapon.objectVuid,
     name: weapon.name,
     caliberMm: weapon.caliberMm,
     breechLengthMm: weapon.breechLengthMm,
     barrelLengthMm: weapon.barrelLengthMm,
     segmentCount: Array.isArray(weapon.barrelSegments) ? weapon.barrelSegments.length : 0,
+    muzzleGuid: weapon.muzzleGuid || null,
+    muzzleMassKg: Number.isFinite(Number(weapon.muzzleMassKg)) ? Number(weapon.muzzleMassKg) : null,
+    muzzlePart: weapon.muzzlePart || null,
     mountProfile: weapon.mountProfile,
     traverse: weapon.turretTraverseDeg,
     elevation: weapon.layingDrive && weapon.layingDrive.elevationDeg
@@ -164,6 +214,7 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
 function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
   const plan = options.rigPlan;
   if (!plan || !Array.isArray(plan.turrets) || plan.profile !== 'MULTI_TURRET') return null;
+  const sourceIr = withSprocketMuzzleParts(ir, options.sprocketInstall);
   const scale = Number(options.gemScale);
   const references = [];
   const weapons = [];
@@ -173,7 +224,7 @@ function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
   fs.mkdirSync(entityDirectory, { recursive: true });
   for (const turret of plan.turrets) {
     for (const gun of turret.guns) {
-      const weapon = (ir.weapons || []).find((candidate) =>
+      const weapon = (sourceIr.weapons || []).find((candidate) =>
         Number(candidate.objectVuid) === Number(gun.weaponObjectVuid)
       );
       if (!weapon) throw new Error(`Missing Sprocket weapon ${gun.weaponObjectVuid} for multi-turret rig.`);
@@ -200,6 +251,9 @@ function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
         caliberMm: weapon.caliberMm,
         breechLengthMm: weapon.breechLengthMm,
         barrelLengthMm: weapon.barrelLengthMm,
+        muzzleGuid: weapon.muzzleGuid || null,
+        muzzleMassKg: Number.isFinite(Number(weapon.muzzleMassKg)) ? Number(weapon.muzzleMassKg) : null,
+        muzzleDevice: muzzleSource && muzzleSource.muzzleDevice || null,
         mountProfile: weapon.mountProfile,
         turretBone: turret.bone,
         gunBone: gun.bone,
@@ -214,10 +268,17 @@ function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
       muzzles.push({
         index: gun.globalIndex,
         objectVuid: weapon.objectVuid,
+        muzzleGuid: muzzleSource && muzzleSource.muzzleGuid || weapon.muzzleGuid || null,
+        muzzleMassKg: muzzleSource ? muzzleSource.muzzleMassKg : (
+          Number.isFinite(Number(weapon.muzzleMassKg)) ? Number(weapon.muzzleMassKg) : null
+        ),
+        muzzleDevice: muzzleSource && muzzleSource.muzzleDevice || null,
         turretIndex: turret.index,
         gunBone: gun.bone,
         modelBone: gun.modelBone,
         foresightBone: gun.foresightBone,
+        muzzleBone: `muzzle${gun.globalIndex}`,
+        muzzleAliasBone: gun.globalIndex === 1 ? 'muzzle' : null,
         positionGem: muzzlePositionGem
       });
       references.push(fileName);

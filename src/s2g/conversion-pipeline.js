@@ -442,6 +442,11 @@ function collectPlayableVisualCopyTargets(modRoot, visualEntityId, visualEntityD
 
 function copyVisualAssetsIntoPlayable(sourceDirectory, targetDirectory) {
   let copiedFiles = 0;
+  const staleFireAnimation = path.join(targetDirectory, 'fire.anm');
+  const sourceFireAnimation = path.join(sourceDirectory, 'fire.anm');
+  if (!fs.existsSync(sourceFireAnimation) && fs.existsSync(staleFireAnimation)) {
+    fs.unlinkSync(staleFireAnimation);
+  }
   const copyTree = (sourcePath, targetPath) => {
     const stat = fs.statSync(sourcePath);
     if (!stat.isDirectory()) {
@@ -501,6 +506,27 @@ function refreshPlayableExtension(ir, modRoot, visual, options = {}) {
   };
 }
 
+function refreshPlayableBridge(ir, modRoot, options = {}) {
+  const validation = generatePlayableVehicle(ir, modRoot, {
+    gohInstall: options.gohInstall,
+    referenceIndex: options.referenceIndex
+  });
+  const manifest = validation.manifest || {};
+  const stagedAssets = manifest.visual && manifest.visual.stagedAssets || [];
+  const armor = manifest.armor || {};
+  return {
+    updated: true,
+    manifestUpdated: true,
+    definitionUpdated: true,
+    copiedFiles: stagedAssets.length,
+    targets: [validation.paths.entityDirectory],
+    externalSpareArmorCount: armor.externalSpareArmor && armor.externalSpareArmor.count || 0,
+    fuelRangeKm: manifest.mobility && manifest.mobility.fuel && manifest.mobility.fuel.rangeKm || null,
+    fuelConsumptionLitersPerKm: manifest.mobility && manifest.mobility.fuel &&
+      manifest.mobility.fuel.consumptionLitersPerKm || null
+  };
+}
+
 function refreshInstalledVisuals(options = {}) {
   if (!options.gohInstall || !options.sprocketInstall || !options.stagingRoot) {
     throw new Error('Visual refresh requires gohInstall, sprocketInstall and stagingRoot.');
@@ -510,6 +536,12 @@ function refreshInstalledVisuals(options = {}) {
   fs.mkdirSync(stagingRoot, { recursive: true });
   const selected = installedManagedConversions(gohInstall)
     .filter((entry) => !options.modNames || options.modNames.includes(entry.name));
+  const reference = !options.dryRun && selected.length
+    ? loadOrBuildReferenceIndex(
+      gohInstall,
+      path.resolve(options.referenceCachePath || path.join('out', 'cache', 'goh-reference-index.json'))
+    )
+    : null;
   const results = [];
   for (const installed of selected) {
     let source = path.resolve(installed.conversion.source.path);
@@ -569,7 +601,12 @@ function refreshInstalledVisuals(options = {}) {
     const backupRoot = path.join(gohInstall, 's2g_backups', installed.name, stamp, 'visual-refresh');
     const backupEntity = path.join(backupRoot, 'entity');
     let playableRefresh = { targets: [], copiedFiles: 0 };
-    let playableExtensionRefresh = { updated: false, manifestUpdated: false, externalSpareArmorCount: 0 };
+    let playableExtensionRefresh = {
+      updated: false,
+      manifestUpdated: false,
+      definitionUpdated: false,
+      externalSpareArmorCount: 0
+    };
     if (!options.dryRun) {
       fs.mkdirSync(backupRoot, { recursive: true });
       const temporary = `${targetEntityDirectory}.s2g-visual-refresh-${process.pid}`;
@@ -591,18 +628,18 @@ function refreshInstalledVisuals(options = {}) {
         fs.copyFileSync(path.join(stage, 's2g-visual-validation-report.json'), path.join(installed.root, 's2g-visual-validation-report.json'));
         const finalValidation = validateVehicleVisual(installed.root);
         if (!finalValidation.valid) throw new Error(finalValidation.errors.join(' '));
-        playableRefresh = refreshPlayableVisualCopies(
-          installed.root,
-          generated.entityId,
-          targetEntityDirectory,
-          { dryRun: false }
-        );
-        playableExtensionRefresh = refreshPlayableExtension(
+        playableExtensionRefresh = refreshPlayableBridge(
           ir,
           installed.root,
-          finalValidation.manifest,
-          { dryRun: false }
+          {
+            gohInstall,
+            referenceIndex: reference && reference.index
+          }
         );
+        playableRefresh = {
+          targets: playableExtensionRefresh.targets,
+          copiedFiles: playableExtensionRefresh.copiedFiles
+        };
         stripDevelopmentVisuals(installed.root);
       } catch (error) {
         if (fs.existsSync(temporary)) fs.rmSync(temporary, { recursive: true, force: true });
@@ -643,6 +680,7 @@ function refreshInstalledVisuals(options = {}) {
       warnings: stagedValidation.warnings || [],
       gameplayFilesModified: playableRefresh.copiedFiles +
         (playableExtensionRefresh.updated ? 1 : 0) +
+        (playableExtensionRefresh.definitionUpdated ? 1 : 0) +
         (playableExtensionRefresh.manifestUpdated ? 1 : 0),
       dryRun: Boolean(options.dryRun)
     });

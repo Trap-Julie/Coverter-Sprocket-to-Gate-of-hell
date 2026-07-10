@@ -85,9 +85,12 @@ function visualDefinition(entityId) {
 `;
 }
 
-function visualModel(additionalBones = '', hullLiftGem = 0, riggedHull = '', volumes = '') {
+function visualModel(additionalBones = '', hullLiftGem = 0, riggedHull = '', volumes = '', rootAnimation = '') {
   const extra = additionalBones
     ? `${additionalBones.split(/\r?\n/).map((line) => `    ${line}`).join('\n')}\n`
+    : '';
+  const animation = rootAnimation
+    ? `${rootAnimation.split(/\r?\n/).map((line) => `  ${line}`).join('\n')}\n`
     : '';
   const lift = Number(hullLiftGem) || 0;
   const hullVisual = riggedHull
@@ -99,6 +102,7 @@ function visualModel(additionalBones = '', hullLiftGem = 0, riggedHull = '', vol
     }`
     : '    {VolumeView "body.ply"}';
   return `{skeleton
+${animation}
   {bone "basis"
   {bone "body"
     {parameters "id=body;"}
@@ -113,6 +117,23 @@ ${extra}  }
 }
 ${volumes}
 `;
+}
+
+function weaponAnimationFragment(weaponAnimations) {
+  if (!weaponAnimations || !weaponAnimations.enabled) return '';
+  // Do not emit a borrowed vanilla fire sequence here. GoH fire.anm files are
+  // authored for exact bone names and can contain body/turret tracks; copying
+  // one from another tank can corrupt the whole vehicle after the first shot.
+  return '';
+}
+
+function copyDefaultWeaponAnimations(gohInstall, entityDirectory, sprocketWeapons) {
+  return {
+    enabled: false,
+    references: [],
+    method: 'disabled: vanilla fire.anm is vehicle-specific and can animate unrelated body bones',
+    planned: 'generate a converter-authored recoil animation per cannon bone instead of copying a vanilla one'
+  };
 }
 
 function boundsCenter(bounds) {
@@ -620,6 +641,27 @@ function spareArmorFragmentsForRole(sprocketAccessories, role, indent = '') {
   ).join('\n');
 }
 
+function muzzleBoneNames(index) {
+  const resolved = Math.max(1, Math.round(Number(index) || 1));
+  const names = [`muzzle${resolved}`];
+  if (resolved === 1) names.unshift('muzzle');
+  return names;
+}
+
+function cannonMuzzleBoneFragment(muzzle, indent = '') {
+  if (!muzzle || !Array.isArray(muzzle.positionGem)) return '';
+  const position = muzzle.positionGem.join(' ');
+  const bones = [
+    muzzle.foresightBone
+      ? `${indent}{bone "${muzzle.foresightBone}"\n${indent}  {Position ${position}}\n${indent}}`
+      : null,
+    ...muzzleBoneNames(muzzle.index).map((bone) =>
+      `${indent}{bone "${bone}"\n${indent}  {Position ${position}}\n${indent}}`
+    )
+  ].filter(Boolean);
+  return bones.join('\n');
+}
+
 function riggedHullFragment(
   rig,
   riggedGeometry,
@@ -636,13 +678,10 @@ function riggedHullFragment(
   if (!hull) return '';
   const cannonForesights = sprocketWeapons
     ? (sprocketWeapons.profile.muzzles || [{
+        index: 1,
         foresightBone: 'foresight1',
         positionGem: sprocketWeapons.profile.muzzlePositionGem
-      }]).map((muzzle) => [
-        `      {bone "${muzzle.foresightBone}"`,
-        `        {Position ${muzzle.positionGem.join(' ')}}`,
-        '      }'
-      ].join('\n')).join('\n')
+      }]).map((muzzle) => cannonMuzzleBoneFragment(muzzle, '      ')).join('\n')
     : '';
   const gunBone = sprocketWeapons ? [
     '    {bone "gun"',
@@ -762,7 +801,11 @@ function multiRiggedHullFragment(
         weapon ? `    {bone "${gun.modelBone}"` : null,
         weapon ? `      {parameters "id=${gun.modelBone};"}` : null,
         weapon ? `      {VolumeView "${weapon.fileName}"}` : null,
-        weapon ? `      {bone "${gun.foresightBone}" {Position ${weapon.muzzlePositionGem.join(' ')}}}` : null,
+        weapon ? cannonMuzzleBoneFragment({
+          index: gun.globalIndex,
+          foresightBone: gun.foresightBone,
+          positionGem: weapon.muzzlePositionGem
+        }, '      ') : null,
         weapon ? '    }' : null,
         '  }'
       ].filter(Boolean).join('\n');
@@ -964,6 +1007,7 @@ function validateVehicleVisual(modRoot) {
     ...(manifest.riggedVisual && manifest.riggedVisual.references || []),
     ...(manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || []),
     ...(manifest.sprocketWeapons && manifest.sprocketWeapons.references || []),
+    ...(manifest.weaponAnimations && manifest.weaponAnimations.references || []),
     ...(manifest.sprocketAccessories && manifest.sprocketAccessories.references || []),
     ...(manifest.sprocketTextures && manifest.sprocketTextures.references || []),
     ...(manifest.physicalVolumes || []).filter((volume) => volume.fileName).map((volume) => volume.fileName)
@@ -1030,6 +1074,20 @@ function validateVehicleVisual(modRoot) {
     if (!muzzle.foresightBone || !Array.isArray(muzzle.positionGem) ||
       !modelSource.includes(`{bone "${muzzle.foresightBone}"`)) {
       errors.push(`Cannon muzzle ${muzzle.objectVuid} lacks its generated foresight bone.`);
+    }
+    const requiredMuzzleBones = [
+      muzzle.muzzleBone,
+      muzzle.muzzleAliasBone
+    ].filter(Boolean);
+    for (const bone of requiredMuzzleBones) {
+      if (!modelSource.includes(`{bone "${bone}"`)) {
+        errors.push(`Cannon muzzle ${muzzle.objectVuid} lacks visual muzzle bone ${bone}.`);
+      }
+    }
+  }
+  if (manifest.weaponAnimations && manifest.weaponAnimations.enabled) {
+    if (!modelSource.includes('{sequence "fire"')) {
+      errors.push('Visual model has copied fire.anm but lacks the fire animation sequence.');
     }
   }
   const internalAssets = manifest.sprocketAccessories && manifest.sprocketAccessories.internalAssets;
@@ -1410,15 +1468,22 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     ? multiRigPlan
       ? buildSprocketMultiWeaponAssets(vehicleIr, paths.entityDirectory, {
         gemScale: mesh.statistics.scale,
-        rigPlan: multiRigPlan
+        rigPlan: multiRigPlan,
+        sprocketInstall: options.sprocketInstall
       })
       : buildSprocketWeaponAssets(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
       hullLiftGem: runningGear ? runningGear.hullLiftGem : 0,
       rig: primaryRig,
-      hullBounds: mesh.statistics.bounds
+      hullBounds: mesh.statistics.bounds,
+      sprocketInstall: options.sprocketInstall
       })
     : null;
+  const weaponAnimations = copyDefaultWeaponAnimations(
+    options.gohInstall,
+    paths.entityDirectory,
+    sprocketWeapons
+  );
   const sprocketAccessories = includeSprocketRunningGear && primaryRig
     ? buildSprocketAccessoryAssets(vehicleIr, paths.entityDirectory, {
       sprocketInstall: options.sprocketInstall,
@@ -1508,7 +1573,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
         sprocketTextures,
         hullLiftGem
       ),
-    physicalVolumes.fragment
+    physicalVolumes.fragment,
+    weaponAnimationFragment(weaponAnimations)
   )), 'utf8');
   if (riggedGeometry) {
     for (const part of riggedGeometry.parts) {
@@ -1582,6 +1648,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       referenceCount: sprocketWeapons.references.length,
       references: sprocketWeapons.references
     } : null,
+    weaponAnimations,
     sprocketAccessories: sprocketAccessories ? {
       ...sprocketAccessories.profile,
       assets: sprocketAccessories.assets,
@@ -1643,6 +1710,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       ...(manifest.riggedVisual && manifest.riggedVisual.references || []).map(reportReference),
       ...(manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || []).map(reportReference),
       ...(manifest.sprocketWeapons && manifest.sprocketWeapons.references || []).map(reportReference),
+      ...(manifest.weaponAnimations && manifest.weaponAnimations.references || []).map(reportReference),
       ...(manifest.sprocketAccessories && manifest.sprocketAccessories.references || []).map(reportReference),
       ...(manifest.sprocketTextures && manifest.sprocketTextures.references || []).map(reportReference)
     ])],
@@ -1669,6 +1737,8 @@ module.exports = {
   visualMaterial,
   mainHullHalfWidthM,
   writeRiggedArmorVolumes,
+  cannonMuzzleBoneFragment,
+  weaponAnimationFragment,
   damageEffectsFragment,
   secondaryWeaponForesightFragment,
   validateVehicleVisual,

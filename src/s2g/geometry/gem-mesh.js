@@ -71,6 +71,32 @@ function projectedUv(point, normal) {
   return [point[0] * scale, point[1] * scale];
 }
 
+function appendVisualPolygon(vertices, indices, points, normal, doubleSided = true) {
+  const appendSide = (sidePoints, sideNormal) => {
+    const offset = vertices.length;
+    for (const point of sidePoints) {
+      vertices.push({
+        position: point,
+        normal: sideNormal,
+        uv: projectedUv(point, sideNormal)
+      });
+    }
+    for (let index = 1; index + 1 < sidePoints.length; index += 1) {
+      // GEM uses the clockwise winding observed in vanilla EPLY meshes.
+      indices.push(offset + index + 1, offset + index, offset);
+    }
+    return sidePoints.length - 2;
+  };
+  let triangles = appendSide(points, normal);
+  if (doubleSided) {
+    triangles += appendSide(
+      [...points].reverse(),
+      normal.map((value) => -value)
+    );
+  }
+  return triangles;
+}
+
 function sourceHullHeight(ir, nodesById) {
   const hull = ir.structures.find((structure) => structure.role === 'hull');
   if (!hull || !hull.mesh || !Array.isArray(hull.mesh.vertices) || !hull.mesh.vertices.length) {
@@ -122,6 +148,9 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
   let skippedFaces = 0;
   let flippedFaces = 0;
   let normalizedGunMountStructures = 0;
+  let doubleSidedVisualFaces = 0;
+  let doubleSidedVisualTriangles = 0;
+  const doubleSidedArmorVisual = options.doubleSidedArmorVisual !== false;
 
   for (const structure of ir.structures) {
     const sourceVertices = structure.mesh && structure.mesh.vertices || [];
@@ -162,18 +191,11 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
         normal = polygonNormal(points);
         flippedFaces += 1;
       }
-      const offset = vertices.length;
-      for (const point of points) {
-        vertices.push({
-          position: point,
-          normal,
-          uv: projectedUv(point, normal)
-        });
-      }
-      for (let index = 1; index + 1 < points.length; index += 1) {
-        // GEM uses the clockwise winding observed in vanilla EPLY meshes.
-        indices.push(offset + index + 1, offset + index, offset);
-        structureTriangles += 1;
+      const addedTriangles = appendVisualPolygon(vertices, indices, points, normal, doubleSidedArmorVisual);
+      structureTriangles += addedTriangles;
+      if (doubleSidedArmorVisual) {
+        doubleSidedVisualFaces += 1;
+        doubleSidedVisualTriangles += points.length - 2;
       }
     }
     structures.push({
@@ -203,6 +225,9 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
       triangleCount: indices.length / 3,
       skippedFaces,
       flippedFaces,
+      doubleSidedArmorVisual,
+      doubleSidedVisualFaces,
+      doubleSidedVisualTriangles,
       normalizedGunMountStructures,
       hierarchyScaleIgnoredRoles: normalizedGunMountStructures ? ['gun_mount'] : [],
       bounds,

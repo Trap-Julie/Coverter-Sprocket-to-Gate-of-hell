@@ -144,6 +144,134 @@ function appendLocalFrustum(mesh, localToGem, startZ, endZ, startRadius, endRadi
   return appendSolid(mesh, faces);
 }
 
+const NO_MUZZLE_GUIDS = new Set([
+  '34c1eda8-bcff-4879-89df-1e826cce8b51'
+]);
+
+const MUZZLE_DEVICE_PROFILES = new Map([
+  ['34c1eda8-bcff-4879-89df-1e826cce8b50', { kind: 'end_cap', name: 'endCapMuzzle' }],
+  ['5ad7ad81-4de0-4861-b1c2-5dddd2d98783', { kind: 'tiger_i_brake', name: 'tigerIMuzzleBrake' }],
+  ['7516da67-d1bf-422f-92d8-761a21a1c632', { kind: 'bulldog_brake', name: 'bulldogMuzzleBrake' }],
+  ['2f4e2928-ca82-47e4-a41f-8e6c8ebecef0', { kind: 'holey_brake', name: 'holeyMuzzleBrake' }],
+  ['f8c8cca2-ea82-4d00-b697-17d97ea97628', { kind: 'seventeen_pdr_brake', name: '17pdrMuzzleBrake' }],
+  ['976837fc-ebf2-4b98-bb6b-e7f1546759d8', { kind: 'isu152_brake', name: 'isu152MuzzleBrake' }],
+  ['482757194dd8f39488d8f3c77c440f81', { kind: 'muzzle_brake', name: 'sprocketMuzzleBrake' }]
+]);
+
+function normalizedGuid(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed.length ? trimmed : null;
+}
+
+function normalizedPartName(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function muzzleProfileFromPartName(name) {
+  const normalized = normalizedPartName(name);
+  if (!normalized) return null;
+  if (normalized === 'nomuzzle') return { disabled: true };
+  if (normalized.includes('endcap') || normalized.includes('counterweight')) {
+    return { kind: 'end_cap', name };
+  }
+  if (normalized.includes('tiger')) {
+    return { kind: 'tiger_i_brake', name };
+  }
+  if (normalized.includes('bulldog')) {
+    return { kind: 'bulldog_brake', name };
+  }
+  if (normalized.includes('holey') || normalized.includes('perforated')) {
+    return { kind: 'holey_brake', name };
+  }
+  if (normalized.includes('17pdr') || normalized.includes('seventeenpdr')) {
+    return { kind: 'seventeen_pdr_brake', name };
+  }
+  if (normalized.includes('isu152')) {
+    return { kind: 'isu152_brake', name };
+  }
+  if (normalized.includes('brake')) {
+    return { kind: 'muzzle_brake', name };
+  }
+  return null;
+}
+
+function sprocketMuzzleDescriptor(weapon) {
+  const guid = normalizedGuid(weapon && weapon.muzzleGuid);
+  const massKg = Number(weapon && weapon.muzzleMassKg);
+  const part = weapon && weapon.muzzlePart || null;
+  const partName = part && part.name || weapon && weapon.muzzlePartName || null;
+  if (!guid && !(Number.isFinite(massKg) && massKg > 0)) return null;
+  if (guid && NO_MUZZLE_GUIDS.has(guid)) return null;
+  const nameProfile = muzzleProfileFromPartName(partName);
+  if (nameProfile && nameProfile.disabled) return null;
+  const profile = guid && MUZZLE_DEVICE_PROFILES.get(guid) ||
+    nameProfile ||
+    { kind: 'muzzle_brake', name: 'unknownSprocketMuzzle' };
+  return {
+    guid,
+    massKg: Number.isFinite(massKg) ? massKg : null,
+    partName,
+    partTags: part && Array.isArray(part.tags) ? [...part.tags] : [],
+    partHasModel: part ? Boolean(part.hasModel) : null,
+    ...profile
+  };
+}
+
+function appendMuzzleProfile(mesh, localToGem, z, caliberRadius, barrelRadius, profile, sides) {
+  const kind = profile && profile.kind;
+  const caliber = caliberRadius * 2;
+  let triangles = 0;
+  if (kind === 'end_cap') {
+    const length = Math.max(caliber * 0.55, 0.028);
+    const sleeveRadius = Math.max(barrelRadius * 1.08, caliberRadius * 1.35);
+    const lipRadius = Math.max(barrelRadius * 1.16, caliberRadius * 1.55);
+    triangles += appendLocalFrustum(mesh, localToGem, z - length, z - length * 0.18, sleeveRadius, lipRadius, sides);
+    triangles += appendLocalFrustum(mesh, localToGem, z - length * 0.18, z, lipRadius, sleeveRadius, sides);
+    return triangles;
+  }
+
+  if (
+    kind === 'tiger_i_brake' ||
+    kind === 'bulldog_brake' ||
+    kind === 'holey_brake' ||
+    kind === 'seventeen_pdr_brake' ||
+    kind === 'isu152_brake'
+  ) {
+    const lengthFactor = kind === 'bulldog_brake' ? 1.7
+      : kind === 'holey_brake' ? 1.9
+      : kind === 'seventeen_pdr_brake' ? 1.45
+      : kind === 'isu152_brake' ? 1.15
+      : 1.55;
+    const length = Math.max(caliber * lengthFactor, 0.07);
+    const neckRadius = Math.max(barrelRadius * 1.03, caliberRadius * 1.28);
+    const bodyScale = kind === 'isu152_brake' ? 1.55
+      : kind === 'seventeen_pdr_brake' ? 1.34
+      : kind === 'holey_brake' ? 1.38
+      : 1.28;
+    const bodyRadius = Math.max(barrelRadius * bodyScale, caliberRadius * 1.95);
+    const lipRadius = Math.max(bodyRadius * (kind === 'isu152_brake' ? 1.2 : 1.12), caliberRadius * 2.2);
+    triangles += appendLocalFrustum(mesh, localToGem, z - length, z - length * 0.76, neckRadius, bodyRadius, sides);
+    triangles += appendLocalFrustum(mesh, localToGem, z - length * 0.76, z - length * 0.22, bodyRadius, bodyRadius, sides);
+    triangles += appendLocalFrustum(mesh, localToGem, z - length * 0.22, z, lipRadius, bodyRadius, sides);
+    return triangles;
+  }
+
+  const length = Math.max(caliber * 1.25, 0.055);
+  const sleeveRadius = Math.max(barrelRadius * 1.16, caliberRadius * 1.75);
+  const lipRadius = Math.max(barrelRadius * 1.3, caliberRadius * 2.05);
+  triangles += appendLocalFrustum(mesh, localToGem, z - length, z - length * 0.28, sleeveRadius, lipRadius, sides);
+  triangles += appendLocalFrustum(mesh, localToGem, z - length * 0.28, z, lipRadius, sleeveRadius, sides);
+  return triangles;
+}
+
+function appendSprocketMuzzleDevice(mesh, localToGem, muzzleZ, caliberRadiusM, barrelRadiusM, descriptor, sides = 16) {
+  const values = [muzzleZ, caliberRadiusM, barrelRadiusM].map(Number);
+  if (!descriptor || !values.every((value) => Number.isFinite(value) && value > 0)) return 0;
+  const [z, caliberRadius, barrelRadius] = values;
+  return appendMuzzleProfile(mesh, localToGem, z, caliberRadius, barrelRadius, descriptor, sides);
+}
+
 function uniformRoadwheelGroupPositions(entry, count, start, end) {
   const array = entry && entry.array || {};
   const spacingMode = Number(array.spacingMode);
@@ -270,6 +398,8 @@ function appendCannons(mesh, ir, scale, options = {}) {
   const beforeTriangles = mesh.indices.length / 3;
   let cannons = 0;
   let segments = 0;
+  let muzzleDevices = 0;
+  let muzzleDeviceTriangles = 0;
   const muzzles = [];
   for (const weapon of ir.weapons || []) {
     if (!Number.isInteger(weapon.objectVuid)) continue;
@@ -293,10 +423,12 @@ function appendCannons(mesh, ir, scale, options = {}) {
       scale
     );
     let startZ = 0;
+    let lastRadius = null;
+    let caliberRadiusM = null;
     for (const segment of definitions) {
       const lengthM = Number(segment.lengthMm) / 1000;
       if (!Number.isFinite(lengthM) || lengthM <= 0) continue;
-      const caliberRadiusM = Number(weapon.caliberMm) / 2000;
+      caliberRadiusM = Number(weapon.caliberMm) / 2000;
       const fallbackRadius = Number.isFinite(caliberRadiusM) ? caliberRadiusM * 1.35 : 0.05;
       const startWallM = Number(segment.wallStartMm) / 1000;
       const endWallM = Number(segment.wallEndMm) / 1000;
@@ -308,11 +440,32 @@ function appendCannons(mesh, ir, scale, options = {}) {
         : fallbackRadius;
       appendLocalFrustum(mesh, localToGem, startZ, startZ + lengthM, startRadius, endRadius);
       startZ += lengthM;
+      lastRadius = endRadius;
       segments += 1;
     }
     if (startZ > 0) {
+      const muzzleDevice = options.includeMuzzleDevice === false
+        ? null
+        : sprocketMuzzleDescriptor(weapon);
+      if (options.includeMuzzleDevice !== false) {
+        const addedMuzzleTriangles = appendSprocketMuzzleDevice(
+          mesh,
+          localToGem,
+          startZ,
+          caliberRadiusM,
+          lastRadius,
+          muzzleDevice
+        );
+        if (addedMuzzleTriangles > 0) {
+          muzzleDevices += 1;
+          muzzleDeviceTriangles += addedMuzzleTriangles;
+        }
+      }
       muzzles.push({
         objectVuid: weapon.objectVuid,
+        muzzleGuid: weapon.muzzleGuid || null,
+        muzzleMassKg: Number.isFinite(Number(weapon.muzzleMassKg)) ? Number(weapon.muzzleMassKg) : null,
+        muzzleDevice,
         positionGem: localToGem([0, 0, startZ])
       });
     }
@@ -321,6 +474,8 @@ function appendCannons(mesh, ir, scale, options = {}) {
   return {
     cannons,
     segments,
+    muzzleDevices,
+    muzzleDeviceTriangles,
     triangles: (mesh.indices.length / 3) - beforeTriangles,
     muzzles
   };
@@ -349,6 +504,8 @@ module.exports = {
   appendTrackRun,
   appendWidthCylinder,
   appendLocalFrustum,
+  sprocketMuzzleDescriptor,
+  appendSprocketMuzzleDevice,
   appendRunningGear,
   appendCannons,
   appendProceduralParts

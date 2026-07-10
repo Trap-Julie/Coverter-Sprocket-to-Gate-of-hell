@@ -71,6 +71,8 @@ const {
   validateVehicleVisual,
   visualModel,
   damageEffectsFragment,
+  cannonMuzzleBoneFragment,
+  weaponAnimationFragment,
   secondaryWeaponForesightFragment
 } = require('../src/s2g/goh/vehicle-visual');
 const { expandedArrayPositions } = require('../src/s2g/geometry/procedural-parts');
@@ -306,6 +308,8 @@ test('extracts normalized vehicle data', () => {
   assert.strictEqual(ir.weapons.length, 1);
   assert.strictEqual(ir.weapons[0].caliberMm, 75);
   assert.strictEqual(ir.weapons[0].barrelLengthMm, 3000);
+  assert.strictEqual(ir.weapons[0].muzzleGuid, null);
+  assert.strictEqual(ir.weapons[0].muzzleMassKg, null);
   assert.strictEqual(ir.weapons[0].mountProfile, 'TURRET_MAIN');
   assert.strictEqual(ir.weapons[0].layingDrive.elevationDeg.min, -8);
   assert.strictEqual(ir.weapons[0].layingDrive.elevationDeg.max, 20);
@@ -1297,13 +1301,15 @@ test('maps Sprocket plate structures into a clockwise GEM EPLY mesh', () => {
   const parsed = parseEply(encodeEply(mesh));
   assert.deepStrictEqual(sprocketToGem([1, 2, 3]), [60, -20, 40]);
   assert.strictEqual(mesh.statistics.structureCount, 2);
-  assert.strictEqual(mesh.statistics.vertexCount, 8);
-  assert.strictEqual(mesh.statistics.triangleCount, 4);
+  assert.strictEqual(mesh.statistics.vertexCount, 16);
+  assert.strictEqual(mesh.statistics.triangleCount, 8);
+  assert.strictEqual(mesh.statistics.doubleSidedArmorVisual, true);
+  assert.strictEqual(mesh.statistics.doubleSidedVisualFaces, 2);
   assert.strictEqual(mesh.statistics.skippedFaces, 0);
   assert.deepStrictEqual(mesh.statistics.bounds.min, [-60, -20, 0]);
   assert.deepStrictEqual(mesh.statistics.bounds.max, [60, 20, 36]);
-  assert.strictEqual(parsed.vertexCount, 8);
-  assert.strictEqual(parsed.indexCount, 12);
+  assert.strictEqual(parsed.vertexCount, 16);
+  assert.strictEqual(parsed.indexCount, 24);
   assert.ok(Math.abs(resized.statistics.resultingHullHeightM - 2) < 1e-9);
   assert.ok(resized.statistics.scale > 20);
 });
@@ -1468,8 +1474,11 @@ test('derives Sprocket fuel capacity, consumption and range automatically', () =
   };
   const profile = sprocketFuelProfile(ir, visual);
   const expectedCapacity = 1000 + 250 * Math.PI / 4;
-  const expectedConsumption = 20000 * 7.211538388673944e-8 * 1000;
+  const expectedSourceConsumption = 20000 * 7.211538388673944e-8 * 1000;
+  const expectedConsumption = expectedSourceConsumption * 4;
   assert.ok(Math.abs(profile.capacityLiters - expectedCapacity) < 1e-9);
+  assert.ok(Math.abs(profile.sourceConsumptionLitersPerKm - expectedSourceConsumption) < 1e-12);
+  assert.strictEqual(profile.gameplayConsumptionMultiplier, 4);
   assert.ok(Math.abs(profile.consumptionLitersPerKm - expectedConsumption) < 1e-12);
   assert.ok(Math.abs(profile.rangeKm - expectedCapacity / expectedConsumption) < 1e-9);
   assert.ok(Math.abs(profile.gohRate - expectedConsumption * 10) < 1e-12);
@@ -2066,6 +2075,23 @@ test('lifts only the generated hull visual above the running gear', () => {
   assert.ok(model.indexOf('{bone "track"') > model.indexOf('{bone "s2g_hull_visual"'));
 });
 
+test('adds explicit cannon muzzle bones without borrowed fire animation sequence', () => {
+  const muzzle = cannonMuzzleBoneFragment({
+    index: 1,
+    foresightBone: 'foresight1',
+    positionGem: [12, 0.5, 0]
+  }, '  ');
+  assert.ok(muzzle.includes('{bone "foresight1"'));
+  assert.ok(muzzle.includes('{bone "muzzle"'));
+  assert.ok(muzzle.includes('{bone "muzzle1"'));
+  assert.ok(muzzle.includes('{Position 12 0.5 0}'));
+  const animation = weaponAnimationFragment({ enabled: true });
+  assert.strictEqual(animation, '');
+  const model = visualModel('', 0, '', '', animation);
+  assert.ok(!model.includes('{sequence "fire"'));
+  parseSdl(model);
+});
+
 test('generates Sprocket cannon segments as a separate GEM asset', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-cannon-'));
   const result = buildSprocketWeaponAssets(analyzeBlueprint(fixture), directory, {
@@ -2077,9 +2103,33 @@ test('generates Sprocket cannon segments as a separate GEM asset', () => {
   assert.strictEqual(result.profile.hierarchyScaleIgnored, true);
   assert.strictEqual(result.profile.hullLiftGem, 9);
   assert.ok(result.profile.muzzlePositionGem[0] > 0);
+  assert.strictEqual(result.profile.muzzleDevices, 0);
+  assert.strictEqual(result.profile.muzzles[0].muzzleDevice, null);
+  assert.strictEqual(result.profile.muzzles[0].muzzleBone, 'muzzle1');
+  assert.strictEqual(result.profile.muzzles[0].muzzleAliasBone, 'muzzle');
   assert.ok(cannon.vertexCount > 0);
   assert.ok(cannon.indexCount > 0);
   parseSdl(`{skeleton ${result.fragment}}`);
+});
+
+test('adds a cannon muzzle device only when Sprocket has a visible muzzle part', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-cannon-muzzle-'));
+  const source = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  const cannon = source.blueprints.find((entry) => entry.type === 'cannon').blueprint;
+  cannon.muzzle = '5ad7ad81-4de0-4861-b1c2-5dddd2d98783';
+  cannon.muzzleMass = 18;
+  const sourcePath = path.join(root, 'with-muzzle.blueprint');
+  fs.writeFileSync(sourcePath, JSON.stringify(source), 'utf8');
+  const ir = analyzeBlueprint(sourcePath);
+  assert.strictEqual(ir.weapons[0].muzzleGuid, '5ad7ad81-4de0-4861-b1c2-5dddd2d98783');
+  assert.strictEqual(ir.weapons[0].muzzleMassKg, 18);
+  const result = buildSprocketWeaponAssets(ir, root, {
+    gemScale: 20,
+    hullLiftGem: 0
+  });
+  assert.strictEqual(result.profile.muzzleDevices, 1);
+  assert.strictEqual(result.profile.muzzles[0].muzzleDevice.kind, 'tiger_i_brake');
+  assert.strictEqual(result.profile.weapons[0].muzzleGuid, '5ad7ad81-4de0-4861-b1c2-5dddd2d98783');
 });
 
 test('extracts and rewrites vanilla running-gear SDL blocks', () => {
@@ -2097,8 +2147,8 @@ test('generates a valid static GEM visual from a vehicle IR', () => {
   const validated = validateVehicleVisual(modRoot);
   assert.strictEqual(generated.valid, true);
   assert.strictEqual(validated.valid, true);
-  assert.strictEqual(validated.mesh.vertexCount, 8);
-  assert.strictEqual(validated.mesh.triangleCount, 4);
+  assert.strictEqual(validated.mesh.vertexCount, 16);
+  assert.strictEqual(validated.mesh.triangleCount, 8);
   assert.ok(validated.entityId.endsWith('_visual_hs20_clean'));
   assert.strictEqual(validated.manifest.riggedVisual.topologyPreserved, true);
   assert.deepStrictEqual(
@@ -2144,9 +2194,10 @@ test('keeps rejected procedural parts behind an explicit experimental option', (
   });
   assert.strictEqual(generated.valid, true);
   assert.ok(generated.entityId.endsWith('_visual_hs20_p1'));
-  assert.strictEqual(generated.mesh.vertexCount, 152);
+  assert.strictEqual(generated.mesh.vertexCount, 160);
   assert.strictEqual(generated.manifest.experimentalProceduralParts, true);
   assert.strictEqual(generated.manifest.geometry.procedural.cannons.segments, 2);
+  assert.strictEqual(generated.manifest.geometry.procedural.cannons.muzzleDevices, 0);
 });
 
 test('generates a statically valid native playable bridge', () => {

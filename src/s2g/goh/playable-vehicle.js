@@ -14,6 +14,7 @@ const { generateCustomAmmunition } = require('./custom-ammunition');
 // Extracted from Sprocket 0.2.30 IL2CPP metadata:
 // Sprocket.Vehicles.Powertrains.FuelConsumptionRules.FuelPerKilogramPerMetre.
 const SPROCKET_FUEL_LITERS_PER_KG_METRE = 7.211538388673944e-8;
+const GOH_FUEL_CONSUMPTION_MULTIPLIER = 4;
 const NEWTON_METRE_RPM_PER_MECHANICAL_HP = 7120.909;
 const MAX_PLAYABLE_ENTITY_ID_LENGTH = 36;
 
@@ -264,12 +265,16 @@ function sprocketFuelProfile(ir, visual) {
     };
   }).filter((tank) => Number.isFinite(tank.capacityLiters) && tank.capacityLiters > 0);
   if (!tanks.length) {
+    const sourceConsumptionLitersPerKm = 400 / 180;
+    const consumptionLitersPerKm = sourceConsumptionLitersPerKm * GOH_FUEL_CONSUMPTION_MULTIPLIER;
     return {
       method: 'legacy fallback because the blueprint contains no resolvable fuel tank',
       capacityLiters: 400,
-      consumptionLitersPerKm: 400 / 180,
-      rangeKm: 180,
-      gohRate: 10 * (400 / 180),
+      sourceConsumptionLitersPerKm,
+      gameplayConsumptionMultiplier: GOH_FUEL_CONSUMPTION_MULTIPLIER,
+      consumptionLitersPerKm,
+      rangeKm: 400 / consumptionLitersPerKm,
+      gohRate: 10 * consumptionLitersPerKm,
       fuelType: 'diesel',
       tanks: []
     };
@@ -280,16 +285,19 @@ function sprocketFuelProfile(ir, visual) {
   const consumptionLitersPerKm = massResolved
     ? massKg * SPROCKET_FUEL_LITERS_PER_KG_METRE * 1000
     : capacityLiters / 180;
-  const rangeKm = capacityLiters / consumptionLitersPerKm;
+  const gameplayConsumptionLitersPerKm = consumptionLitersPerKm * GOH_FUEL_CONSUMPTION_MULTIPLIER;
+  const rangeKm = capacityLiters / gameplayConsumptionLitersPerKm;
   return {
     method: massResolved
-      ? 'Sprocket tank geometry and FuelConsumptionRules.FuelPerKilogramPerMetre'
-      : 'Sprocket tank geometry with 180 km fallback because mass is unavailable',
+      ? 'Sprocket tank geometry and FuelConsumptionRules.FuelPerKilogramPerMetre, scaled for GoH gameplay visibility'
+      : 'Sprocket tank geometry with 180 km fallback, scaled for GoH gameplay visibility because mass is unavailable',
     sourceConstantLitersPerKgMetre: SPROCKET_FUEL_LITERS_PER_KG_METRE,
     capacityLiters,
-    consumptionLitersPerKm,
+    sourceConsumptionLitersPerKm: consumptionLitersPerKm,
+    gameplayConsumptionMultiplier: GOH_FUEL_CONSUMPTION_MULTIPLIER,
+    consumptionLitersPerKm: gameplayConsumptionLitersPerKm,
     rangeKm,
-    gohRate: consumptionLitersPerKm * 10,
+    gohRate: gameplayConsumptionLitersPerKm * 10,
     fuelType: 'diesel',
     tanks
   };

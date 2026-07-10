@@ -221,6 +221,12 @@ function barrelSegments(cannon) {
   return result;
 }
 
+function optionalString(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length ? trimmed : null;
+}
+
 function extractShell(graph, shellId) {
   const shellEntry = graph.getBlueprint(shellId);
   const shell = dataOf(shellEntry);
@@ -319,6 +325,8 @@ function extractWeapons(document, graph, diagnostics) {
       barrelLengthMm: length,
       barrelLengthInCalibers: length && caliber ? length / caliber : null,
       barrelSegments: barrelSegments(cannon),
+      muzzleGuid: optionalString(cannon.muzzle),
+      muzzleMassKg: finiteNumber(cannon.muzzleMass),
       mountProfile: mountProfile(cannonObject, layingDrive, turretTraverse, index),
       turretTraverseDeg: turretTraverse,
       layingDrive,
