@@ -523,6 +523,37 @@ function localSpareWheelMesh(source, wheel, partInfo, material) {
   };
 }
 
+function parseMaybeJsonObject(value) {
+  if (!value) return null;
+  if (typeof value === 'object') return value;
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function spareTrackSegmentCount(node) {
+  const componentData = node && node.componentData || {};
+  const candidates = [
+    componentData.spareBeltSegmentArray && componentData.spareBeltSegmentArray.blueprint,
+    componentData.blueprintID && componentData.blueprintID.blueprint,
+    componentData.SpareTracks && (componentData.SpareTracks.blueprint || componentData.SpareTracks.data),
+    componentData.spareTracks && (componentData.spareTracks.blueprint || componentData.spareTracks.data)
+  ];
+  for (const candidate of candidates) {
+    const data = parseMaybeJsonObject(candidate);
+    if (!data) continue;
+    const count = Number(data.count ?? data.segments ?? data.Segments);
+    if (Number.isFinite(count) && count > 0) {
+      return Math.max(1, Math.min(64, Math.round(count)));
+    }
+  }
+  return null;
+}
+
 function localSpareTrackMesh(source, belt, partInfo, node, material) {
   const scales = {
     width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
@@ -536,7 +567,10 @@ function localSpareTrackMesh(source, belt, partInfo, node, material) {
     ? node.transform.scale.map((value) => Math.abs(Number(value)) || 1)
     : [1, 1, 1];
   const requestedCount = Math.round(4 + Math.max(...nodeScale) * 2);
-  const count = Math.max(3, Math.min(10, requestedCount));
+  const exactCount = spareTrackSegmentCount(node);
+  const count = exactCount === null
+    ? Math.max(3, Math.min(10, requestedCount))
+    : exactCount;
   const pitchM = Math.max(
     Number(belt.pitchM) || 0,
     Number(belt.depthM) || 0,
@@ -564,7 +598,17 @@ function localSpareTrackMesh(source, belt, partInfo, node, material) {
     }
     for (const index of source.indices) indices.push(base + index);
   }
-  return { material, vertices, indices, linkCount: count, pitchM, scales };
+  return {
+    material,
+    vertices,
+    indices,
+    linkCount: count,
+    pitchM,
+    scales,
+    segmentCountSource: exactCount === null
+      ? 'fallback node scale estimate'
+      : 'Sprocket spareBeltSegmentArray.count'
+  };
 }
 
 function selectSpareWheelSource(ir) {
@@ -768,7 +812,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
             heightM: belt.heightM,
             depthM: belt.depthM,
             pitchM: belt.pitchM,
-            linkCount: localMesh.linkCount
+            linkCount: localMesh.linkCount,
+            segmentCountSource: localMesh.segmentCountSource
           };
         }
         const component = `shield${spareArmorAssets.length + 1}`;
@@ -1130,6 +1175,7 @@ module.exports = {
   accessoryUsesNativeDecorationTexture,
   spareArmorKind,
   isSpareArmorPart,
+  spareTrackSegmentCount,
   transformPlacedUnityLocalMesh,
   transformPlacedPartModelMesh,
   buildSprocketAccessoryAssets

@@ -126,6 +126,7 @@ const {
   isExternalAccessoryNode,
   accessoryUsesNativeDecorationTexture,
   spareArmorKind,
+  spareTrackSegmentCount,
   transformPlacedPartModelMesh,
   dynamicPartTargetSize,
   secondaryWeaponPartProfile
@@ -1633,6 +1634,28 @@ test('limits native accessory textures to the approved decoration list', () => {
   assert.strictEqual(accessoryUsesNativeDecorationTexture({ name: 'antenna' }), false);
   assert.strictEqual(spareArmorKind({ name: 'spareTracks' }), 'spare_tracks');
   assert.strictEqual(spareArmorKind({ guid: '293e9b84-7aa7-4d9b-9159-5e7a38cc5c89' }), 'spare_wheel');
+});
+
+test('preserves Sprocket spare-track segment counts for generated armor', () => {
+  const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  document.blueprints.push({
+    id: 930,
+    type: 'spareBeltSegmentArray',
+    blueprint: { v: '0.0', count: 4 }
+  });
+  document.objects.push({
+    guid: '3c589b94-9a52-43a6-9efa-8994fa4c2c3b',
+    vuid: 9300,
+    pvuid: 0,
+    flags: 7,
+    trackBeltSegmentArray: 9301,
+    blueprintID: 930,
+    transform: { mirrorVuid: -1, pos: [0, 0, 0], rot: [0, 0, 0, 0], scale: [1, 1, 1] }
+  });
+  const ir = convertV2(document, fixture);
+  const node = ir.scene.nodes.find((entry) => entry.objectVuid === 9300);
+  assert.strictEqual(node.componentData.spareBeltSegmentArray.blueprint.count, 4);
+  assert.strictEqual(spareTrackSegmentCount(node), 4);
 });
 
 test('derives exact dynamic turret-ring and cannon-breech dimensions', () => {

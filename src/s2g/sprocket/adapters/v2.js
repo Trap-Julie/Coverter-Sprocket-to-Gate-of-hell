@@ -69,6 +69,27 @@ const SCENE_TAGS = [
 function extractScene(document) {
   const metadataKeys = new Set(['guid', 'vuid', 'pvuid', 'flags', 'transform']);
   const blueprintsById = new Map((document.blueprints || []).map((entry) => [asInteger(entry.id), entry]));
+  const referencedBlueprint = (value) => {
+    const entry = blueprintsById.get(asInteger(value));
+    if (!entry) return null;
+    return {
+      id: asInteger(entry.id),
+      type: entry.type || null,
+      blueprint: dataOf(entry)
+    };
+  };
+  const componentData = (object) => {
+    const result = {};
+    for (const [key, value] of Object.entries(object)) {
+      if (metadataKeys.has(key)) continue;
+      if (!/(^blueprintID$|BlueprintVuid$|BlueprintID$)/.test(key)) continue;
+      const reference = referencedBlueprint(value);
+      if (!reference) continue;
+      result[key] = reference;
+      if (reference.type && !result[reference.type]) result[reference.type] = reference;
+    }
+    return Object.keys(result).length ? result : null;
+  };
   const dynamicGeometry = (object) => {
     const ring = dataOf(blueprintsById.get(asInteger(object.ringBlueprintVuid)));
     const cannon = dataOf(blueprintsById.get(asInteger(object.cannonBlueprintVuid)));
@@ -103,6 +124,7 @@ function extractScene(document) {
         Object.prototype.hasOwnProperty.call(object, tag)
       ),
       componentKeys: Object.keys(object).filter((key) => !metadataKeys.has(key)),
+      componentData: componentData(object),
       dynamicGeometry: dynamicGeometry(object),
       transform: normalizeTransform(object.transform)
     }))
