@@ -222,6 +222,8 @@ function conversionRequest(body) {
     ? path.join(DEFAULT_JOB_ROOT, `${modName}-${stamp}.loadout.json`)
     : null;
   if (loadoutFile) fs.writeFileSync(loadoutFile, `${JSON.stringify(body.loadout, null, 2)}\n`, 'utf8');
+  const vehicleType = body.vehicleType == null ? '' : String(body.vehicleType).trim();
+  const vehicleFolder = body.vehicleFolder == null ? '' : String(body.vehicleFolder).trim();
   const args = [
     'convert', source,
     '--sprocket', sprocket,
@@ -232,10 +234,12 @@ function conversionRequest(body) {
     '--cancel-file', cancelFile,
     '--progress-json'
   ];
+  if (vehicleType) args.push('--vehicle-type', vehicleType);
+  if (vehicleFolder) args.push('--vehicle-folder', vehicleFolder);
   if (loadoutFile) args.push('--loadout', loadoutFile);
   return {
     args,
-    metadata: { output, modName, cancelFile, loadoutFile, goh }
+    metadata: { output, modName, cancelFile, loadoutFile, goh, vehicleType: vehicleType || null, vehicleFolder: vehicleFolder || null }
   };
 }
 

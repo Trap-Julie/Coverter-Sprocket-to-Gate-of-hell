@@ -95,6 +95,7 @@ function renderConversionReport(manifest) {
   const lines = [
     '# Conversion Sprocket vers Gates of Hell', '',
     `- Vehicule : ${manifest.vehicle.name}`,
+    `- Type GoH : ${manifest.vehicle.classification || '-'}`,
     `- Statut : ${manifest.status}`,
     `- Blueprint : \`${manifest.source.path}\``,
     `- SHA-256 blueprint : \`${manifest.source.sha256}\``,
@@ -110,6 +111,7 @@ function renderConversionReport(manifest) {
   lines.push('', '## Sorties', '');
   lines.push(`- Entite visuelle : \`${manifest.output.visualEntityId || '-'}\``);
   lines.push(`- Entite jouable : \`${manifest.output.playableEntityId || '-'}\``);
+  lines.push(`- Dossier -vehicle : \`${manifest.output.playableVehicleFolder || manifest.options && manifest.options.vehicleFolder || 's2g/auto'}\``);
   lines.push(`- Peinture editable : ${manifest.appearance.editablePaint ? 'oui' : 'non'}`);
   lines.push(`- Emblemes : ${manifest.appearance.decalCount} instance(s), ${manifest.appearance.uniqueEmblemCount} image(s)`);
   lines.push('', '## Validation', '');
@@ -173,7 +175,8 @@ function convertVehicle(source, options = {}) {
     },
     vehicle: {
       name: ir.identity.name,
-      classification: ir.classification.type,
+      classification: options.vehicleType || ir.classification.type,
+      sourceClassification: ir.classification.type,
       massKg: ir.physical.massKg,
       crewCount: ir.crew.occupiedSeatCount,
       cannonCount: ir.weapons.length
@@ -184,7 +187,9 @@ function convertVehicle(source, options = {}) {
       scale: options.scale === undefined ? null : Number(options.scale),
       targetHullHeightM: options.targetHullHeightM === undefined ? null : Number(options.targetHullHeightM),
       sprocketRunningGear: true,
-      loadout: options.loadoutOverrides || null
+      loadout: options.loadoutOverrides || null,
+      vehicleType: options.vehicleType || null,
+      vehicleFolder: options.vehicleFolder || null
     },
     stages: [],
     appearance: { editablePaint: false, decalCount: 0, uniqueEmblemCount: 0 },
@@ -218,11 +223,18 @@ function convertVehicle(source, options = {}) {
     const playable = generatePlayableVehicle(ir, paths.root, {
       gohInstall: options.gohInstall,
       referenceIndex: reference.index,
-      loadoutOverrides: options.loadoutOverrides
+      loadoutOverrides: options.loadoutOverrides,
+      vehicleType: options.vehicleType,
+      vehicleFolder: options.vehicleFolder
     });
     const playableValidation = validatePlayableVehicle(paths.root);
     manifest.stages.push({ name: 'playable', valid: playableValidation.valid, errors: playableValidation.errors });
     manifest.output.playableEntityId = playableValidation.manifest && playableValidation.manifest.entityId || null;
+    if (playableValidation.manifest) {
+      manifest.vehicle.classification = playableValidation.manifest.vehicle.classification;
+      manifest.output.playableVehicleFolder = playableValidation.manifest.paths &&
+        playableValidation.manifest.paths.vehicleFolder || null;
+    }
     operation.emit('playable', 'completed', 95, `Entite jouable valide : ${manifest.output.playableEntityId}`);
     manifest.status = manifest.stages.every((stage) => stage.valid) ? 'ready' : 'invalid';
     writeConversionState(paths, manifest);
@@ -402,12 +414,16 @@ function installedManagedConversions(gohInstall) {
     const root = path.join(modsRoot, entry.name);
     const conversionPath = path.join(root, 's2g-conversion-manifest.json');
     const visualPath = path.join(root, 's2g-vehicle-visual.json');
+    const playablePath = path.join(root, 's2g-playable-manifest.json');
     if (!fs.existsSync(conversionPath) || !fs.existsSync(visualPath)) continue;
     try {
       const conversion = JSON.parse(fs.readFileSync(conversionPath, 'utf8'));
       const visual = JSON.parse(fs.readFileSync(visualPath, 'utf8'));
+      const playable = fs.existsSync(playablePath)
+        ? JSON.parse(fs.readFileSync(playablePath, 'utf8'))
+        : null;
       if (!conversion.source || !fs.existsSync(conversion.source.path) || !visual.entityId) continue;
-      result.push({ name: entry.name, root, conversion, visual });
+      result.push({ name: entry.name, root, conversion, visual, playable });
     } catch (_error) {
       // Invalid/unmanaged candidates are left untouched and reported by the
       // normal conversion validators rather than guessed here.
@@ -421,8 +437,8 @@ function samePath(left, right) {
 }
 
 function collectPlayableVisualCopyTargets(modRoot, visualEntityId, visualEntityDirectory) {
-  const s2gRoot = path.join(path.resolve(modRoot), 'resource', 'entity', '-vehicle', 's2g');
-  if (!fs.existsSync(s2gRoot)) return [];
+  const vehicleRoot = path.join(path.resolve(modRoot), 'resource', 'entity', '-vehicle');
+  if (!fs.existsSync(vehicleRoot)) return [];
   const modelName = `${visualEntityId}.mdl`;
   const targets = new Set();
   const walk = (directory) => {
@@ -436,7 +452,7 @@ function collectPlayableVisualCopyTargets(modRoot, visualEntityId, visualEntityD
       }
     }
   };
-  walk(s2gRoot);
+  walk(vehicleRoot);
   return [...targets].sort((left, right) => left.localeCompare(right));
 }
 
@@ -479,7 +495,18 @@ function refreshPlayableVisualCopies(modRoot, visualEntityId, visualEntityDirect
 }
 
 function refreshPlayableExtension(ir, modRoot, visual, options = {}) {
-  const paths = playablePaths(modRoot, ir.identity.name, ir.classification.type);
+  const existingManifestPath = path.join(path.resolve(modRoot), 's2g-playable-manifest.json');
+  const existingManifest = fs.existsSync(existingManifestPath)
+    ? JSON.parse(fs.readFileSync(existingManifestPath, 'utf8'))
+    : null;
+  const paths = playablePaths(
+    modRoot,
+    ir.identity.name,
+    options.vehicleType || existingManifest && existingManifest.vehicle && existingManifest.vehicle.classification || ir.classification.type,
+    {
+      vehicleFolder: options.vehicleFolder || existingManifest && existingManifest.paths && existingManifest.paths.vehicleFolder
+    }
+  );
   if (!fs.existsSync(paths.extPath)) {
     return { updated: false, manifestUpdated: false, extPath: paths.extPath };
   }
@@ -509,7 +536,10 @@ function refreshPlayableExtension(ir, modRoot, visual, options = {}) {
 function refreshPlayableBridge(ir, modRoot, options = {}) {
   const validation = generatePlayableVehicle(ir, modRoot, {
     gohInstall: options.gohInstall,
-    referenceIndex: options.referenceIndex
+    referenceIndex: options.referenceIndex,
+    vehicleType: options.vehicleType,
+    vehicleFolder: options.vehicleFolder,
+    loadoutOverrides: options.loadoutOverrides
   });
   const manifest = validation.manifest || {};
   const stagedAssets = manifest.visual && manifest.visual.stagedAssets || [];
@@ -633,7 +663,13 @@ function refreshInstalledVisuals(options = {}) {
           installed.root,
           {
             gohInstall,
-            referenceIndex: reference && reference.index
+            referenceIndex: reference && reference.index,
+            vehicleType: installed.playable && installed.playable.vehicle && installed.playable.vehicle.classification ||
+              installed.conversion.options && installed.conversion.options.vehicleType ||
+              installed.conversion.vehicle && installed.conversion.vehicle.classification,
+            vehicleFolder: installed.playable && installed.playable.paths && installed.playable.paths.vehicleFolder ||
+              installed.conversion.options && installed.conversion.options.vehicleFolder,
+            loadoutOverrides: installed.conversion.options && installed.conversion.options.loadout || null
           }
         );
         playableRefresh = {
@@ -662,7 +698,14 @@ function refreshInstalledVisuals(options = {}) {
         ir,
         installed.root,
         stagedValidation.manifest,
-        { dryRun: true }
+        {
+          dryRun: true,
+          vehicleType: installed.playable && installed.playable.vehicle && installed.playable.vehicle.classification ||
+            installed.conversion.options && installed.conversion.options.vehicleType ||
+            installed.conversion.vehicle && installed.conversion.vehicle.classification,
+          vehicleFolder: installed.playable && installed.playable.paths && installed.playable.paths.vehicleFolder ||
+            installed.conversion.options && installed.conversion.options.vehicleFolder
+        }
       );
     }
     results.push({

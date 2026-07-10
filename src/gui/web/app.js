@@ -2,7 +2,7 @@
 
 const elements = Object.fromEntries([
   'connection', 'detectPaths', 'sprocketPath', 'gohPath', 'factionsPath',
-  'vehicleSelect', 'vehicleCount', 'modName', 'scale', 'convertButton',
+  'vehicleSelect', 'vehicleCount', 'modName', 'scale', 'vehicleType', 'vehicleFolder', 'convertButton',
   'cancelButton', 'installButton', 'uninstallButton', 'restoreButton',
   'cacheButton', 'progressPercent', 'progressBar', 'progressStage',
   'progressMessage', 'log', 'clearLog', 'toast', 'loadoutPanel',
@@ -456,6 +456,8 @@ elements.convertButton.addEventListener('click', () => {
     goh: elements.gohPath.value,
     modName: state.modName,
     scale: Number(elements.scale.value),
+    vehicleType: elements.vehicleType.value || null,
+    vehicleFolder: elements.vehicleFolder.value.trim() || null,
     loadout: serializeLoadout()
   });
 });

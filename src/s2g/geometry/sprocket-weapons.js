@@ -4,8 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const { encodeEply } = require('../goh/eply');
 const { calculateBounds } = require('../sprocket/geometry');
-const { loadPartRegistry } = require('../sprocket/part-registry');
+const { loadCatalog } = require('../sprocket/addressables-catalog');
+const { extractAddressableMesh } = require('../sprocket/assetstudio-extractor');
+const { loadPartRegistry, sprocketDataDirectory } = require('../sprocket/part-registry');
 const { appendCannons } = require('./procedural-parts');
+const { parseObjFile, normalize, ensureGemWinding } = require('./obj-mesh');
+const { collectPartModels, applyChain, transformDirection } = require('./sprocket-part-models');
 const { GUN_LOCAL_AXES, bodyMeshToGunLocal, bodyPointToGunLocal } = require('./sprocket-rig');
 const { addMeshTangents } = require('./mesh-tangents');
 
@@ -94,33 +98,186 @@ function muzzlePartMetadata(part) {
   };
 }
 
-function withSprocketMuzzleParts(ir, sprocketInstall) {
-  if (!sprocketInstall || !Array.isArray(ir && ir.weapons)) return ir;
-  let registry;
+function loadSprocketPartContext(sprocketInstall, cacheDirectory) {
+  if (!sprocketInstall) return null;
   try {
-    registry = loadPartRegistry(sprocketInstall);
-  } catch (_error) {
-    return ir;
+    const dataDirectory = sprocketDataDirectory(sprocketInstall);
+    return {
+      sprocketInstall,
+      registry: loadPartRegistry(sprocketInstall),
+      catalog: loadCatalog(path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json')),
+      cacheDirectory: path.resolve(cacheDirectory || path.join('out', 'cache', 'sprocket-addressables'))
+    };
+  } catch (error) {
+    return { error: error.message };
   }
+}
+
+function withSprocketMuzzleParts(ir, partContext) {
+  if (!partContext || partContext.error || !Array.isArray(ir && ir.weapons)) return ir;
   return {
     ...ir,
     weapons: ir.weapons.map((weapon) => {
       const guid = weapon && weapon.muzzleGuid ? String(weapon.muzzleGuid) : null;
       if (!guid) return weapon;
-      const part = registry.byGuid.get(guid);
+      const part = partContext.registry.byGuid.get(guid);
       const metadata = muzzlePartMetadata(part);
       return metadata ? { ...weapon, muzzlePart: metadata } : weapon;
     })
   };
 }
 
+function appendMesh(target, source) {
+  const base = target.vertices.length;
+  target.vertices.push(...source.vertices.map((vertex) => ({
+    ...vertex,
+    position: [...vertex.position],
+    normal: [...vertex.normal],
+    uv: [...vertex.uv]
+  })));
+  target.indices.push(...source.indices.map((index) => index + base));
+  return source.indices.length / 3;
+}
+
+function sourceMeshBounds(mesh) {
+  return calculateBounds(mesh.vertices.map((vertex) => vertex.position));
+}
+
+function transformExactMuzzleMesh(source, model, context, material) {
+  const rawMesh = {
+    material,
+    vertices: source.vertices.map((vertex) => ({
+      position: applyChain([...vertex.position], model.transformChain),
+      normal: normalize(transformDirection([...vertex.normal], model.transformChain, false)),
+      uv: [...vertex.uv]
+    })),
+    indices: [...source.indices]
+  };
+  const bounds = sourceMeshBounds(rawMesh);
+  const radialRadius = Math.max(
+    Math.abs(Number(bounds.min[0])),
+    Math.abs(Number(bounds.max[0])),
+    Math.abs(Number(bounds.min[1])),
+    Math.abs(Number(bounds.max[1]))
+  );
+  const targetRadius = Math.max(
+    Number(context.barrelRadiusM) * 1.18,
+    Number(context.caliberRadiusM) * 1.95
+  );
+  const scale = Number.isFinite(radialRadius) && radialRadius > 1e-9 &&
+    Number.isFinite(targetRadius) && targetRadius > 0
+    ? targetRadius / radialRadius
+    : 1;
+  const rearZ = Number(bounds.min[2]);
+  const muzzleZ = Number(context.muzzleZ);
+  const normalOrigin = context.localToGem([0, 0, muzzleZ]);
+  const mesh = {
+    material,
+    vertices: rawMesh.vertices.map((vertex) => {
+      const localPosition = [
+        Number(vertex.position[0]) * scale,
+        Number(vertex.position[1]) * scale,
+        (Number(vertex.position[2]) - rearZ) * scale + muzzleZ
+      ];
+      const normalEndpoint = context.localToGem([
+        Number(vertex.normal[0]),
+        Number(vertex.normal[1]),
+        muzzleZ + Number(vertex.normal[2])
+      ]);
+      return {
+        position: context.localToGem(localPosition),
+        normal: normalize(normalEndpoint.map((value, axis) => value - normalOrigin[axis])),
+        uv: [...vertex.uv]
+      };
+    }),
+    indices: [...rawMesh.indices]
+  };
+  ensureGemWinding(mesh);
+  return { mesh, sourceBounds: bounds, scale, targetRadius, rearZ };
+}
+
+function createExactMuzzleMeshProvider(partContext, material) {
+  if (!partContext || partContext.error) return null;
+  const extractionCache = new Map();
+  return (weapon, context) => {
+    const guid = weapon && weapon.muzzleGuid ? String(weapon.muzzleGuid) : null;
+    const part = guid ? partContext.registry.byGuid.get(guid) : null;
+    if (!part) return null;
+    const models = collectPartModels(part).filter((model) =>
+      model.type === 'model' || !/icon/i.test(String(model.type || ''))
+    );
+    if (!models.length) return null;
+    const converted = [];
+    const failures = [];
+    for (const model of models) {
+      try {
+        let extracted = extractionCache.get(model.meshGuid);
+        if (!extracted) {
+          extracted = extractAddressableMesh(
+            partContext.sprocketInstall,
+            model.meshGuid,
+            partContext.cacheDirectory,
+            { catalog: partContext.catalog }
+          );
+          extractionCache.set(model.meshGuid, extracted);
+        }
+        const source = parseObjFile(extracted.objPath, material);
+        const transformed = transformExactMuzzleMesh(source, model, context, material);
+        appendMesh(context.mesh, transformed.mesh);
+        converted.push({
+          meshGuid: model.meshGuid,
+          bundleName: extracted.bundleName,
+          objPath: extracted.objPath,
+          sourceBounds: transformed.sourceBounds,
+          scale: transformed.scale,
+          targetRadiusM: transformed.targetRadius,
+          rearZ: transformed.rearZ,
+          triangleCount: transformed.mesh.indices.length / 3
+        });
+      } catch (error) {
+        failures.push({ meshGuid: model.meshGuid, error: error.message });
+      }
+    }
+    const triangles = converted.reduce((sum, item) => sum + item.triangleCount, 0);
+    if (!triangles) {
+      return failures.length
+        ? { triangles: 0, error: failures.map((item) => item.error).join('; ') }
+        : null;
+    }
+    return {
+      triangles,
+      profile: {
+        partGuid: part.guid,
+        partName: part.name,
+        modelCount: converted.length,
+        models: converted,
+        failures
+      }
+    };
+  };
+}
+
+function exactMuzzleOptions(partContext, material) {
+  const provider = createExactMuzzleMeshProvider(partContext, material);
+  if (!provider) return {};
+  return {
+    muzzleMeshProvider: provider,
+    includeProceduralMuzzleDevice: false
+  };
+}
+
 function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
-  const sourceIr = withSprocketMuzzleParts(ir, options.sprocketInstall);
+  const partContext = loadSprocketPartContext(options.sprocketInstall, options.cacheDirectory);
+  const sourceIr = withSprocketMuzzleParts(ir, partContext);
   if (!Array.isArray(sourceIr.weapons) || !sourceIr.weapons.length) return null;
   const scale = Number(options.gemScale);
   const hullLiftGem = Number(options.hullLiftGem) || 0;
-  const mesh = { vertices: [], indices: [], material: 's2g_vehicle.mtl' };
-  const statistics = appendCannons(mesh, sourceIr, scale, { ignoreHierarchyScale: true });
+  const material = options.material || 's2g_vehicle.mtl';
+  const mesh = { vertices: [], indices: [], material };
+  const statistics = appendCannons(mesh, sourceIr, scale, {
+    ignoreHierarchyScale: true,
+    ...exactMuzzleOptions(partContext, material)
+  });
   if (!mesh.vertices.length || !mesh.indices.length) return null;
   if (options.rig) bodyMeshToGunLocal(mesh, options.rig);
   const sourceMuzzles = (statistics.muzzles || []).map((muzzle) =>
@@ -214,8 +371,10 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
 function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
   const plan = options.rigPlan;
   if (!plan || !Array.isArray(plan.turrets) || plan.profile !== 'MULTI_TURRET') return null;
-  const sourceIr = withSprocketMuzzleParts(ir, options.sprocketInstall);
+  const partContext = loadSprocketPartContext(options.sprocketInstall, options.cacheDirectory);
+  const sourceIr = withSprocketMuzzleParts(ir, partContext);
   const scale = Number(options.gemScale);
+  const material = options.material || 's2g_vehicle.mtl';
   const references = [];
   const weapons = [];
   const muzzles = [];
@@ -228,9 +387,10 @@ function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
         Number(candidate.objectVuid) === Number(gun.weaponObjectVuid)
       );
       if (!weapon) throw new Error(`Missing Sprocket weapon ${gun.weaponObjectVuid} for multi-turret rig.`);
-      const mesh = { vertices: [], indices: [], material: 's2g_vehicle.mtl' };
+      const mesh = { vertices: [], indices: [], material };
       const statistics = appendCannons(mesh, { ...ir, weapons: [weapon] }, scale, {
-        ignoreHierarchyScale: true
+        ignoreHierarchyScale: true,
+        ...exactMuzzleOptions(partContext, material)
       });
       const rig = { gunPivotGem: gun.pivotGem, gunLocalAxes: GUN_LOCAL_AXES };
       bodyMeshToGunLocal(mesh, rig);

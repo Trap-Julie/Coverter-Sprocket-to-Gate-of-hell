@@ -444,10 +444,37 @@ function appendCannons(mesh, ir, scale, options = {}) {
       segments += 1;
     }
     if (startZ > 0) {
-      const muzzleDevice = options.includeMuzzleDevice === false
+      let muzzleDevice = options.includeMuzzleDevice === false
         ? null
         : sprocketMuzzleDescriptor(weapon);
-      if (options.includeMuzzleDevice !== false) {
+      let addedMuzzleTriangles = 0;
+      if (muzzleDevice && typeof options.muzzleMeshProvider === 'function') {
+        const exact = options.muzzleMeshProvider(weapon, {
+          mesh,
+          localToGem,
+          muzzleZ: startZ,
+          caliberRadiusM,
+          barrelRadiusM: lastRadius,
+          descriptor: muzzleDevice
+        });
+        if (exact && Number(exact.triangles) > 0) {
+          addedMuzzleTriangles = Number(exact.triangles);
+          muzzleDevice = {
+            ...muzzleDevice,
+            geometrySource: 'exact_sprocket_part_mesh',
+            exactMesh: exact.profile || null
+          };
+        } else if (exact && exact.error) {
+          muzzleDevice = {
+            ...muzzleDevice,
+            geometrySource: 'exact_sprocket_part_mesh_failed',
+            exactMeshError: exact.error
+          };
+        }
+      }
+      const allowProceduralMuzzle = options.includeMuzzleDevice !== false &&
+        options.includeProceduralMuzzleDevice !== false;
+      if (muzzleDevice && addedMuzzleTriangles <= 0 && allowProceduralMuzzle) {
         const addedMuzzleTriangles = appendSprocketMuzzleDevice(
           mesh,
           localToGem,
@@ -457,9 +484,17 @@ function appendCannons(mesh, ir, scale, options = {}) {
           muzzleDevice
         );
         if (addedMuzzleTriangles > 0) {
+          muzzleDevice = {
+            ...muzzleDevice,
+            geometrySource: 'procedural_profile_fallback'
+          };
           muzzleDevices += 1;
           muzzleDeviceTriangles += addedMuzzleTriangles;
         }
+      }
+      if (addedMuzzleTriangles > 0) {
+        muzzleDevices += 1;
+        muzzleDeviceTriangles += addedMuzzleTriangles;
       }
       muzzles.push({
         objectVuid: weapon.objectVuid,

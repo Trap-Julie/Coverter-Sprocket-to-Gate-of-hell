@@ -17,6 +17,36 @@ const SPROCKET_FUEL_LITERS_PER_KG_METRE = 7.211538388673944e-8;
 const GOH_FUEL_CONSUMPTION_MULTIPLIER = 4;
 const NEWTON_METRE_RPM_PER_MECHANICAL_HP = 7120.909;
 const MAX_PLAYABLE_ENTITY_ID_LENGTH = 36;
+const DEFAULT_VEHICLE_EXPLOSIVE_CHARGE_ITEM = 'satchel_charge_usa';
+
+const VEHICLE_TYPE_ALIASES = Object.freeze({
+  light: 'light_tank',
+  light_tank: 'light_tank',
+  tank_light: 'light_tank',
+  'light tank': 'light_tank',
+  medium: 'medium_tank',
+  medium_tank: 'medium_tank',
+  tank_medium: 'medium_tank',
+  'medium tank': 'medium_tank',
+  heavy: 'heavy_tank',
+  heavy_tank: 'heavy_tank',
+  tank_heavy: 'heavy_tank',
+  'heavy tank': 'heavy_tank',
+  super_heavy: 'super_heavy',
+  superheavy: 'super_heavy',
+  'super heavy': 'super_heavy',
+  tank_destroyer: 'tank_destroyer',
+  tankdestroyer: 'tank_destroyer',
+  tank_destroyer_tank: 'tank_destroyer',
+  td: 'tank_destroyer',
+  'tank destroyer': 'tank_destroyer',
+  assault_gun: 'assault_gun',
+  assaultgun: 'assault_gun',
+  'assault gun': 'assault_gun',
+  spg: 'assault_gun',
+  'self propelled gun': 'assault_gun',
+  self_propelled_gun: 'assault_gun'
+});
 
 function playableEntityId(vehicleName) {
   const full = `${entitySlug(vehicleName)}_native_playable`;
@@ -29,6 +59,19 @@ function playableEntityId(vehicleName) {
   return `s2g_${readable}_${hash}_playable`;
 }
 
+function normalizeVehicleType(type) {
+  const raw = String(type || '').trim();
+  if (!raw) return 'medium_tank';
+  const key = raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[-/]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  const compact = key.replace(/\s+/g, '_');
+  return VEHICLE_TYPE_ALIASES[key] || VEHICLE_TYPE_ALIASES[compact] || compact;
+}
+
 function classificationProfile(type) {
   const profiles = {
     light_tank: { directory: 'tank_light', target: 'tank_light', collider: 'tank.light', tier: 'tank_light_tier2', props: 'light' },
@@ -38,15 +81,39 @@ function classificationProfile(type) {
     assault_gun: { directory: 'tank_destroyer', target: 'tank_destroyer', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium' },
     medium_tank: { directory: 'tank_medium', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium' }
   };
-  return profiles[type] || profiles.medium_tank;
+  return profiles[normalizeVehicleType(type)] || profiles.medium_tank;
 }
 
-function playablePaths(modRoot, vehicleName, classification) {
+function vehicleFolderSegments(value, profile) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return ['s2g', profile.directory];
+  }
+  const rawSegments = String(value).replace(/\\/g, '/').split('/').filter((segment) => segment.trim() !== '');
+  if (!rawSegments.length) return ['s2g', profile.directory];
+  const segments = rawSegments.map((segment) => {
+    const normalized = segment
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .toLowerCase();
+    if (!normalized || normalized === '.' || normalized === '..') {
+      throw new Error(`Invalid vehicle folder segment: ${segment}`);
+    }
+    return normalized;
+  });
+  return segments;
+}
+
+function playablePaths(modRoot, vehicleName, classification, options = {}) {
   const root = path.resolve(modRoot);
   const entityId = playableEntityId(vehicleName);
-  const profile = classificationProfile(classification);
-  const entityDirectory = path.join(root, 'resource', 'entity', '-vehicle', 's2g', profile.directory, entityId);
-  const destroyedRoot = path.join(root, 'resource', 'entity', '-vehicle', 's2g', profile.directory, 'x');
+  const vehicleType = normalizeVehicleType(classification);
+  const profile = classificationProfile(vehicleType);
+  const folderSegments = vehicleFolderSegments(options.vehicleFolder, profile);
+  const vehicleRoot = path.join(root, 'resource', 'entity', '-vehicle', ...folderSegments);
+  const entityDirectory = path.join(vehicleRoot, entityId);
+  const destroyedRoot = path.join(vehicleRoot, 'x');
   const destroyedVariants = ['x', 'xx'].map((suffix) => {
     const variantEntityId = `${entityId}_${suffix}`;
     const variantDirectory = path.join(destroyedRoot, variantEntityId);
@@ -61,7 +128,11 @@ function playablePaths(modRoot, vehicleName, classification) {
   return {
     root,
     entityId,
+    vehicleType,
     profile,
+    vehicleFolder: folderSegments.join('/'),
+    vehicleFolderSegments: folderSegments,
+    vehicleRoot,
     entityDirectory,
     defPath: path.join(entityDirectory, `${entityId}.def`),
     extPath: path.join(entityDirectory, `${entityId}.ext`),
@@ -547,19 +618,37 @@ function sprocketSmokeLauncherProfile(visual) {
     .filter((instance) => /smoke.*launcher|launcher.*smoke/i.test(String(instance.partName || '')));
   const german = launchers.some((instance) => /german/i.test(String(instance.partName || '')));
   const grenadesPerLauncher = 3;
+  const shotBones = launchers.flatMap((instance, launcherIndex) =>
+    Array.from({ length: grenadesPerLauncher }, (_unused, tubeIndex) => ({
+      bone: `smoke_shot${launcherIndex * grenadesPerLauncher + tubeIndex + 1}`,
+      fxBone: `fxsmoke_shot${launcherIndex * grenadesPerLauncher + tubeIndex + 1}`,
+      tubeIndex: tubeIndex + 1,
+      objectVuid: instance.objectVuid
+    }))
+  );
   return {
     enabled: launchers.length > 0,
-    method: 'Sprocket smoke-launcher accessory objects mapped to native GoH smokescreen inventory',
+    method: 'Sprocket smoke-launcher accessory objects mapped to native GoH smokescreen inventory and model smoke_shot bones',
     launcherCount: launchers.length,
     grenadesPerLauncher,
     totalGrenades: launchers.length * grenadesPerLauncher,
     item: german ? 'nbks grenade' : 'no8_smoke grenade',
     itemTags: german ? 'grenade nbks' : 'grenade no8_smoke',
     cooldownSeconds: 5,
-    launchers: launchers.map((instance) => ({
+    fixedRangeM: 35,
+    shotBones,
+    launchers: launchers.map((instance, launcherIndex) => ({
       objectVuid: instance.objectVuid,
       partName: instance.partName,
-      rigRole: instance.role
+      rigRole: instance.role,
+      surfaceAttachment: instance.surfaceAttachment || null,
+      shotBones: shotBones
+        .filter((entry) => Number(entry.objectVuid) === Number(instance.objectVuid))
+        .map((entry) => entry.bone),
+      fxBones: shotBones
+        .filter((entry) => Number(entry.objectVuid) === Number(instance.objectVuid))
+        .map((entry) => entry.fxBone),
+      launcherIndex: launcherIndex + 1
     }))
   };
 }
@@ -570,6 +659,19 @@ function smokeScreenDefinition(profile) {
     {cooldown ${profile.cooldownSeconds}}
     {itemTags "${profile.itemTags}"}
   }`;
+}
+
+function vehicleProps(profile, smokeLaunchers = null) {
+  const props = [
+    profile && profile.props || 'medium',
+    'vision_lev04',
+    'muzzle_75mm_76mm',
+    'diesel'
+  ];
+  if (smokeLaunchers && smokeLaunchers.enabled) {
+    props.push('smoke', '4in_2x');
+  }
+  return [...new Set(props)].map((prop) => `"${prop}"`).join(' ');
 }
 
 function secondaryWeaponDefinition(profile) {
@@ -701,7 +803,20 @@ function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
   };
 }
 
-function vehicleAmmoInventory(mainAmmunition, secondaryWeapons, smokeLaunchers = null) {
+function vehicleUtilityInventoryProfile(options = {}) {
+  if (options.explosiveCharge === false || options.explosiveChargeItem === false) {
+    return {
+      explosiveCharge: null
+    };
+  }
+  const item = String(options.explosiveChargeItem || DEFAULT_VEHICLE_EXPLOSIVE_CHARGE_ITEM).trim();
+  const count = Math.max(0, Math.min(10, Math.round(Number(options.explosiveChargeCount ?? 1) || 0)));
+  return {
+    explosiveCharge: item && count > 0 ? { item, count } : null
+  };
+}
+
+function vehicleAmmoInventory(mainAmmunition, secondaryWeapons, smokeLaunchers = null, utility = vehicleUtilityInventoryProfile()) {
   const totals = new Map();
   const cannonAmmunition = Array.isArray(mainAmmunition) ? mainAmmunition : [mainAmmunition];
   for (const profile of cannonAmmunition.filter(Boolean)) {
@@ -718,6 +833,12 @@ function vehicleAmmoInventory(mainAmmunition, secondaryWeapons, smokeLaunchers =
   }
   if (smokeLaunchers && smokeLaunchers.enabled && smokeLaunchers.item && smokeLaunchers.totalGrenades > 0) {
     totals.set(smokeLaunchers.item, (totals.get(smokeLaunchers.item) || 0) + smokeLaunchers.totalGrenades);
+  }
+  if (utility && utility.explosiveCharge && utility.explosiveCharge.item && utility.explosiveCharge.count > 0) {
+    totals.set(
+      utility.explosiveCharge.item,
+      (totals.get(utility.explosiveCharge.item) || 0) + utility.explosiveCharge.count
+    );
   }
   if (!totals.size) return '';
   const items = [...totals.entries()]
@@ -1197,6 +1318,9 @@ function playableDefinition(ir, context) {
     context.loadoutOverrides
   );
   const smokeLaunchers = sprocketSmokeLauncherProfile(context.visual);
+  const utilityInventory = vehicleUtilityInventoryProfile(
+    context.loadoutOverrides && context.loadoutOverrides.utility || {}
+  );
   const sharedMountCannons = sharedMountCannonProfile(ir, context.visual);
   if (!sharedMountCannons.supported) {
     throw new Error(`Unsupported cannon layout: ${sharedMountCannons.reason}.`);
@@ -1238,6 +1362,7 @@ function playableDefinition(ir, context) {
     powerHp,
     mobility,
     fuel,
+    utilityInventory,
     text: `; Generated native playable bridge — first runtime integration milestone.
 ; Source blueprint: ${ir.source.path}
 ; Visual rig: ${context.visual.entityId}
@@ -1245,7 +1370,7 @@ function playableDefinition(ir, context) {
 {game_entity
   (include "/properties/tank.ext")
   (include "/properties/selection/vehicle.inc" scale(1.1))
-  {props "${context.profile.props}" "vision_lev04" "muzzle_75mm_76mm" "diesel"}
+  {props ${vehicleProps(context.profile, smokeLaunchers)}}
   {extension "${modelVfs}"}
   (include "${context.entityId}.ext")
   {PatherId "m4a3"}
@@ -1257,7 +1382,7 @@ function playableDefinition(ir, context) {
 
 ${smokeScreenDefinition(smokeLaunchers)}
 
-${vehicleAmmoInventory(cannonAmmunition, secondaryWeapons, smokeLaunchers)}
+${vehicleAmmoInventory(cannonAmmunition, secondaryWeapons, smokeLaunchers, utilityInventory)}
 
   {Weaponry
     ("restore_ik_time")
@@ -1386,7 +1511,9 @@ function validatePlayableVehicle(modRoot) {
   } catch (error) {
     return { valid: false, errors: [`Invalid playable manifest: ${error.message}`], warnings };
   }
-  const paths = playablePaths(root, manifest.vehicle.name, manifest.vehicle.classification);
+  const paths = playablePaths(root, manifest.vehicle.name, manifest.vehicle.classification, {
+    vehicleFolder: manifest.paths && manifest.paths.vehicleFolder
+  });
   const defVfsPath = `/${path.relative(path.join(root, 'resource'), paths.defPath).replace(/\\/g, '/')}`;
   if (defVfsPath.length >= 127) {
     errors.push(`Playable entity VFS path exceeds GEM's safe SDL limit: ${defVfsPath.length} characters.`);
@@ -1545,6 +1672,7 @@ function validatePlayableVehicle(modRoot) {
     const smoke = manifest.weapon && manifest.weapon.smokeLaunchers;
     if (smoke && smoke.enabled) {
       for (const token of [
+        '"smoke"',
         '{extender "smokescreen"',
         `{itemTags "${smoke.itemTags}"}`,
         `{item "${smoke.item}" ${smoke.totalGrenades}}`
@@ -1554,6 +1682,18 @@ function validatePlayableVehicle(modRoot) {
       if (smoke.totalGrenades !== smoke.launcherCount * smoke.grenadesPerLauncher) {
         errors.push('Smoke-launcher ammunition does not provide three grenades per Sprocket object.');
       }
+      for (const shot of smoke.shotBones || []) {
+        for (const bone of [shot.bone, shot.fxBone].filter(Boolean)) {
+          if (!visualModel.includes(`{bone "${bone}"`)) {
+            errors.push(`Smoke-launcher profile lacks visual launch bone ${bone}.`);
+          }
+        }
+      }
+    }
+    const utility = manifest.weapon && manifest.weapon.utilityInventory;
+    if (utility && utility.explosiveCharge) {
+      const token = `{item "${utility.explosiveCharge.item}" ${utility.explosiveCharge.count}}`;
+      if (!definition.includes(token)) errors.push(`Vehicle utility inventory lacks ${token}.`);
     }
     const customAmmunition = manifest.weapon && manifest.weapon.customAmmunition;
     if (customAmmunition && customAmmunition.enabled) {
@@ -1758,7 +1898,10 @@ function validatePlayableVehicle(modRoot) {
 }
 
 function generatePlayableVehicle(ir, modRoot, options = {}) {
-  const paths = playablePaths(modRoot, ir.identity.name, ir.classification.type);
+  const requestedVehicleType = options.vehicleType || ir.classification.type;
+  const paths = playablePaths(modRoot, ir.identity.name, requestedVehicleType, {
+    vehicleFolder: options.vehicleFolder
+  });
   if (!fs.existsSync(paths.visualManifestPath)) {
     throw new Error(`Playable generation requires ${paths.visualManifestPath}.`);
   }
@@ -1822,10 +1965,17 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     schemaVersion: '1.6.0',
     generatedAt: new Date().toISOString(),
     entityId: paths.entityId,
+    paths: {
+      vehicleFolder: paths.vehicleFolder,
+      vehicleType: paths.vehicleType,
+      entityDirectoryVfs: `/entity/-vehicle/${paths.vehicleFolder}/${paths.entityId}`,
+      destroyedDirectoryVfs: `/entity/-vehicle/${paths.vehicleFolder}/x`
+    },
     vehicle: {
       name: ir.identity.name,
       sourcePath: ir.source.path,
-      classification: ir.classification.type,
+      classification: paths.vehicleType,
+      sourceClassification: ir.classification.type,
       massKg: definition.massKg
     },
     visual: {
@@ -1846,6 +1996,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       cannons: definition.cannons,
       secondary: definition.secondaryWeapons,
       smokeLaunchers: definition.smokeLaunchers,
+      utilityInventory: definition.utilityInventory,
       customAmmunition: customAmmunition.manifest
     },
     crew: {
@@ -1875,7 +2026,9 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
 
 module.exports = {
   playableEntityId,
+  normalizeVehicleType,
   classificationProfile,
+  vehicleFolderSegments,
   playablePaths,
   resolvePlayableGun,
   resolvePlayableGuns,
@@ -1892,6 +2045,7 @@ module.exports = {
   sprocketSecondaryWeaponProfile,
   sprocketSmokeLauncherProfile,
   smokeScreenDefinition,
+  vehicleProps,
   spareArmorModules,
   externalSpareArmorExtension,
   externalSpareArmorProfile,
@@ -1900,6 +2054,7 @@ module.exports = {
   secondaryAmmoInventory,
   selectGohAmmoType,
   sprocketMainAmmunitionProfile,
+  vehicleUtilityInventoryProfile,
   vehicleAmmoInventory,
   cannonWeaponDefinition,
   assignCannonCrew,

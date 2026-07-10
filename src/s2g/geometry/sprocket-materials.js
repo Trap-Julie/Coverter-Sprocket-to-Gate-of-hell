@@ -118,6 +118,8 @@ function exportSprocketPartMaterial(options) {
     sourceAssetPath: extracted.assetPath,
     sourceBundle: extracted.bundleName,
     paintJob: options.paintJob || null,
+    paintEffectsApplied: Boolean(options.paintJob),
+    nativeDecorationTexture: Boolean(options.nativeDecorationTexture),
     paintMask: mask ? { source: path.basename(mask), channel: 'green' } : null,
     diffuseVfs,
     bumpVfs,

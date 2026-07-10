@@ -44,7 +44,7 @@ function printUsage() {
     '  node src/s2g/cli.js detect-paths [--output <config.json>]',
     '  node src/s2g/cli.js clear-cache [--output <cache-directory>] [--dry-run]',
     '  node src/s2g/cli.js plan-rigs <vehicle.blueprint> [--output <directory>] [--scale <factor>]',
-    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
+    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--vehicle-type <type>] [--vehicle-folder <folder>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
     '  node src/s2g/cli.js refresh-installed-visuals --sprocket <sprocket-install> --goh <goh-install> --output <staging-directory> [--dry-run]',
     '  node src/s2g/cli.js validate-conversion <mod-directory>',
     '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
@@ -58,7 +58,7 @@ function printUsage() {
     '  node src/s2g/cli.js validate-mesh-spike <mod-directory>',
     '  node src/s2g/cli.js generate-vehicle-visual <vehicle.blueprint> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--sprocket-running-gear --sprocket <sprocket-install>] [--vanilla-running-gear <profile>] [--goh <goh-install>]',
     '  node src/s2g/cli.js validate-vehicle-visual <mod-directory>',
-    '  node src/s2g/cli.js generate-playable <vehicle.blueprint> [--output <mod-directory>] [--goh <goh-install>]',
+    '  node src/s2g/cli.js generate-playable <vehicle.blueprint> [--output <mod-directory>] [--goh <goh-install>] [--vehicle-type <type>] [--vehicle-folder <folder>]',
     '  node src/s2g/cli.js validate-playable <mod-directory>',
     '  node src/s2g/cli.js generate-proxy <vehicle.blueprint> --goh <goh-install> [--output <mod-directory>]',
     '  node src/s2g/cli.js validate-proxy <mod-directory> --goh <goh-install>',
@@ -121,6 +121,14 @@ function parseArguments(argv) {
     } else if (argument === '--loadout') {
       if (index + 1 >= argv.length) throw new Error('--loadout requires a JSON file path.');
       options.loadout = argv[index + 1];
+      index += 1;
+    } else if (argument === '--vehicle-type') {
+      if (index + 1 >= argv.length) throw new Error('--vehicle-type requires a Gates of Hell vehicle type.');
+      options.vehicleType = argv[index + 1];
+      index += 1;
+    } else if (argument === '--vehicle-folder') {
+      if (index + 1 >= argv.length) throw new Error('--vehicle-folder requires a relative folder under resource/entity/-vehicle.');
+      options.vehicleFolder = argv[index + 1];
       index += 1;
     } else if (argument === '--limit') {
       if (index + 1 >= argv.length) throw new Error('--limit requires a number.');
@@ -317,6 +325,8 @@ function convertCommand(source, options) {
     modRoot: options.output,
     scale: options.scale,
     targetHullHeightM: options.hullHeight,
+    vehicleType: options.vehicleType,
+    vehicleFolder: options.vehicleFolder,
     loadoutOverrides,
     operation: {
       logPath,
@@ -564,7 +574,12 @@ function generatePlayableCommand(source, options) {
   const referenceIndex = options.goh
     ? loadOrBuildReferenceIndex(options.goh, path.resolve(path.join('out', 'cache', 'goh-reference-index.json'))).index
     : null;
-  const result = generatePlayableVehicle(ir, modRoot, { gohInstall: options.goh, referenceIndex });
+  const result = generatePlayableVehicle(ir, modRoot, {
+    gohInstall: options.goh,
+    referenceIndex,
+    vehicleType: options.vehicleType,
+    vehicleFolder: options.vehicleFolder
+  });
   process.stdout.write([
     `Entité jouable : ${result.manifest.entityId}`,
     `Modèle natif : ${result.manifest.visual.entityId}`,

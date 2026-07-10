@@ -616,6 +616,67 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
     .join('\n');
 }
 
+function smokeLauncherInstances(sprocketAccessories) {
+  return (sprocketAccessories && sprocketAccessories.profile &&
+    sprocketAccessories.profile.instances || [])
+    .filter((instance) => /smoke.*launcher|launcher.*smoke/i.test(String(instance.partName || '')))
+    .map((instance, launcherIndex) => ({ ...instance, launcherIndex }));
+}
+
+function smokeLauncherShotBones(sprocketAccessories) {
+  const grenadesPerLauncher = 3;
+  return smokeLauncherInstances(sprocketAccessories).flatMap((instance) =>
+    Array.from({ length: grenadesPerLauncher }, (_unused, tubeIndex) => ({
+      objectVuid: instance.objectVuid,
+      role: instance.role,
+      tubeIndex: tubeIndex + 1,
+      bone: `smoke_shot${instance.launcherIndex * grenadesPerLauncher + tubeIndex + 1}`,
+      fxBone: `fxsmoke_shot${instance.launcherIndex * grenadesPerLauncher + tubeIndex + 1}`
+    }))
+  );
+}
+
+function smokeLauncherBoneFragment(sprocketAccessories, role, positionOffset = [0, 0, 0]) {
+  const launchers = smokeLauncherInstances(sprocketAccessories).filter((instance) =>
+    instance.role === role && instance.surfaceAttachment &&
+    Array.isArray(instance.surfaceAttachment.positionGem) &&
+    Array.isArray(instance.surfaceAttachment.surfaceNormalGem)
+  );
+  const grenadesPerLauncher = 3;
+  return launchers.map((instance) => {
+    const forward = normalizedDirection(instance.surfaceAttachment.surfaceNormalGem);
+    const referenceUp = Math.abs(forward[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
+    const right = normalizedDirection(crossProduct(referenceUp, forward));
+    const up = normalizedDirection(crossProduct(forward, right));
+    const basePosition = instance.surfaceAttachment.positionGem.map((value, axis) =>
+      Number(value) + Number(positionOffset[axis] || 0)
+    );
+    return Array.from({ length: grenadesPerLauncher }, (_unused, tubeIndex) => {
+      const shotIndex = instance.launcherIndex * grenadesPerLauncher + tubeIndex + 1;
+      const lateralOffset = (tubeIndex - 1) * 0.12;
+      const center = basePosition.map((value, axis) => value + right[axis] * lateralOffset);
+      const shotPosition = center.map((value, axis) => value + forward[axis] * 0.25);
+      const fxPosition = center.map((value, axis) => value + forward[axis] * 0.05);
+      const matrix = (position) => [
+        '  {matrix34',
+        `    ${forward.join(' ')}`,
+        `    ${right.join(' ')}`,
+        `    ${up.join(' ')}`,
+        `    ${position.join(' ')}`,
+        '  }'
+      ].join('\n');
+      return [
+        `{bone "smoke_shot${shotIndex}"`,
+        matrix(shotPosition),
+        '}',
+        `{bone "fxsmoke_shot${shotIndex}"`,
+        matrix(fxPosition),
+        '}'
+      ].join('\n');
+    }).join('\n');
+  }).join('\n');
+}
+
 function assetFileNames(asset) {
   if (!asset) return [];
   if (Array.isArray(asset.files) && asset.files.length) {
@@ -697,6 +758,7 @@ function riggedHullFragment(
     volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.gun, '    '),
     spareArmorFragmentsForRole(sprocketAccessories, 'gun', '    '),
     secondaryWeaponForesightFragment(sprocketAccessories, 'gun'),
+    smokeLauncherBoneFragment(sprocketAccessories, 'gun'),
     ...(sprocketTextures && sprocketTextures.instances || [])
       .filter((instance) => instance.role === 'gun')
       .map((instance) => `    {VolumeView "${instance.fileName}"}`),
@@ -711,6 +773,8 @@ function riggedHullFragment(
   const lift = Number(hullLiftGem) || 0;
   const bodySecondaryWeapons = secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]);
   const turretSecondaryWeapons = secondaryWeaponForesightFragment(sprocketAccessories, 'turret');
+  const bodySmokeLaunchers = smokeLauncherBoneFragment(sprocketAccessories, 'body', [0, 0, lift]);
+  const turretSmokeLaunchers = smokeLauncherBoneFragment(sprocketAccessories, 'turret');
   const bodyDecals = (sprocketTextures && sprocketTextures.instances || [])
     .filter((instance) => instance.role === 'body')
     .map((instance) => `{VolumeView "${instance.fileName}"}`).join('\n');
@@ -731,6 +795,7 @@ function riggedHullFragment(
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
     bodySecondaryWeapons,
+    bodySmokeLaunchers,
     '{bone revolute "turret"',
     '  {parameters "id=turret;"}',
     '  {speed 0.007}',
@@ -740,6 +805,7 @@ function riggedHullFragment(
     turretSpareArmor,
     turretInternals,
     turretSecondaryWeapons,
+    turretSmokeLaunchers,
     turretDecals,
     '  {bone revolute "gun_rot"',
     '    {parameters "id=mantlet;"}',
@@ -798,6 +864,7 @@ function multiRiggedHullFragment(
         volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[gunRole], '    '),
         spareArmorFragmentsForRole(sprocketAccessories, gunRole, '    '),
         secondaryWeaponForesightFragment(sprocketAccessories, gunRole),
+        smokeLauncherBoneFragment(sprocketAccessories, gunRole),
         weapon ? `    {bone "${gun.modelBone}"` : null,
         weapon ? `      {parameters "id=${gun.modelBone};"}` : null,
         weapon ? `      {VolumeView "${weapon.fileName}"}` : null,
@@ -825,6 +892,7 @@ function multiRiggedHullFragment(
       volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[turretRole], '  '),
       spareArmorFragmentsForRole(sprocketAccessories, turretRole, '  '),
       secondaryWeaponForesightFragment(sprocketAccessories, turretRole),
+      smokeLauncherBoneFragment(sprocketAccessories, turretRole),
       gunBlocks,
       '}'
     ].filter(Boolean).join('\n');
@@ -839,6 +907,7 @@ function multiRiggedHullFragment(
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
     secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]),
+    smokeLauncherBoneFragment(sprocketAccessories, 'body', [0, 0, lift]),
     turretBlocks
   ].filter(Boolean).join('\n');
 }
@@ -1116,6 +1185,19 @@ function validateVehicleVisual(modRoot) {
     }
   }
   const accessoryInstances = manifest.sprocketAccessories && manifest.sprocketAccessories.instances || [];
+  for (const material of manifest.sprocketAccessories && manifest.sprocketAccessories.accessoryMaterials || []) {
+    if (material.nativeDecorationTexture && material.paintEffectsApplied) {
+      errors.push(`Native decoration material must not receive Sprocket paint effects: ${material.materialName}.`);
+    }
+  }
+  const smokeBones = smokeLauncherShotBones({ profile: { instances: accessoryInstances } });
+  for (const shot of smokeBones) {
+    for (const bone of [shot.bone, shot.fxBone]) {
+      if (!modelSource.includes(`{bone "${bone}"`)) {
+        errors.push(`Smoke launcher ${shot.objectVuid} lacks oriented model bone ${bone}.`);
+      }
+    }
+  }
   for (const instance of accessoryInstances.filter((candidate) => candidate.secondaryWeapon)) {
     const weapon = instance.secondaryWeapon;
     if (!weapon.gohWeaponId || !weapon.place || !weapon.foresightBone ||
@@ -1469,14 +1551,18 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       ? buildSprocketMultiWeaponAssets(vehicleIr, paths.entityDirectory, {
         gemScale: mesh.statistics.scale,
         rigPlan: multiRigPlan,
-        sprocketInstall: options.sprocketInstall
+        sprocketInstall: options.sprocketInstall,
+        cacheDirectory: options.sprocketCacheDirectory,
+        material: 's2g_vehicle.mtl'
       })
       : buildSprocketWeaponAssets(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
       hullLiftGem: runningGear ? runningGear.hullLiftGem : 0,
       rig: primaryRig,
       hullBounds: mesh.statistics.bounds,
-      sprocketInstall: options.sprocketInstall
+      sprocketInstall: options.sprocketInstall,
+      cacheDirectory: options.sprocketCacheDirectory,
+      material: 's2g_vehicle.mtl'
       })
     : null;
   const weaponAnimations = copyDefaultWeaponAnimations(
@@ -1741,6 +1827,8 @@ module.exports = {
   weaponAnimationFragment,
   damageEffectsFragment,
   secondaryWeaponForesightFragment,
+  smokeLauncherBoneFragment,
+  smokeLauncherShotBones,
   validateVehicleVisual,
   generateVehicleVisual
 };

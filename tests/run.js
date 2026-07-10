@@ -73,7 +73,9 @@ const {
   damageEffectsFragment,
   cannonMuzzleBoneFragment,
   weaponAnimationFragment,
-  secondaryWeaponForesightFragment
+  secondaryWeaponForesightFragment,
+  smokeLauncherBoneFragment,
+  smokeLauncherShotBones
 } = require('../src/s2g/goh/vehicle-visual');
 const { expandedArrayPositions } = require('../src/s2g/geometry/procedural-parts');
 const { addMeshTangents } = require('../src/s2g/geometry/mesh-tangents');
@@ -91,7 +93,8 @@ const {
   wheelMountSourceAxisScale,
   roadwheelSuspensionVisualOffsetGem,
   alignAxleRodInward,
-  centerMountBetweenPairedRoadwheels
+  centerMountBetweenPairedRoadwheels,
+  mountHasVisibleSuspension
 } = require('../src/s2g/geometry/sprocket-running-gear');
 const { readCatalogObject } = require('../src/s2g/sprocket/addressables-catalog');
 const { parsePartJson } = require('../src/s2g/sprocket/part-registry');
@@ -151,6 +154,10 @@ const {
 } = require('../src/s2g/conversion-pipeline');
 const {
   playableEntityId,
+  normalizeVehicleType,
+  classificationProfile,
+  vehicleFolderSegments,
+  playablePaths,
   generatePlayableVehicle,
   validatePlayableVehicle,
   generateShermanDamageInterface,
@@ -166,6 +173,7 @@ const {
   sprocketSecondaryWeaponProfile,
   sprocketSmokeLauncherProfile,
   smokeScreenDefinition,
+  vehicleProps,
   externalSpareArmorExtension,
   externalSpareArmorProfile,
   secondaryWeaponDefinition,
@@ -175,6 +183,7 @@ const {
   secondaryWeaponControllerDefinition,
   selectGohAmmoType,
   sprocketMainAmmunitionProfile,
+  vehicleUtilityInventoryProfile,
   vehicleAmmoInventory,
   cannonWeaponDefinition,
   assignCannonCrew,
@@ -206,6 +215,23 @@ test('caps long playable entity ids below the GEM 128-byte VFS boundary', () => 
   assert.strictEqual(falchion, playableEntityId('[Foxhole] Colonial Medium - Falchion '));
   assert.notStrictEqual(falchion, reco);
   assert.strictEqual(playableEntityId('Nova-3'), 's2g_nova_3_native_playable');
+});
+
+test('maps requested GoH vehicle types and custom -vehicle folders safely', () => {
+  assert.strictEqual(normalizeVehicleType('medium tank'), 'medium_tank');
+  assert.strictEqual(normalizeVehicleType('tank_medium'), 'medium_tank');
+  assert.strictEqual(normalizeVehicleType('SPG'), 'assault_gun');
+  assert.strictEqual(classificationProfile('spg').directory, 'tank_destroyer');
+  assert.deepStrictEqual(vehicleFolderSegments('France/Prototype Tanks', classificationProfile('medium_tank')), [
+    'france',
+    'prototype_tanks'
+  ]);
+  const paths = playablePaths('C:/tmp/s2g-mod', 'Folder Test', 'tank destroyer', {
+    vehicleFolder: 'usa/custom_td'
+  });
+  assert.strictEqual(paths.vehicleType, 'tank_destroyer');
+  assert.strictEqual(paths.vehicleFolder, 'usa/custom_td');
+  assert.ok(paths.entityDirectory.replace(/\\/g, '/').includes('/resource/entity/-vehicle/usa/custom_td/'));
 });
 
 function writeStoredZip(filePath, name, content) {
@@ -276,11 +302,24 @@ test('GUI builds a shell-free conversion command with managed output and cancell
   fs.mkdirSync(sprocket, { recursive: true });
   fs.mkdirSync(goh, { recursive: true });
   fs.copyFileSync(fixture, source);
-  const request = conversionRequest({ factions, sprocket, goh, source, scale: 25, modName: 'Nova 2A' });
+  const request = conversionRequest({
+    factions,
+    sprocket,
+    goh,
+    source,
+    scale: 25,
+    modName: 'Nova 2A',
+    vehicleType: 'tank_destroyer',
+    vehicleFolder: 'usa/custom_td'
+  });
   assert.strictEqual(request.args[0], 'convert');
   assert.strictEqual(request.args[1], source);
   assert.ok(request.args.includes('--progress-json'));
   assert.ok(request.args.includes('--cancel-file'));
+  assert.ok(request.args.includes('--vehicle-type'));
+  assert.ok(request.args.includes('tank_destroyer'));
+  assert.ok(request.args.includes('--vehicle-folder'));
+  assert.ok(request.args.includes('usa/custom_td'));
   assert.strictEqual(request.metadata.modName, 'nova_two_a');
   assert.strictEqual(isPathInside(DEFAULT_OUTPUT_ROOT, request.metadata.output), true);
   assert.strictEqual(safeTokenMatch('launcher-secret', 'launcher-secret'), true);
@@ -619,8 +658,34 @@ test('maps each Sprocket smoke-launcher object to three native grenades', () => 
   assert.strictEqual(smoke.launcherCount, 2);
   assert.strictEqual(smoke.totalGrenades, 6);
   assert.strictEqual(smoke.item, 'nbks grenade');
+  assert.strictEqual(smoke.fixedRangeM, 35);
+  assert.deepStrictEqual(smoke.launchers[0].shotBones, ['smoke_shot1', 'smoke_shot2', 'smoke_shot3']);
   assert.ok(smokeScreenDefinition(smoke).includes('{itemTags "grenade nbks"}'));
+  assert.strictEqual(vehicleProps({ props: 'medium' }, smoke), '"medium" "vision_lev04" "muzzle_75mm_76mm" "diesel" "smoke" "4in_2x"');
   assert.ok(vehicleAmmoInventory([], { weapons: [] }, smoke).includes('{item "nbks grenade" 6}'));
+  assert.ok(vehicleAmmoInventory([], { weapons: [] }, smoke).includes('{item "satchel_charge_usa" 1}'));
+  assert.deepStrictEqual(vehicleUtilityInventoryProfile({ explosiveChargeItem: 'satchel_charge_eng', explosiveChargeCount: 2 }), {
+    explosiveCharge: { item: 'satchel_charge_eng', count: 2 }
+  });
+});
+
+test('builds oriented smoke-shot model bones from Sprocket launcher decorations', () => {
+  const accessories = { profile: { instances: [{
+    objectVuid: 44,
+    partName: 'smoke launcher german',
+    role: 'turret',
+    surfaceAttachment: {
+      positionGem: [10, 2, 3],
+      surfaceNormalGem: [0, 1, 0]
+    }
+  }] } };
+  const bones = smokeLauncherShotBones(accessories);
+  assert.strictEqual(bones.length, 3);
+  assert.strictEqual(bones[2].bone, 'smoke_shot3');
+  const fragment = smokeLauncherBoneFragment(accessories, 'turret');
+  assert.ok(fragment.includes('{bone "smoke_shot1"'));
+  assert.ok(fragment.includes('{bone "fxsmoke_shot3"'));
+  assert.ok(fragment.includes('0 1 0'));
 });
 
 test('maps spare tracks and wheels to detachable GoH shield components', () => {
@@ -1392,6 +1457,24 @@ test('does not apply VVSS wheel-array placement to generic suspensions', () => {
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.14, -0.546667, 1.046667, 2.64]);
 });
 
+test('preserves HVSS wheel-array forward and length without VVSS remapping', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'hvss',
+    diameterM: 0.3,
+    transform: { positionM: [0, 0.025, -1.34700012] },
+    array: {
+      spacingMode: 0,
+      count: 2,
+      perGroup: 2,
+      spacingM: 0.135,
+      lengthM: 3.237,
+      xOffsetM: 0.271
+    }
+  }, 3.237);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.347, 1.3475]);
+});
+
 test('preserves Sprocket wheel dimensions and part GUIDs', () => {
   const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
   document.blueprints.push({
@@ -1429,6 +1512,39 @@ test('preserves Sprocket wheel dimensions and part GUIDs', () => {
   assert.strictEqual(wheel.suspensionKind, 'generic');
   assert.strictEqual(wheel.mountScale, 0.6);
   assert.strictEqual(wheel.mountRearFacing, true);
+});
+
+test('recognizes Sprocket HVSS wheel mounts separately from VVSS and generic mounts', () => {
+  const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  document.blueprints.push({
+    id: 940,
+    type: 'trackWheel',
+    blueprint: { wheelID: 'fixture-wheel-guid', diameter: 0.3, width: 0.06, perAxle: 1, spacingOnAxle: 0.08 }
+  }, {
+    id: 941,
+    type: 'trackWheelMount',
+    blueprint: { mountID: 'b84298aa-f287-4752-aca5-fa2b78ce4f02', scale: 0.6, rearFacing: true }
+  });
+  document.objects.push({
+    vuid: 9400,
+    pvuid: 2,
+    transform: { pos: [-0.7, 0, 0], rot: [0, 0, 0, 0], scale: [1, 1, 1] },
+    trackInstanceInfo: {
+      sprocketMountVuid: 9401,
+      idlerMountVuid: -1,
+      rollerArrayVuid: -1,
+      roadwheelArrayVuid: -1
+    }
+  }, {
+    vuid: 9402,
+    pvuid: 9400,
+    wheelMount: 9401,
+    wheelBlueprintVuid: 940,
+    wheelMountBlueprintVuid: 941,
+    transform: { pos: [-0.1, 0.025, -1.347], rot: [0, 0, 0, 0], scale: [1, 1, 1] }
+  });
+  const wheel = convertV2(document, fixture).mobility.runningGear.sprockets[0];
+  assert.strictEqual(wheel.suspensionKind, 'hvss');
 });
 
 test('extracts placed Sprocket fuel tanks into the mobility IR', () => {
@@ -1999,6 +2115,25 @@ test('centres VVSS mounts between paired inner and outer roadwheels', () => {
   assert.strictEqual(result.lateralOffsetGem, 5);
   assert.deepStrictEqual(result.bounds.min, [0, -5, 0]);
   assert.deepStrictEqual(result.bounds.max, [0, 5, 0]);
+});
+
+test('centres visible HVSS suspension mounts instead of hiding them inside the hull', () => {
+  assert.strictEqual(mountHasVisibleSuspension([
+    { drivenBy: [{ type: 'wheelMount', info: { maxWheelRadius: 0.24 } }] },
+    { drivenBy: [{ type: 'suspensionArm', info: {} }] }
+  ]), true);
+  assert.strictEqual(mountHasVisibleSuspension([
+    { drivenBy: [{ type: 'axleRod', info: { modelLength: 1000 } }] }
+  ]), false);
+  const mesh = {
+    vertices: [
+      { position: [0, -4.5, 0] },
+      { position: [0, 10, 0] }
+    ]
+  };
+  const result = centerMountBetweenPairedRoadwheels(mesh);
+  assert.deepStrictEqual(result.bounds.min, [0, -7.25, 0]);
+  assert.deepStrictEqual(result.bounds.max, [0, 7.25, 0]);
 });
 
 test('parses AssetStudio OBJ decimal commas and enforces GEM winding', () => {

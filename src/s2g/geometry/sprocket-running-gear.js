@@ -246,6 +246,12 @@ function centerMountBetweenPairedRoadwheels(mesh) {
   return { lateralOffsetGem, bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position)) };
 }
 
+function mountHasVisibleSuspension(models) {
+  return (models || []).some((model) =>
+    (model.drivenBy || []).some((driver) => driver.type === 'wheelMount' || driver.type === 'suspensionArm')
+  );
+}
+
 function transformedTrackLink(source, placement, scales, gemScale, material) {
   const { tangent, outward, point } = placement;
   const mesh = {
@@ -654,8 +660,11 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       }
       const mesh = mergePartModelMeshes(meshes, wheelMaterialName);
       const pairedRoadwheelMount = kind === 'roadwheel' && Number(wheel.perAxle || 1) > 1;
+      const visibleRoadwheelSuspensionMount = kind === 'roadwheel' && mountHasVisibleSuspension(models);
       const mountAlignment = pairedRoadwheelMount
         ? centerMountBetweenPairedRoadwheels(mesh)
+        : visibleRoadwheelSuspensionMount
+          ? centerMountBetweenPairedRoadwheels(mesh)
         : alignAxleRodInward(mesh, side);
       addMeshTangents(mesh);
       const fileName = `s2g_${kind}_mount_${side}.ply`;
@@ -669,6 +678,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         assemblyLateralOffsetGem: mountAlignment.lateralOffsetGem,
         alignment: pairedRoadwheelMount
           ? 'merged VVSS mount centered between inner and outer paired roadwheels'
+          : visibleRoadwheelSuspensionMount
+            ? 'visible Sprocket roadwheel suspension centered on the wheel centreline instead of hidden inside the hull'
           : 'merged mount anchored once so suspension arms preserve their relative Sprocket layout',
         bounds: mountAlignment.bounds
       };
@@ -894,6 +905,7 @@ module.exports = {
   roadwheelSuspensionVisualOffsetGem,
   alignAxleRodInward,
   centerMountBetweenPairedRoadwheels,
+  mountHasVisibleSuspension,
   trackMeshesFromObj,
   trackSkinGroups,
   trackSkinInfluence,

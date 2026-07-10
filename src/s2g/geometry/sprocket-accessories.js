@@ -714,6 +714,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           materialGuid,
           inspection,
           paintJob: null,
+          nativeDecorationTexture: true,
           sprocketInstall,
           entityDirectory,
           cacheDirectory,
@@ -1116,6 +1117,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         materialName: asset.materialName,
         materialGuid: asset.materialGuid,
         sourceBundle: asset.sourceBundle,
+        nativeDecorationTexture: asset.nativeDecorationTexture,
+        paintEffectsApplied: asset.paintEffectsApplied,
         diffuseVfs: asset.diffuseVfs,
         bumpVfs: asset.bumpVfs,
         specularVfs: asset.specularVfs

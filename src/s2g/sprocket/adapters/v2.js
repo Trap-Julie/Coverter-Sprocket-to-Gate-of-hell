@@ -600,9 +600,14 @@ const VVSS_WHEEL_MOUNT_GUIDS = new Set([
   'c9314baa-f287-4752-aca5-fa2b78ce4f02'
 ]);
 
+const HVSS_WHEEL_MOUNT_GUIDS = new Set([
+  'b84298aa-f287-4752-aca5-fa2b78ce4f02'
+]);
+
 function wheelMountSuspensionKind(mount) {
   const mountId = String(mount && mount.mountID || '').toLowerCase();
   if (VVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'vvss';
+  if (HVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'hvss';
   return 'generic';
 }
 
