@@ -6,7 +6,7 @@ const { encodeEply } = require('../goh/eply');
 const { applyWorldTransform } = require('./coordinate-system');
 const { sprocketToGem } = require('./gem-mesh');
 const { accessoryRigRole } = require('./sprocket-accessories');
-const { bodyMeshToGunLocal } = require('./sprocket-rig');
+const { bodyMeshToGunLocal, mirrorTurretLocalPoint } = require('./sprocket-rig');
 const { addMeshTangents } = require('./mesh-tangents');
 const {
   decodePng,
@@ -201,7 +201,9 @@ function decalMesh(ir, decal, rig, gemScale, material, atlas = null) {
   let positions = local.map((point) => sprocketToGem(
     applyWorldTransform(point, decal.objectVuid, nodesById), gemScale
   ));
-  if (role === 'turret' && rig) positions = positions.map((position) => vectorSubtract(position, rig.turretPivotGem));
+  if (role === 'turret' && rig) {
+    positions = positions.map((position) => mirrorTurretLocalPoint(vectorSubtract(position, rig.turretPivotGem)));
+  }
   const mesh = {
     material,
     vertices: [],

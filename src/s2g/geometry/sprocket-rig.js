@@ -22,6 +22,19 @@ function toBasis(vector, axes) {
   return axes.map((axis) => dot(vector, axis));
 }
 
+function mirrorTurretLocalPoint(point) {
+  const y = -Number(point[1]);
+  return [Number(point[0]), y || 0, Number(point[2])];
+}
+
+function reverseTriangleWinding(indices) {
+  const result = [...indices];
+  for (let index = 0; index + 2 < result.length; index += 3) {
+    [result[index + 1], result[index + 2]] = [result[index + 2], result[index + 1]];
+  }
+  return result;
+}
+
 function ancestorWithTag(nodesById, objectVuid, tag) {
   let node = nodesById.get(objectVuid);
   const visited = new Set();
@@ -85,7 +98,7 @@ function resolveWeaponRigPlan(ir, gemScale = 1) {
         mountProfile: weapon.mountProfile,
         trunnionsObjectVuid: trunnions && trunnions.objectVuid || null,
         pivotGem: pivot,
-        pivotInTurretGem: pivot && pivotGem ? subtract(pivot, pivotGem) : null,
+        pivotInTurretGem: pivot && pivotGem ? mirrorTurretLocalPoint(subtract(pivot, pivotGem)) : null,
         gunMountStructureVuids: (ir.structures || [])
           .filter((structure) => trunnions && isDescendantOf(nodesById, structure.objectVuid, trunnions.objectVuid))
           .map((structure) => structure.objectVuid),
@@ -145,7 +158,7 @@ function splitMeshForWeaponRigPlan(mesh, plan) {
       fileName: `${turretId}.ply`,
       bone: turret.bone,
       turretIndex: turret.index,
-      mesh: extractStructures(mesh, structures, { originGem: turret.pivotGem })
+      mesh: extractStructures(mesh, structures, { originGem: turret.pivotGem, mirrorLocalY: true })
     });
     for (const gun of turret.guns) {
       const ids = new Set((gun.gunMountStructureVuids || []).map(Number));
@@ -221,7 +234,9 @@ function resolvePrimaryTurretRig(ir, gemScale) {
     pivotSource: trunnions.objectVuid === weapon.objectVuid ? 'fixed cannon origin fallback' : 'trunnions',
     turretPivotGem,
     gunPivotGem,
-    gunPositionInTurretGem: subtract(gunPivotGem, turretPivotGem),
+    gunPositionInTurretGem: casemate
+      ? subtract(gunPivotGem, turretPivotGem)
+      : mirrorTurretLocalPoint(subtract(gunPivotGem, turretPivotGem)),
     gunLocalAxes: GUN_LOCAL_AXES.map((axis) => [...axis]),
     traverseDeg: {
       min: Number.isFinite(Number(traverse.min)) ? Number(traverse.min) : casemate ? -3 : -180,
@@ -253,12 +268,20 @@ function extractStructures(mesh, selectedStructures, options = {}) {
     const targetStart = vertices.length;
     const sourceStart = structure.vertexStart;
     const sourceVertices = mesh.vertices.slice(sourceStart, sourceStart + structure.vertexCount);
-    vertices.push(...sourceVertices.map((vertex) => transformVertex(vertex, originGem, axes)));
+    vertices.push(...sourceVertices.map((vertex) => {
+      const transformed = transformVertex(vertex, originGem, axes);
+      if (options.mirrorLocalY) {
+        transformed.position = mirrorTurretLocalPoint(transformed.position);
+        transformed.normal = mirrorTurretLocalPoint(transformed.normal);
+      }
+      return transformed;
+    }));
     const sourceIndices = mesh.indices.slice(
       structure.triangleStart * 3,
       (structure.triangleStart + structure.triangleCount) * 3
     );
-    indices.push(...sourceIndices.map((index) => targetStart + index - sourceStart));
+    const remapped = sourceIndices.map((index) => targetStart + index - sourceStart);
+    indices.push(...(options.mirrorLocalY ? reverseTriangleWinding(remapped) : remapped));
   }
   return {
     vertices,
@@ -292,7 +315,9 @@ function splitMeshForPrimaryRig(mesh, rig) {
       id: 'turret',
       fileName: 'turret.ply',
       bone: 'turret',
-      mesh: extractStructures(mesh, turretStructures, { originGem: rig.turretPivotGem })
+      mesh: rig.casemate
+        ? extractStructures(mesh, turretStructures, { originGem: rig.turretPivotGem })
+        : extractStructures(mesh, turretStructures, { originGem: rig.turretPivotGem, mirrorLocalY: true })
     },
     {
       id: 'gun_mount',
@@ -331,6 +356,7 @@ module.exports = {
   resolvePrimaryTurretRig,
   resolveWeaponRigPlan,
   isDescendantOf,
+  mirrorTurretLocalPoint,
   splitMeshForPrimaryRig,
   splitMeshForWeaponRigPlan,
   bodyMeshToGunLocal,

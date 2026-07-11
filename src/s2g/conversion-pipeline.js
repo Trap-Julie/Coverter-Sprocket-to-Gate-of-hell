@@ -596,6 +596,19 @@ function refreshInstalledVisuals(options = {}) {
     if (!Number.isFinite(scale) || scale <= 0) {
       throw new Error(`Installed visual lacks a valid scale: ${installed.name}.`);
     }
+    const conversionOptions = installed.conversion.options || {};
+    const explicitScale = conversionOptions.scale === null || conversionOptions.scale === undefined
+      ? null
+      : Number(conversionOptions.scale);
+    const targetHullHeightM = conversionOptions.targetHullHeightM === null || conversionOptions.targetHullHeightM === undefined
+      ? null
+      : Number(conversionOptions.targetHullHeightM);
+    if (explicitScale !== null && (!Number.isFinite(explicitScale) || explicitScale <= 0)) {
+      throw new Error(`Installed conversion has an invalid explicit scale: ${installed.name}.`);
+    }
+    if (targetHullHeightM !== null && (!Number.isFinite(targetHullHeightM) || targetHullHeightM <= 0)) {
+      throw new Error(`Installed conversion has an invalid target hull height: ${installed.name}.`);
+    }
     const stage = path.resolve(stagingRoot, `${installed.name}_visual_refresh`);
     if (path.dirname(stage).toLowerCase() !== stagingRoot.toLowerCase()) {
       throw new Error(`Visual refresh staging path escapes its root: ${stage}.`);
@@ -610,12 +623,14 @@ function refreshInstalledVisuals(options = {}) {
       vehicle: { name: ir.identity.name },
       output: { modRoot: stage, visualEntityId: installed.visual.entityId }
     }, null, 2)}\n`, 'utf8');
-    const generated = generateVehicleVisual(ir, stage, {
-      scale,
+    const visualOptions = {
       includeSprocketRunningGear: true,
       sprocketInstall: options.sprocketInstall,
       gohInstall
-    });
+    };
+    if (explicitScale !== null) visualOptions.scale = explicitScale;
+    else if (targetHullHeightM !== null) visualOptions.targetHullHeightM = targetHullHeightM;
+    const generated = generateVehicleVisual(ir, stage, visualOptions);
     if (generated.entityId !== installed.visual.entityId) {
       throw new Error(
         `Visual refresh changed the internal entity id for ${installed.name}: ` +

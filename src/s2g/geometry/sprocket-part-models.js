@@ -87,8 +87,8 @@ function sourceToUnity(point, convention) {
 
 function unityToGem(point) {
   // Unity/Sprocket is left-handed (X right, Y up, Z forward), while GEM uses
-  // X forward, Y left, Z up. Negating Unity X avoids mirroring asymmetric
-  // parts when changing the axis order.
+  // X forward, Y left, Z up. Negating Unity X preserves the hull/body
+  // handedness that matches the in-game Sprocket chassis orientation.
   return [Number(point[2]), -Number(point[0]), Number(point[1])];
 }
 

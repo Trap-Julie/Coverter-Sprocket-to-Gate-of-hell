@@ -19,7 +19,7 @@ const {
 const { addMeshTangents } = require('./mesh-tangents');
 const { inspectSprocketPartMaterial, exportSprocketPartMaterial } = require('./sprocket-materials');
 const { encodeEply } = require('../goh/eply');
-const { GUN_LOCAL_AXES } = require('./sprocket-rig');
+const { GUN_LOCAL_AXES, mirrorTurretLocalPoint } = require('./sprocket-rig');
 
 const ALREADY_CONVERTED_COMPONENT_KEYS = new Set([
   'plateStructure',
@@ -231,8 +231,8 @@ function hasImplicitMirroredSibling(node, nodesById) {
 function roleTransform(position, normal, role, rig) {
   if (role === 'turret' || role.startsWith('turret_')) {
     return {
-      position: subtract(position, rig.turretPivotGem),
-      normal
+      position: mirrorTurretLocalPoint(subtract(position, rig.turretPivotGem)),
+      normal: mirrorTurretLocalPoint(normal)
     };
   }
   if (role === 'gun' || role.startsWith('gun_')) {

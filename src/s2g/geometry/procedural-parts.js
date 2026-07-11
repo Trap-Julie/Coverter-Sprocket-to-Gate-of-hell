@@ -341,20 +341,52 @@ function centeredHvssRoadwheelGroupPositions(entry, count, start, end) {
   );
 }
 
+function authoredArrayEnd(entry, fallbackEnd) {
+  const array = entry && entry.array || {};
+  const origin = Number(array.xOriginM);
+  const offset = Number(array.xOffsetM);
+  const length = Number(array.lengthM);
+  if (![origin, offset, length].every(Number.isFinite) || length <= 0) return fallbackEnd;
+  return origin + offset + length;
+}
+
+function genericRoadwheelGroupPositions(entry, count, start, end) {
+  const array = entry && entry.array || {};
+  const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
+  const spacingMode = Number(array.spacingMode);
+  if (
+    entry.kind !== 'roadwheel' ||
+    suspensionKind !== 'generic' ||
+    ![0, 1, 2].includes(spacingMode) ||
+    count <= 1 ||
+    !Number.isFinite(Number(array.xOriginM)) ||
+    !Number.isFinite(Number(array.lengthM))
+  ) return null;
+
+  // Torsion-bar/generic arrays are authored directly by the Sprocket wheel
+  // array: xOrigin + Forward gives the leading position and Length gives the
+  // active span. Stretching those groups with the legacy symmetric fallback
+  // cancels Forward and pushes grouped arrays into the sprocket/idler.
+  const groupStep = (end - start) / (count - 1);
+  return Array.from({ length: count }, (_unused, group) => start + group * groupStep);
+}
+
 function expandedArrayPositions(entry, contactLengthM) {
   if (!entry || !entry.array) return [];
   const count = Math.max(1, Math.round(Number(entry.array.count) || 1));
   const start = Number(entry.transform.positionM[2]);
   const offset = Number(entry.array.xOffsetM);
   const arrayLength = Number(entry.array.lengthM) || Number(contactLengthM);
-  const end = Number.isFinite(offset) && Number.isFinite(arrayLength)
+  const legacyEnd = Number.isFinite(offset) && Number.isFinite(arrayLength)
     ? (arrayLength / 2) - offset
     : -start;
-  const centeredHvssRoadwheelGroups = centeredHvssRoadwheelGroupPositions(entry, count, start, end);
+  const centeredHvssRoadwheelGroups = centeredHvssRoadwheelGroupPositions(entry, count, start, legacyEnd);
   if (centeredHvssRoadwheelGroups) return centeredHvssRoadwheelGroups;
-  const uniformRoadwheelGroups = uniformRoadwheelGroupPositions(entry, count, start, end);
+  const uniformRoadwheelGroups = uniformRoadwheelGroupPositions(entry, count, start, legacyEnd);
   if (uniformRoadwheelGroups) return uniformRoadwheelGroups;
-  const groupStep = count > 1 ? (end - start) / (count - 1) : 0;
+  const genericRoadwheelGroups = genericRoadwheelGroupPositions(entry, count, start, authoredArrayEnd(entry, legacyEnd));
+  if (genericRoadwheelGroups) return genericRoadwheelGroups;
+  const groupStep = count > 1 ? (legacyEnd - start) / (count - 1) : 0;
   const positions = [];
   for (let group = 0; group < count; group += 1) {
     positions.push(start + group * groupStep);

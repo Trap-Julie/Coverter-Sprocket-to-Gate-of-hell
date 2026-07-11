@@ -666,7 +666,10 @@ function runningGearWheel(document, object, kind) {
     array: array ? {
       spacingMode: finiteNumber(array.spacingMode),
       count: finiteNumber(array.count),
+      syncLengthEnabled: Boolean(array.syncLengthEnabled),
       perGroup: finiteNumber(array.perGroup),
+      interleaveOverlapFraction: finiteNumber(array.interleaveOverlapFraction),
+      groupingOffset: finiteNumber(array.groupingOffset),
       spacingM: mmToM(array.spacing),
       groupSpacingM: mmToM(array.groupSpacing),
       lengthM: mmToM(array.length),
@@ -721,6 +724,7 @@ function extractMobility(document) {
     .filter((object) => Object.prototype.hasOwnProperty.call(object, 'transmission'))
     .length);
   const suspension = dataOf(firstComponent(document, 'suspension'));
+  const torsionBar = dataOf(firstComponent(document, 'torsionBar'));
   const fuelTankBlueprints = new Map(componentEntries(document, 'fuelTank').map((entry) => [
     asInteger(entry.id),
     dataOf(entry)
@@ -790,7 +794,9 @@ function extractMobility(document) {
       targetAngleDeg: finiteNumber(suspension.targetAngle),
       upTravelLimitRaw: finiteNumber(suspension.upTravelLimit),
       damperRaw: finiteNumber(suspension.damper),
-      armLengthRaw: finiteNumber(suspension.armLength)
+      armLengthRaw: finiteNumber(suspension.armLength),
+      torsionBarLengthM: mmToM(torsionBar.torsionBarLength),
+      torsionBarDiameterM: mmToM(torsionBar.torsionBarDiameter)
     } : null,
     runningGear: extractRunningGear(document)
   };

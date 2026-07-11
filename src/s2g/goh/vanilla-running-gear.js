@@ -136,6 +136,11 @@ function roadwheelLongitudinalAxleStepM(definition) {
   const spacingM = Math.max(0, Number(definition && definition.array && definition.array.spacingM) || 0);
   const mountScale = Math.max(0, Number(definition && definition.mountScale) || 0);
   const mountAssemblyLengthM = Math.max(0, Number(definition && definition.mountAssemblyLengthM) || 0);
+  const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
+  const spacingMode = Number(definition && definition.array && definition.array.spacingMode);
+  if (suspensionKind === 'generic' && [0, 1, 2].includes(spacingMode) && spacingM > 0) {
+    return spacingM;
+  }
   if (mountScale > 0 && mountAssemblyLengthM > 0) {
     return mountAssemblyLengthM * mountScale;
   }

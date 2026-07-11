@@ -172,8 +172,40 @@ function sprocketSuspensionProfile(ir) {
   };
 }
 
-function wheelMountSourceAxisScale(model, sourceBounds, wheel) {
+function wheelMountSourceAxisScale(model, sourceBounds, wheel, suspension = null) {
   const scale = [1, 1, 1];
+  const torsionBar = (model && model.drivenBy || []).find((driver) => driver.type === 'torsionBar');
+  if (torsionBar) {
+    const sizes = sourceBounds.size.map(Number);
+    const lengthAxis = sizes.indexOf(Math.max(...sizes));
+    const partScale = Number(wheel && wheel.mountScale || 1);
+    const targetLengthM = Math.max(
+      0.04,
+      Number(suspension && suspension.torsionBarLengthM) ||
+      Number(torsionBar.info && torsionBar.info.modelLength) / 1000 ||
+      Number(wheel && wheel.widthM) ||
+      0
+    );
+    const targetDiameterM = Math.max(
+      0.008,
+      Number(suspension && suspension.torsionBarDiameterM) ||
+      Number(torsionBar.info && torsionBar.info.modelDiameter) / 1000 ||
+      Math.min(Number(wheel && wheel.diameterM || 0.2) * 0.08, 0.03)
+    );
+    sizes.forEach((size, axis) => {
+      if (!Number.isFinite(size) || size <= 0) return;
+      const target = axis === lengthAxis ? targetLengthM : targetDiameterM;
+      scale[axis] = target / (size * partScale);
+    });
+    return {
+      scale,
+      role: 'scaled_torsion_bar',
+      targetLengthM,
+      targetDiameterM,
+      sourceModelLengthRaw: Number(torsionBar.info && torsionBar.info.modelLength),
+      sourceModelDiameterRaw: Number(torsionBar.info && torsionBar.info.modelDiameter)
+    };
+  }
   const axleRod = (model && model.drivenBy || []).find((driver) => driver.type === 'axleRod');
   if (!axleRod) return { scale, role: 'authored_model' };
   const sizes = sourceBounds.size.map(Number);
@@ -250,6 +282,21 @@ function mountHasVisibleSuspension(models) {
   return (models || []).some((model) =>
     (model.drivenBy || []).some((driver) => driver.type === 'wheelMount' || driver.type === 'suspensionArm')
   );
+}
+
+function modelHasDriverType(model, type) {
+  return (model && model.drivenBy || []).some((driver) => driver.type === type);
+}
+
+function mountHasDriverType(models, type) {
+  return (models || []).some((model) => modelHasDriverType(model, type));
+}
+
+function keepAuthoredMountAlignment(mesh) {
+  return {
+    lateralOffsetGem: 0,
+    bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
+  };
 }
 
 function transformedTrackLink(source, placement, scales, gemScale, material) {
@@ -592,7 +639,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         const extracted = extractAddressableMesh(sprocketInstall, model.meshGuid, cacheDirectory, { catalog });
         const source = parseObjFile(extracted.objPath, wheelMaterialName);
         const sourceBounds = calculateBounds(source.vertices.map((vertex) => vertex.position));
-        const dynamicScale = wheelMountSourceAxisScale(model, sourceBounds, wheel);
+        const dynamicScale = wheelMountSourceAxisScale(model, sourceBounds, wheel, ir.mobility && ir.mobility.suspension);
         const endpointSupport = model.type === 'wheelMountModel';
         const sourceAxisConvention = dynamicScale.role === 'scaled_axle_rod' ||
           (model.drivenBy || []).some((driver) => driver.type === 'torsionBar')
@@ -622,6 +669,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxisConvention,
           gemOffset
         });
+        const perModelAlignment = modelHasDriverType(model, 'torsionBar')
+          ? alignAxleRodInward(transformed, side)
+          : null;
         meshes.push(transformed);
         modelDetails.push({
           fileId: model.fileId,
@@ -640,6 +690,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxisConvention,
           sourceAxisScale,
           gemOffset,
+          perModelAlignment,
           visualOffsetGem: visualOffset.offset,
           visualOffsetReason: visualOffset.reason,
           targetLengthM: dynamicScale.targetLengthM || null,
@@ -666,9 +717,12 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         });
       }
       const mesh = mergePartModelMeshes(meshes, wheelMaterialName);
-      const pairedRoadwheelMount = kind === 'roadwheel' && Number(wheel.perAxle || 1) > 1;
-      const visibleRoadwheelSuspensionMount = kind === 'roadwheel' && mountHasVisibleSuspension(models);
-      const mountAlignment = pairedRoadwheelMount
+      const torsionBarRoadwheelMount = kind === 'roadwheel' && mountHasDriverType(models, 'torsionBar');
+      const pairedRoadwheelMount = kind === 'roadwheel' && Number(wheel.perAxle || 1) > 1 && !torsionBarRoadwheelMount;
+      const visibleRoadwheelSuspensionMount = kind === 'roadwheel' && !torsionBarRoadwheelMount && mountHasVisibleSuspension(models);
+      const mountAlignment = torsionBarRoadwheelMount
+        ? keepAuthoredMountAlignment(mesh)
+        : pairedRoadwheelMount
         ? centerMountBetweenPairedRoadwheels(mesh)
         : visibleRoadwheelSuspensionMount
           ? centerMountBetweenPairedRoadwheels(mesh)
@@ -683,7 +737,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         modelCount: models.length,
         models: modelDetails,
         assemblyLateralOffsetGem: mountAlignment.lateralOffsetGem,
-        alignment: pairedRoadwheelMount
+        alignment: torsionBarRoadwheelMount
+          ? 'torsion-bar mount keeps authored arm layout; torsion-bar model is scaled from Sprocket length/diameter and pushed inside the hull'
+          : pairedRoadwheelMount
           ? 'merged VVSS mount centered between inner and outer paired roadwheels'
           : visibleRoadwheelSuspensionMount
             ? 'visible Sprocket roadwheel suspension centered on the wheel centreline instead of hidden inside the hull'

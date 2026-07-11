@@ -45,7 +45,7 @@ function printUsage() {
     '  node src/s2g/cli.js clear-cache [--output <cache-directory>] [--dry-run]',
     '  node src/s2g/cli.js plan-rigs <vehicle.blueprint> [--output <directory>] [--scale <factor>]',
     '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--vehicle-type <type>] [--vehicle-folder <folder>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
-    '  node src/s2g/cli.js refresh-installed-visuals --sprocket <sprocket-install> --goh <goh-install> --output <staging-directory> [--dry-run]',
+    '  node src/s2g/cli.js refresh-installed-visuals --sprocket <sprocket-install> --goh <goh-install> --output <staging-directory> [--mod-name <installed-mod>]... [--dry-run]',
     '  node src/s2g/cli.js validate-conversion <mod-directory>',
     '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
     '  node src/s2g/cli.js uninstall-mod <mod-name> --goh <goh-install> [--dry-run]',
@@ -129,6 +129,11 @@ function parseArguments(argv) {
     } else if (argument === '--vehicle-folder') {
       if (index + 1 >= argv.length) throw new Error('--vehicle-folder requires a relative folder under resource/entity/-vehicle.');
       options.vehicleFolder = argv[index + 1];
+      index += 1;
+    } else if (argument === '--mod-name') {
+      if (index + 1 >= argv.length) throw new Error('--mod-name requires an installed converter-managed mod folder name.');
+      if (!options.modNames) options.modNames = [];
+      options.modNames.push(argv[index + 1]);
       index += 1;
     } else if (argument === '--limit') {
       if (index + 1 >= argv.length) throw new Error('--limit requires a number.');
@@ -372,6 +377,7 @@ function refreshInstalledVisualsCommand(options) {
     gohInstall: options.goh,
     sprocketInstall: options.sprocket,
     stagingRoot: options.output,
+    modNames: options.modNames,
     dryRun: options.dryRun
   });
   process.stdout.write([

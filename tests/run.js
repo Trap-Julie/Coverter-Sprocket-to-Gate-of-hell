@@ -1493,6 +1493,27 @@ test('does not apply VVSS wheel-array placement to generic suspensions', () => {
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.14, -0.546667, 1.046667, 2.64]);
 });
 
+test('uses authored grouped wheel-array span for generic torsion-bar roadwheels', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'generic',
+    diameterM: 0.38,
+    transform: { positionM: [0, 0.025, -1.33100009] },
+    array: {
+      spacingMode: 2,
+      count: 4,
+      syncLengthEnabled: true,
+      perGroup: 2,
+      spacingM: 0.135,
+      groupSpacingM: 0.25,
+      xOriginM: -1.288,
+      xOffsetM: -0.043,
+      lengthM: 2.577
+    }
+  }, 2.577);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.331, -0.472, 0.387, 1.246]);
+});
+
 test('places compact HVSS wheel-array groups inside the authored track span', () => {
   const positions = expandedArrayPositions({
     kind: 'roadwheel',
@@ -1550,6 +1571,47 @@ test('keeps HVSS paired wheels away from sprocket and idler extremes', () => {
   assert.deepStrictEqual(
     wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))),
     [-0.95704, -0.16246, 0.16296, 0.95754]
+  );
+});
+
+test('uses Sprocket grouped spacing inside generic torsion-bar wheel arrays', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 2.577, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.564, 0, 0] } },
+          { transform: { positionM: [0.564, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.025, -1.33100009] },
+          diameterM: 0.38,
+          widthM: 0.09,
+          spacingOnAxleM: 0.05,
+          perAxle: 2,
+          mountScale: 0.6,
+          array: {
+            spacingMode: 2,
+            count: 4,
+            perGroup: 2,
+            spacingM: 0.135,
+            groupSpacingM: 0.25,
+            xOriginM: -1.288,
+            xOffsetM: -0.043,
+            lengthM: 2.577
+          }
+        }]
+      }
+    }
+  }).filter((wheel) => wheel.side === 'left');
+  assert.deepStrictEqual(
+    [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))],
+    [-1.3985, -1.2635, -0.5395, -0.4045, 0.3195, 0.4545, 1.1785, 1.3135]
   );
 });
 
@@ -2168,6 +2230,26 @@ test('scales generic Sprocket axle rods to the authored roadwheel dimensions', (
   assert.ok(Math.abs(finalSize[0] - 0.2) < 1e-12);
   assert.ok(Math.abs(finalSize[1] - 0.03456) < 1e-12);
   assert.ok(Math.abs(finalSize[2] - 0.03456) < 1e-12);
+});
+
+test('scales torsion-bar suspension models from Sprocket torsion-bar dimensions', () => {
+  const dynamic = wheelMountSourceAxisScale({
+    drivenBy: [{ type: 'torsionBar', info: { modelLength: 1000, modelDiameter: 100 } }]
+  }, {
+    size: [1, 0.1, 0.1]
+  }, {
+    mountScale: 0.6,
+    widthM: 0.09,
+    diameterM: 0.38
+  }, {
+    torsionBarLengthM: 0.234,
+    torsionBarDiameterM: 0.02
+  });
+  const finalSize = [1, 0.1, 0.1].map((size, axis) => size * dynamic.scale[axis] * 0.6);
+  assert.strictEqual(dynamic.role, 'scaled_torsion_bar');
+  assert.ok(Math.abs(finalSize[0] - 0.234) < 1e-12);
+  assert.ok(Math.abs(finalSize[1] - 0.02) < 1e-12);
+  assert.ok(Math.abs(finalSize[2] - 0.02) < 1e-12);
 });
 
 test('lifts VVSS roadwheel suspension visuals above paired roadwheels without moving axle rods', () => {

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { applyWorldTransform, applyWorldTransformWithNormalizedAxes } = require('./coordinate-system');
 const { sprocketToGem, polygonNormal } = require('./gem-mesh');
+const { mirrorTurretLocalPoint } = require('./sprocket-rig');
 
 function subtract(left, right) {
   return left.map((value, axis) => Number(value) - Number(right[axis]));
@@ -31,13 +32,14 @@ function armorRole(structureRole) {
 }
 
 function roleLocalPoint(point, role, rig, hullLiftGem = 0) {
-  if (role.id === 'turret' && rig) return subtract(point, rig.turretPivotGem);
+  if (role.id === 'turret' && rig) return mirrorTurretLocalPoint(subtract(point, rig.turretPivotGem));
   if (role.id === 'mantlet' && rig) return toBasis(subtract(point, rig.gunPivotGem), rig.gunLocalAxes);
   if (role.id === 'hull') return [point[0], point[1], Number(point[2]) + Number(hullLiftGem || 0)];
   return [...point];
 }
 
 function roleLocalNormal(normal, role, rig) {
+  if (role.id === 'turret' && rig) return mirrorTurretLocalPoint(normal);
   if (role.id === 'mantlet' && rig) return toBasis(normal, rig.gunLocalAxes);
   return [...normal];
 }
@@ -139,6 +141,7 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
       const thicknessMm = thicknessMean(face);
       const localPoints = points.map((point) => roleLocalPoint(point, role, rig, hullLiftGem));
       const localNormal = roleLocalNormal(normal, role, rig);
+      const localFacePoints = role.id === 'turret' && rig ? [...localPoints].reverse() : localPoints;
       plates.push({
         role: role.id,
         bone: role.bone,
@@ -149,7 +152,7 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
           sourceVertexCount: sourceIndices.length
         }],
         mesh: buildFacePrism(
-          localPoints,
+          localFacePoints,
           localNormal,
           Math.max(0.05, thicknessMm / 1000 * gemScale)
         )
