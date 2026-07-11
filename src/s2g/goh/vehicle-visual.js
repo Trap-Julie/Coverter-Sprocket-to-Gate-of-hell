@@ -78,6 +78,45 @@ function visualPaths(modRoot, entityId) {
   };
 }
 
+function pathFromEntityVfs(root, vfsPath) {
+  const normalized = String(vfsPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const prefix = 'entity/';
+  if (!normalized.toLowerCase().startsWith(prefix)) return null;
+  const relative = normalized.slice(prefix.length).split('/').filter(Boolean);
+  return path.join(root, 'resource', 'entity', ...relative);
+}
+
+function stagedPlayableVisualPaths(root, visualManifest) {
+  const playableManifestPath = path.join(root, 's2g-playable-manifest.json');
+  if (!fs.existsSync(playableManifestPath)) return null;
+  let playable;
+  try {
+    playable = JSON.parse(fs.readFileSync(playableManifestPath, 'utf8'));
+  } catch (_error) {
+    return null;
+  }
+  if (!playable || !playable.visual || playable.visual.entityId !== visualManifest.entityId) return null;
+  const entityDirectory = pathFromEntityVfs(root, playable.paths && playable.paths.entityDirectoryVfs);
+  if (!entityDirectory) return null;
+  const modelName = playable.visual.modelVfs || `${visualManifest.entityId}.mdl`;
+  return {
+    root,
+    entityDirectory,
+    defPath: null,
+    mdlPath: path.join(entityDirectory, modelName),
+    plyPath: path.join(entityDirectory, 'body.ply'),
+    materialPath: path.join(entityDirectory, 's2g_vehicle.mtl'),
+    manifestPath: path.join(root, 's2g-vehicle-visual.json'),
+    source: 'playable'
+  };
+}
+
+function visualValidationPaths(root, manifest) {
+  const development = visualPaths(root, manifest.entityId);
+  if (fs.existsSync(development.mdlPath)) return { ...development, source: 'development' };
+  return stagedPlayableVisualPaths(root, manifest) || { ...development, source: 'development_missing' };
+}
+
 function visualDefinition(entityId) {
   return `{game_entity
   {extension "${entityId}.mdl"}
@@ -1071,7 +1110,7 @@ function validateVehicleVisual(modRoot) {
   } catch (error) {
     return { valid: false, errors: [`Invalid vehicle-visual manifest: ${error.message}`] };
   }
-  const paths = visualPaths(root, manifest.entityId);
+  const paths = visualValidationPaths(root, manifest);
   const sprocketReferences = [
     ...(manifest.riggedVisual && manifest.riggedVisual.references || []),
     ...(manifest.sprocketRunningGear && manifest.sprocketRunningGear.references || []),
@@ -1082,10 +1121,23 @@ function validateVehicleVisual(modRoot) {
     ...(manifest.physicalVolumes || []).filter((volume) => volume.fileName).map((volume) => volume.fileName)
   ];
   const referencedPaths = [...new Set(sprocketReferences)].map((fileName) => path.join(paths.entityDirectory, fileName));
-  for (const filePath of [paths.defPath, paths.mdlPath, paths.plyPath, paths.materialPath, ...referencedPaths]) {
+  const requiredPaths = [
+    ...(paths.defPath ? [paths.defPath] : []),
+    paths.mdlPath,
+    paths.plyPath,
+    paths.materialPath,
+    ...referencedPaths
+  ];
+  for (const filePath of requiredPaths) {
     if (!fs.existsSync(filePath)) errors.push(`Missing vehicle-visual file: ${filePath}`);
   }
-  for (const filePath of [paths.defPath, paths.mdlPath, paths.materialPath, ...referencedPaths.filter((filePath) => filePath.endsWith('.mtl'))]) {
+  const sdlPaths = [
+    ...(paths.defPath ? [paths.defPath] : []),
+    paths.mdlPath,
+    paths.materialPath,
+    ...referencedPaths.filter((filePath) => filePath.endsWith('.mtl'))
+  ];
+  for (const filePath of sdlPaths) {
     if (!fs.existsSync(filePath)) continue;
     const source = fs.readFileSync(filePath, 'utf8');
     const unsafeNumbers = unsafeSdlNumbers(source);

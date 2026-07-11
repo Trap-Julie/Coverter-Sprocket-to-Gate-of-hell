@@ -158,6 +158,8 @@ function extractStructures(document, graph, diagnostics) {
       blueprintId: component ? asInteger(component.id) : null,
       meshVuid,
       role,
+      sourceFlags: asInteger(object.flags),
+      guid: object.guid || null,
       armorMaterial: componentData.armourTechID || null,
       armorVolumeM3: finiteNumber(componentData.armourVolume),
       provenance: {
@@ -604,11 +606,24 @@ const HVSS_WHEEL_MOUNT_GUIDS = new Set([
   'b84298aa-f287-4752-aca5-fa2b78ce4f02'
 ]);
 
+const WHEEL_MOUNT_ASSEMBLY_LENGTH_M = new Map([
+  ['b84298aa-f287-4752-aca5-fa2b78ce4f02', 1.3243],
+  ['c9314baa-f287-4752-aca5-fa2b78ce4f02', 1],
+  ['a5d242f0-ab76-4f51-b8c0-5ffd795c9130', 1.18]
+]);
+
 function wheelMountSuspensionKind(mount) {
   const mountId = String(mount && mount.mountID || '').toLowerCase();
   if (VVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'vvss';
   if (HVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'hvss';
   return 'generic';
+}
+
+function wheelMountAssemblyLengthM(mount) {
+  const mountId = String(mount && mount.mountID || '').toLowerCase();
+  return WHEEL_MOUNT_ASSEMBLY_LENGTH_M.has(mountId)
+    ? WHEEL_MOUNT_ASSEMBLY_LENGTH_M.get(mountId)
+    : null;
 }
 
 function runningGearWheel(document, object, kind) {
@@ -638,6 +653,7 @@ function runningGearWheel(document, object, kind) {
     mountPartGuid: mount.mountID || null,
     suspensionKind: wheelMountSuspensionKind(mount),
     mountScale: finiteNumber(mount.scale),
+    mountAssemblyLengthM: wheelMountAssemblyLengthM(mount),
     mountOffsetM: [mmToM(mount.x), mmToM(mount.y), mmToM(mount.z)],
     mountRearFacing: Boolean(mount.rearFacing),
     partGuid: wheel.wheelID || null,

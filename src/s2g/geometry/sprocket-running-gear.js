@@ -609,10 +609,11 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         const gemOffset = [0, 0, 0];
         const visualOffset = roadwheelSuspensionVisualOffsetGem(model, wheel, gemScale, partMaximumRadiusM);
         gemOffset[2] = visualOffset.offset;
+        const hvssRoadwheelMount = wheel.kind === 'roadwheel' && wheel.suspensionKind === 'hvss';
         const transformed = transformPartModelMesh(source, model, {
           gemScale,
           partScale: wheel.mountScale || 1,
-          rearFacing: wheel.mountRearFacing,
+          rearFacing: hvssRoadwheelMount ? false : wheel.mountRearFacing,
           rearFacingAxis: 'vertical',
           mirrorLateral: side === 'right',
           material: wheelMaterialName,
@@ -628,10 +629,14 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           meshGuid: model.meshGuid,
           role: dynamicScale.role,
           endpointOrientation: endpointSupport
-            ? wheel.kind === 'idler' && !wheel.mountRearFacing
+            ? hvssRoadwheelMount
+              ? 'HVSS support keeps non-mirrored Sprocket side orientation'
+              : wheel.kind === 'idler' && !wheel.mountRearFacing
               ? 'upright front support, longitudinally reflected around model centre'
               : 'upright rear support, reversed around vehicle vertical axis'
-            : 'suspension component reversed around vehicle vertical axis to preserve top/bottom orientation',
+            : hvssRoadwheelMount
+              ? 'HVSS suspension component keeps non-mirrored Sprocket side orientation'
+              : 'suspension component reversed around vehicle vertical axis to preserve top/bottom orientation',
           sourceAxisConvention,
           sourceAxisScale,
           gemOffset,
@@ -639,7 +644,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           visualOffsetReason: visualOffset.reason,
           targetLengthM: dynamicScale.targetLengthM || null,
           targetDiameterM: dynamicScale.targetDiameterM || null,
-          alignment: 'component keeps Sprocket-relative lateral offset; assembled mount is aligned once after merge',
+          alignment: hvssRoadwheelMount
+            ? 'HVSS component keeps non-mirrored Sprocket side orientation; assembled mount is aligned once after merge'
+            : 'component keeps Sprocket-relative lateral offset; assembled mount is aligned once after merge',
           bounds: calculateBounds(transformed.vertices.map((vertex) => vertex.position))
         });
         extraction.push({

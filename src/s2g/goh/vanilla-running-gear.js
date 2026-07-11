@@ -134,6 +134,11 @@ function boneWithVolume(name, matrix, volumePath, parameters = null) {
 function roadwheelLongitudinalAxleStepM(definition) {
   const diameterM = Math.max(0, Number(definition && definition.diameterM) || 0);
   const spacingM = Math.max(0, Number(definition && definition.array && definition.array.spacingM) || 0);
+  const mountScale = Math.max(0, Number(definition && definition.mountScale) || 0);
+  const mountAssemblyLengthM = Math.max(0, Number(definition && definition.mountAssemblyLengthM) || 0);
+  if (mountScale > 0 && mountAssemblyLengthM > 0) {
+    return mountAssemblyLengthM * mountScale;
+  }
   return diameterM + spacingM;
 }
 
@@ -192,6 +197,7 @@ function automaticWheelInstances(ir) {
               mountPartGuid: definition.mountPartGuid || null,
               suspensionKind: definition.suspensionKind || 'generic',
               mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
+              mountAssemblyLengthM: Number(definition.mountAssemblyLengthM || 0),
               mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
               mountRearFacing: Boolean(definition.mountRearFacing),
               side: sideName,

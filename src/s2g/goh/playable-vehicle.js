@@ -1981,7 +1981,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     visual: {
       entityId: visual.entityId,
       modelVfs: definition.modelVfs,
-      sourceModelVfs: `/entity/-vehicle/s2g/development/${visual.entityId}/${visual.entityId}.mdl`,
+      sourceModelVfs: `/entity/-vehicle/${paths.vehicleFolder}/${paths.entityId}/${visual.entityId}.mdl`,
+      stagedModelVfs: `/entity/-vehicle/${paths.vehicleFolder}/${paths.entityId}/${visual.entityId}.mdl`,
       stagedAssets: stagedVisual.copied,
       rigProfile: visual.riggedVisual.primaryRig.profile,
       physicalVolumes: visual.physicalVolumes.map((volume) => volume.name),

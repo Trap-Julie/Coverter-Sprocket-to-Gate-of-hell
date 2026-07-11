@@ -212,6 +212,22 @@ function accessoryExportCategory(node) {
   return 'external';
 }
 
+function hasImplicitMirroredSibling(node, nodesById) {
+  const flags = Number(node && node.sourceFlags);
+  const guid = String(node && node.guid || '').toLowerCase();
+  if (!guid || !Number.isFinite(flags) || (flags & 1) !== 0) return false;
+  for (const sibling of nodesById.values()) {
+    if (!sibling || sibling.objectVuid === node.objectVuid) continue;
+    if (sibling.parentVuid !== node.parentVuid) continue;
+    if (String(sibling.guid || '').toLowerCase() !== guid) continue;
+    const siblingFlags = Number(sibling.sourceFlags);
+    if (!Number.isFinite(siblingFlags) || (siblingFlags & 1) !== 1) continue;
+    if ((siblingFlags & ~1) !== (flags & ~1)) continue;
+    return true;
+  }
+  return false;
+}
+
 function roleTransform(position, normal, role, rig) {
   if (role === 'turret' || role.startsWith('turret_')) {
     return {
@@ -418,10 +434,14 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
     ? applyWorldTransform
     : applyWorldTransformUnityEuler;
   const objectOrigin = worldTransform([0, 0, 0], node.objectVuid, nodesById);
+  const mirrorVuid = Number(node.transform && node.transform.mirrorVuid);
   const flipPlacedModelX = Boolean(
     model.flipping &&
-    Number(node.transform && node.transform.mirrorVuid) >= 0 &&
-    (Number(node.sourceFlags) & 1) === 0
+    (Number(node.sourceFlags) & 1) === 0 &&
+    (
+      mirrorVuid >= 0 ||
+      hasImplicitMirroredSibling(node, nodesById)
+    )
   );
   const mesh = {
     material: options.material,
@@ -1175,6 +1195,7 @@ module.exports = {
   meshGroupsByVertexLimit,
   resizeMeshAroundAnchor,
   isExternalAccessoryNode,
+  hasImplicitMirroredSibling,
   accessoryUsesNativeDecorationTexture,
   spareArmorKind,
   isSpareArmorPart,

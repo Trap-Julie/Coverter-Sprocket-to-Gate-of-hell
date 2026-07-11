@@ -136,6 +136,22 @@ function resolveGemScale(ir, nodesById, options = {}) {
   };
 }
 
+function shouldMirrorImplicitSprocketStructure(structure) {
+  const flags = Number(structure && structure.sourceFlags);
+  const mirrorVuid = Number(structure && structure.transform && structure.transform.mirrorVuid);
+  return Boolean(
+    structure &&
+    structure.role === 'hull_attachment' &&
+    Number.isFinite(flags) &&
+    (flags & 4) !== 0 &&
+    (!Number.isFinite(mirrorVuid) || mirrorVuid < 0)
+  );
+}
+
+function mirrorSourcePointLateral(point) {
+  return [-Number(point[0]), Number(point[1]), Number(point[2])];
+}
+
 function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
   if (!ir || !ir.scene || !Array.isArray(ir.structures)) {
     throw new Error('Vehicle IR with scene and structures is required.');
@@ -159,54 +175,67 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
     // Keeping the scaled origin while normalizing the axes reproduces that
     // behaviour and prevents a gap around the cannon in the turret face.
     const normalizeDimensions = structure.role === 'gun_mount';
-    const worldVertices = sourceVertices.map((vertex) => sprocketToGem(
-      normalizeDimensions
-        ? applyWorldTransformWithNormalizedAxes(vertex, structure.objectVuid, nodesById)
-        : applyWorldTransform(vertex, structure.objectVuid, nodesById),
-      scaleCalibration.scale
-    ));
     if (normalizeDimensions && sourceVertices.length) normalizedGunMountStructures += 1;
-    const structureCenter = mean(worldVertices);
-    const startVertex = vertices.length;
-    const startTriangle = indices.length / 3;
-    let structureTriangles = 0;
+    const variants = shouldMirrorImplicitSprocketStructure(structure)
+      ? [
+          { mirrored: false },
+          { mirrored: true }
+        ]
+      : [{ mirrored: false }];
 
-    for (const face of structure.mesh && structure.mesh.faces || []) {
-      const sourceIndices = Array.isArray(face.indices) ? face.indices : [];
-      if (sourceIndices.length < 3 || sourceIndices.some((index) =>
-        !Number.isInteger(index) || index < 0 || index >= worldVertices.length
-      )) {
-        skippedFaces += 1;
-        continue;
+    for (const variant of variants) {
+      const worldVertices = sourceVertices.map((vertex) => {
+        const worldPoint = normalizeDimensions
+          ? applyWorldTransformWithNormalizedAxes(vertex, structure.objectVuid, nodesById)
+          : applyWorldTransform(vertex, structure.objectVuid, nodesById);
+        return sprocketToGem(
+          variant.mirrored ? mirrorSourcePointLateral(worldPoint) : worldPoint,
+          scaleCalibration.scale
+        );
+      });
+      const structureCenter = mean(worldVertices);
+      const startVertex = vertices.length;
+      const startTriangle = indices.length / 3;
+      let structureTriangles = 0;
+
+      for (const face of structure.mesh && structure.mesh.faces || []) {
+        const sourceIndices = Array.isArray(face.indices) ? face.indices : [];
+        if (sourceIndices.length < 3 || sourceIndices.some((index) =>
+          !Number.isInteger(index) || index < 0 || index >= worldVertices.length
+        )) {
+          skippedFaces += 1;
+          continue;
+        }
+        let points = sourceIndices.map((index) => worldVertices[index]);
+        let normal = polygonNormal(points);
+        if (!normal) {
+          skippedFaces += 1;
+          continue;
+        }
+        const faceCenter = mean(points);
+        if (dot(normal, subtract(faceCenter, structureCenter)) < -1e-6) {
+          points = [...points].reverse();
+          normal = polygonNormal(points);
+          flippedFaces += 1;
+        }
+        const addedTriangles = appendVisualPolygon(vertices, indices, points, normal, doubleSidedArmorVisual);
+        structureTriangles += addedTriangles;
+        if (doubleSidedArmorVisual) {
+          doubleSidedVisualFaces += 1;
+          doubleSidedVisualTriangles += points.length - 2;
+        }
       }
-      let points = sourceIndices.map((index) => worldVertices[index]);
-      let normal = polygonNormal(points);
-      if (!normal) {
-        skippedFaces += 1;
-        continue;
-      }
-      const faceCenter = mean(points);
-      if (dot(normal, subtract(faceCenter, structureCenter)) < -1e-6) {
-        points = [...points].reverse();
-        normal = polygonNormal(points);
-        flippedFaces += 1;
-      }
-      const addedTriangles = appendVisualPolygon(vertices, indices, points, normal, doubleSidedArmorVisual);
-      structureTriangles += addedTriangles;
-      if (doubleSidedArmorVisual) {
-        doubleSidedVisualFaces += 1;
-        doubleSidedVisualTriangles += points.length - 2;
-      }
+      structures.push({
+        objectVuid: structure.objectVuid,
+        meshVuid: structure.meshVuid,
+        role: structure.role,
+        mirrored: variant.mirrored,
+        vertexStart: startVertex,
+        vertexCount: vertices.length - startVertex,
+        triangleStart: startTriangle,
+        triangleCount: structureTriangles
+      });
     }
-    structures.push({
-      objectVuid: structure.objectVuid,
-      meshVuid: structure.meshVuid,
-      role: structure.role,
-      vertexStart: startVertex,
-      vertexCount: vertices.length - startVertex,
-      triangleStart: startTriangle,
-      triangleCount: structureTriangles
-    });
   }
 
   if (!vertices.length || !indices.length) throw new Error('Vehicle IR contains no exportable GEM geometry.');
@@ -248,5 +277,6 @@ module.exports = {
   sourceHullHeight,
   resolveGemScale,
   polygonNormal,
+  shouldMirrorImplicitSprocketStructure,
   buildGemVehicleMesh
 };

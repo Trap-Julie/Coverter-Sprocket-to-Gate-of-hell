@@ -307,6 +307,40 @@ function uniformRoadwheelGroupPositions(entry, count, start, end) {
   );
 }
 
+function centeredHvssRoadwheelGroupPositions(entry, count, start, end) {
+  const array = entry && entry.array || {};
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  if (
+    entry.kind !== 'roadwheel' ||
+    entry.suspensionKind !== 'hvss' ||
+    spacingMode !== 0 ||
+    perGroup <= 1 ||
+    count <= 1
+  ) return null;
+
+  const diameterM = Math.max(0, Number(entry.diameterM) || 0);
+  const spacingM = Math.max(0, Number(array.spacingM) || 0);
+  if (!Number.isFinite(diameterM) || diameterM <= 0 || !Number.isFinite(spacingM)) return null;
+
+  // HVSS bogies are compact assemblies. Distributing their group centres over
+  // the full Sprocket track length pushes the first/last wheels into the
+  // sprocket/idler and changes the track contour. Build the visible bogie
+  // block from Sprocket's wheel spacing plus group spacing, then centre that
+  // block inside the authored array span.
+  const axleStepM = diameterM + spacingM;
+  const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
+  const groupStepM = perGroup * axleStepM + groupSpacingM;
+  if (!Number.isFinite(groupStepM) || groupStepM <= 0) return null;
+
+  const direction = Math.sign(end - start) || 1;
+  const center = (start + end) / 2;
+  const firstGroupCenter = center - direction * ((count - 1) * groupStepM / 2);
+  return Array.from({ length: count }, (_unused, group) =>
+    firstGroupCenter + direction * group * groupStepM
+  );
+}
+
 function expandedArrayPositions(entry, contactLengthM) {
   if (!entry || !entry.array) return [];
   const count = Math.max(1, Math.round(Number(entry.array.count) || 1));
@@ -316,6 +350,8 @@ function expandedArrayPositions(entry, contactLengthM) {
   const end = Number.isFinite(offset) && Number.isFinite(arrayLength)
     ? (arrayLength / 2) - offset
     : -start;
+  const centeredHvssRoadwheelGroups = centeredHvssRoadwheelGroupPositions(entry, count, start, end);
+  if (centeredHvssRoadwheelGroups) return centeredHvssRoadwheelGroups;
   const uniformRoadwheelGroups = uniformRoadwheelGroupPositions(entry, count, start, end);
   if (uniformRoadwheelGroups) return uniformRoadwheelGroups;
   const groupStep = count > 1 ? (end - start) / (count - 1) : 0;

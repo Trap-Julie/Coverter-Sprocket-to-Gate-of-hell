@@ -1379,6 +1379,42 @@ test('maps Sprocket plate structures into a clockwise GEM EPLY mesh', () => {
   assert.ok(resized.statistics.scale > 20);
 });
 
+test('mirrors implicit Sprocket symmetric hull attachment structures', () => {
+  const ir = analyzeBlueprint(fixture);
+  const hull = ir.structures.find((structure) => structure.role === 'hull');
+  ir.scene.nodes.push({
+    objectVuid: 80,
+    parentVuid: 0,
+    tags: ['plateStructure'],
+    componentKeys: ['plateStructure'],
+    sourceFlags: 7,
+    transform: { positionM: [-1, 0, 0], rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1 }
+  });
+  ir.structures.push({
+    objectVuid: 80,
+    parentVuid: 0,
+    role: 'hull_attachment',
+    sourceFlags: 7,
+    transform: { positionM: [-1, 0, 0], rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1 },
+    mesh: {
+      vertices: [[-0.1, 0, -0.1], [0.1, 0, -0.1], [0.1, 0, 0.1], [-0.1, 0, 0.1]],
+      faces: [{ indices: [0, 1, 2, 3] }]
+    }
+  });
+  const mesh = buildGemVehicleMesh(ir);
+  const mirrored = mesh.structures.filter((structure) => structure.objectVuid === 80);
+  assert.strictEqual(mirrored.length, 2);
+  assert.deepStrictEqual(mirrored.map((structure) => structure.mirrored), [false, true]);
+  const positions = mirrored.flatMap((structure) =>
+    mesh.vertices
+      .slice(structure.vertexStart, structure.vertexStart + structure.vertexCount)
+      .map((vertex) => vertex.position[1])
+  );
+  assert.ok(Math.min(...positions) < -18);
+  assert.ok(Math.max(...positions) > 18);
+  assert.strictEqual(hull.role, 'hull');
+});
+
 test('keeps authored gun-mount dimensions under a scaled mantlet parent', () => {
   const ir = analyzeBlueprint(fixture);
   ir.scene.nodes.find((node) => node.objectVuid === 10).transform.scale = [0.5, 0.5, 0.5];
@@ -1457,7 +1493,7 @@ test('does not apply VVSS wheel-array placement to generic suspensions', () => {
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.14, -0.546667, 1.046667, 2.64]);
 });
 
-test('preserves HVSS wheel-array forward and length without VVSS remapping', () => {
+test('places compact HVSS wheel-array groups inside the authored track span', () => {
   const positions = expandedArrayPositions({
     kind: 'roadwheel',
     suspensionKind: 'hvss',
@@ -1468,11 +1504,53 @@ test('preserves HVSS wheel-array forward and length without VVSS remapping', () 
       count: 2,
       perGroup: 2,
       spacingM: 0.135,
+      groupSpacingM: 0.25,
       lengthM: 3.237,
       xOffsetM: 0.271
     }
   }, 3.237);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.347, 1.3475]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.55975, 0.56025]);
+});
+
+test('keeps HVSS paired wheels away from sprocket and idler extremes', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3.237, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.569, 0, 0] } },
+          { transform: { positionM: [0.569, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'hvss',
+          transform: { positionM: [0, 0.025, -1.34700012] },
+          diameterM: 0.3,
+          widthM: 0.06,
+          spacingOnAxleM: 0.08,
+          perAxle: 1,
+          mountScale: 0.6,
+          mountAssemblyLengthM: 1.3243,
+          array: {
+            spacingMode: 0,
+            count: 2,
+            perGroup: 2,
+            spacingM: 0.135,
+            groupSpacingM: 0.25,
+            lengthM: 3.237,
+            xOffsetM: 0.271
+          }
+        }]
+      }
+    }
+  }).filter((wheel) => wheel.side === 'left');
+  assert.deepStrictEqual(
+    wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))),
+    [-0.95704, -0.16246, 0.16296, 0.95754]
+  );
 });
 
 test('preserves Sprocket wheel dimensions and part GUIDs', () => {
@@ -1545,6 +1623,7 @@ test('recognizes Sprocket HVSS wheel mounts separately from VVSS and generic mou
   });
   const wheel = convertV2(document, fixture).mobility.runningGear.sprockets[0];
   assert.strictEqual(wheel.suspensionKind, 'hvss');
+  assert.strictEqual(wheel.mountAssemblyLengthM, 1.3243);
 });
 
 test('extracts placed Sprocket fuel tanks into the mobility IR', () => {
@@ -1840,6 +1919,30 @@ test('places Sprocket accessory meshes through the vehicle scene transform', () 
     material: 'fixture.mtl'
   });
   assert.deepStrictEqual(mirroredMesh.vertices[0].position, [60, 0, 40]);
+
+  const implicitNode = {
+    ...node,
+    sourceFlags: 2,
+    guid: 'paired-part',
+    transform: { ...node.transform, mirrorVuid: -1 }
+  };
+  const implicitSibling = {
+    ...node,
+    objectVuid: 6,
+    sourceFlags: 3,
+    guid: 'paired-part',
+    transform: { ...node.transform, mirrorVuid: -1 }
+  };
+  const implicitMesh = transformPlacedPartModelMesh(source, {
+    transformChain: [],
+    flipping: true
+  }, implicitNode, new Map([[5, implicitNode], [6, implicitSibling]]), {
+    gemScale: 10,
+    role: 'body',
+    rig: {},
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(implicitMesh.vertices[0].position, [60, 0, 40]);
 });
 
 test('uses Unity Euler order for decorations on inclined compound surfaces', () => {
@@ -2378,9 +2481,36 @@ test('generates a statically valid native playable bridge', () => {
 {volume "barrel1" {cylinder 1 1} {bone "gun"}}
 {volume "breech" {box 1 1 1} {bone "gun"}}
 `;
+  const bodyMesh = cubeMesh(10, 's2g_vehicle.mtl');
+  const skinnedTrackMesh = (bones) => {
+    const mesh = cubeMesh(1, 's2g_vehicle.mtl');
+    mesh.skin = { bones };
+    mesh.vertices = mesh.vertices.map((vertex) => ({
+      ...vertex,
+      skinWeight: 1,
+      boneIndices: [1, 0, 0, 0],
+      tangent: [1, 0, 0, 1]
+    }));
+    return mesh;
+  };
   fs.writeFileSync(path.join(visualDirectory, `${visualId}.mdl`), model, 'utf8');
+  fs.writeFileSync(path.join(visualDirectory, 'body.ply'), encodeEply(bodyMesh));
+  fs.writeFileSync(path.join(visualDirectory, 's2g_track_left_0.ply'), encodeEply(skinnedTrackMesh(['body', 'suspension_l1'])));
+  fs.writeFileSync(path.join(visualDirectory, 's2g_track_right_0.ply'), encodeEply(skinnedTrackMesh(['body', 'suspension_r1'])));
+  fs.writeFileSync(path.join(visualDirectory, 's2g_vehicle.mtl'), `{material bump
+  {diffuse "$/_vehicle/m24_chaffee"}
+  {bump "$/_vehicle/m24_chaffee_bp"}
+  {specular "$/_vehicle/m24_chaffee_sp"}
+  {color "205 220 150 255"}
+}
+`, 'utf8');
   fs.writeFileSync(path.join(modRoot, 's2g-vehicle-visual.json'), JSON.stringify({
     entityId: visualId,
+    geometry: {
+      vertexCount: bodyMesh.vertices.length,
+      triangleCount: bodyMesh.indices.length / 3,
+      bounds: { min: [-10, -10, 0], max: [10, 10, 20] }
+    },
     riggedVisual: {
       primaryRig: {
         profile: 'TURRET_MAIN',
@@ -2395,6 +2525,12 @@ test('generates a statically valid native playable bridge', () => {
       'trackleft', 'trackright', 'barrel1', 'breech'
     ].map((name) => ({ name })),
     sprocketRunningGear: {
+      track: {
+        files: {
+          left: ['s2g_track_left_0.ply'],
+          right: ['s2g_track_right_0.ply']
+        }
+      },
       animation: {
         wheelBones: 'revolute',
         trackDriverIds: ['trackleft', 'trackright'],
@@ -2442,6 +2578,10 @@ test('generates a statically valid native playable bridge', () => {
   const definition = fs.readFileSync(validated.paths.defPath, 'utf8');
   assert.ok(definition.includes('{extension "fixture_native_visual.mdl"}'));
   assert.ok(fs.existsSync(path.join(validated.paths.entityDirectory, 'fixture_native_visual.mdl')));
+  fs.rmSync(visualDirectory, { recursive: true, force: true });
+  const strippedVisualValidation = validateVehicleVisual(modRoot);
+  assert.strictEqual(strippedVisualValidation.valid, true, strippedVisualValidation.errors.join('\n'));
+  assert.strictEqual(strippedVisualValidation.paths.source, 'playable');
   assert.ok(definition.includes('{weapon "75mm_m3" filling "bulletusa_75x350 ap" 1}'));
   assert.ok(definition.includes('{item "bulletusa_75x350 ap" 36}'));
   const extension = fs.readFileSync(validated.paths.extPath, 'utf8');

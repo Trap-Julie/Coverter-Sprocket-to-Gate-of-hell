@@ -235,6 +235,7 @@ function convertVehicle(source, options = {}) {
       manifest.output.playableVehicleFolder = playableValidation.manifest.paths &&
         playableValidation.manifest.paths.vehicleFolder || null;
     }
+    stripDevelopmentVisuals(paths.root);
     operation.emit('playable', 'completed', 95, `Entite jouable valide : ${manifest.output.playableEntityId}`);
     manifest.status = manifest.stages.every((stage) => stage.valid) ? 'ready' : 'invalid';
     writeConversionState(paths, manifest);
