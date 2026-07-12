@@ -114,6 +114,9 @@ function renderConversionReport(manifest) {
   lines.push(`- Dossier -vehicle : \`${manifest.output.playableVehicleFolder || manifest.options && manifest.options.vehicleFolder || 's2g/auto'}\``);
   lines.push(`- Peinture editable : ${manifest.appearance.editablePaint ? 'oui' : 'non'}`);
   lines.push(`- Emblemes : ${manifest.appearance.decalCount} instance(s), ${manifest.appearance.uniqueEmblemCount} image(s)`);
+  if (manifest.appearance.skippedDecalCount) {
+    lines.push(`- Emblemes ignores pour stabilite GEM : ${manifest.appearance.skippedDecalCount}`);
+  }
   lines.push('', '## Validation', '');
   for (const stage of manifest.stages) {
     lines.push(`- ${stage.name} : ${stage.valid ? 'valide' : 'invalide'}`);
@@ -215,6 +218,9 @@ function convertVehicle(source, options = {}) {
       editablePaint: (textures.references || []).some((entry) => entry.includes('/editable/')),
       decalCount: textures.decalCount || 0,
       uniqueEmblemCount: textures.uniqueEmblemCount || 0,
+      sourceDecalCount: textures.sourceDecalCount || 0,
+      skippedDecalCount: textures.skippedDecalCount || 0,
+      decalsEnabled: textures.decalsEnabled === true,
       unresolved: textures.unresolved || []
     };
     operation.emit('visual', 'completed', 72, `Visuel valide : ${visual.entityId}`);

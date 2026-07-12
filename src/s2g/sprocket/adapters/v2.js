@@ -606,6 +606,10 @@ const HVSS_WHEEL_MOUNT_GUIDS = new Set([
   'b84298aa-f287-4752-aca5-fa2b78ce4f02'
 ]);
 
+const TORSION_BAR_WHEEL_MOUNT_GUIDS = new Set([
+  '6b0a1425-3943-491b-ad87-f56d8b811e19'
+]);
+
 const WHEEL_MOUNT_ASSEMBLY_LENGTH_M = new Map([
   ['b84298aa-f287-4752-aca5-fa2b78ce4f02', 1.3243],
   ['c9314baa-f287-4752-aca5-fa2b78ce4f02', 1],
@@ -616,6 +620,7 @@ function wheelMountSuspensionKind(mount) {
   const mountId = String(mount && mount.mountID || '').toLowerCase();
   if (VVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'vvss';
   if (HVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'hvss';
+  if (TORSION_BAR_WHEEL_MOUNT_GUIDS.has(mountId)) return 'torsion_bar';
   return 'generic';
 }
 

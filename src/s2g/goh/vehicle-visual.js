@@ -387,6 +387,155 @@ function crewEntryFragment(mesh, runningGear) {
   };
 }
 
+const VISUAL_CREW_TEMPLATE_SLOTS = Object.freeze({
+  crew_1_human: ['driver'],
+  crew_2_human: ['gunner', 'driver'],
+  crew_2_human_2: ['driver', 'commander'],
+  crew_3_human: ['gunner', 'driver', 'charger'],
+  crew_3_human_2: ['gunner', 'driver', 'commander'],
+  crew_4_human: ['gunner', 'driver', 'charger', 'commander'],
+  crew_4_human_2: ['gunner', 'driver', 'gunner3', 'commander'],
+  crew_4_human_3: ['gunner', 'driver', 'gunner3', 'charger'],
+  crew_5_human: ['gunner', 'driver', 'charger', 'gunner3', 'commander'],
+  crew_5_human_2: ['gunner', 'driver', 'charger', 'charger2', 'commander'],
+  crew_6_human: ['gunner', 'driver', 'charger', 'charger2', 'gunner3', 'commander'],
+  crew_7_human: ['gunner', 'driver', 'charger', 'charger2', 'gunner3', 'charger3', 'commander']
+});
+
+function visualCrewTemplateForRoles(crewCount, roleCounts) {
+  if (crewCount === 2 && roleCounts.commander && !roleCounts.gunner) return 'crew_2_human_2';
+  if (crewCount === 3 && roleCounts.commander && !roleCounts.loader) return 'crew_3_human_2';
+  if (crewCount === 4 && roleCounts.radio_hull_gunner && roleCounts.commander && !roleCounts.loader) {
+    return 'crew_4_human_2';
+  }
+  if (crewCount === 4 && roleCounts.radio_hull_gunner && roleCounts.loader && !roleCounts.commander) {
+    return 'crew_4_human_3';
+  }
+  if (crewCount === 5 && roleCounts.assistant_loader && !roleCounts.radio_hull_gunner) {
+    return 'crew_5_human_2';
+  }
+  return `crew_${crewCount}_human`;
+}
+
+function visualCrewAssignments(seats) {
+  const occupied = seats.filter((seat) => seat.occupied).slice(0, 7);
+  const roleCounts = occupied.reduce((counts, seat) => {
+    counts[seat.role] = (counts[seat.role] || 0) + 1;
+    return counts;
+  }, {});
+  const template = visualCrewTemplateForRoles(occupied.length || 1, roleCounts);
+  const available = [...(VISUAL_CREW_TEMPLATE_SLOTS[template] || VISUAL_CREW_TEMPLATE_SLOTS.crew_1_human)];
+  const preferred = {
+    driver: ['driver'],
+    gunner: ['gunner'],
+    loader: ['charger', 'charger2', 'charger3'],
+    commander: ['commander'],
+    radio_hull_gunner: ['gunner3'],
+    assistant_loader: ['charger2', 'charger3', 'gunner3']
+  };
+  return new Map(occupied.map((seat) => {
+    const choices = preferred[seat.role] || [];
+    const place = choices.find((candidate) => available.includes(candidate)) || available[0] || `s2g_crew_${seat.objectVuid}`;
+    if (available.includes(place)) available.splice(available.indexOf(place), 1);
+    return [Number(seat.objectVuid), place];
+  }));
+}
+
+const VISIBLE_CREW_MAX_LATERAL_OFFSET_M = 0.45;
+
+function inwardVisibleCrewLocalPosition(localPosition, gohPlace, scale) {
+  const result = [...localPosition];
+  if (gohPlace === 'driver') return result;
+  const maxLateralGem = VISIBLE_CREW_MAX_LATERAL_OFFSET_M * Number(scale || 1);
+  if (Number.isFinite(maxLateralGem) && maxLateralGem > 0 &&
+    Math.abs(Number(result[1])) > maxLateralGem) {
+    result[1] = Math.sign(Number(result[1])) * maxLateralGem;
+  }
+  return result;
+}
+
+function crewSeatBoneFragment(vehicleIr, mesh, rig = null, rigPlan = null, hullLiftGem = 0) {
+  const seats = (vehicleIr.crew && vehicleIr.crew.seats || [])
+    .filter((seat) => seat.occupied && Number.isFinite(Number(seat.objectVuid)) &&
+      (Array.isArray(seat.worldPositionM) || seat.transform && Array.isArray(seat.transform.positionM)));
+  const placeBySeat = visualCrewAssignments(seats);
+  const bodyBones = [];
+  const turretBones = new Map();
+  const metadata = [];
+  const lift = Number(hullLiftGem) || 0;
+  const scale = Number(mesh.statistics.scale);
+  const turretPlans = rigPlan && Array.isArray(rigPlan.turrets) ? rigPlan.turrets : [];
+  const primaryTurret = rig ? {
+    bone: 'turret',
+    pivotGem: rig.turretPivotGem
+  } : null;
+  const allTurrets = [
+    ...turretPlans.map((turret) => ({ bone: turret.bone, pivotGem: turret.pivotGem })),
+    ...(primaryTurret ? [primaryTurret] : [])
+  ].filter((turret) => Array.isArray(turret.pivotGem));
+
+  const nearestTurret = (positionGem) => {
+    if (!allTurrets.length) return null;
+    return allTurrets
+      .map((turret) => ({
+        ...turret,
+        distance: Math.hypot(
+          Number(positionGem[0]) - Number(turret.pivotGem[0]),
+          Number(positionGem[1]) - Number(turret.pivotGem[1])
+        )
+      }))
+      .sort((left, right) => left.distance - right.distance)[0];
+  };
+
+  for (const seat of seats) {
+    const sourcePosition = seat.worldPositionM || seat.transform.positionM;
+    const sourcePositionGem = sprocketToGem(sourcePosition, scale);
+    const positionGem = [...sourcePositionGem];
+    positionGem[2] += lift;
+    const gohPlace = placeBySeat.get(Number(seat.objectVuid)) || `s2g_crew_${Number(seat.objectVuid)}`;
+    const bone = gohPlace;
+    const turret = seat.inTurret ? nearestTurret(positionGem) : null;
+    const targetBone = turret ? turret.bone : 'body';
+    const rawLocalPosition = turret
+      ? positionGem.map((value, axis) => Number(value) -
+        (Number(turret.pivotGem[axis]) + (axis === 2 ? lift : 0)))
+      : sourcePositionGem;
+    const localPosition = inwardVisibleCrewLocalPosition(rawLocalPosition, gohPlace, scale);
+    const fragment = [
+      `{bone "${bone}"`,
+      `  {Position ${localPosition.join(' ')}}`,
+      '}'
+    ].join('\n');
+    if (turret) {
+      if (!turretBones.has(turret.bone)) turretBones.set(turret.bone, []);
+      turretBones.get(turret.bone).push(fragment);
+    } else {
+      bodyBones.push(fragment);
+    }
+    metadata.push({
+      objectVuid: seat.objectVuid,
+      sourceRole: seat.role,
+      gohPlace,
+      inTurret: Boolean(seat.inTurret),
+      bone,
+      parentBone: targetBone,
+      positionGem,
+      localPositionGem: localPosition
+    });
+  }
+
+  const fragmentFor = (entries, indent = '') => entries
+    .map((entry) => entry.split(/\r?\n/).map((line) => `${indent}${line}`).join('\n'))
+    .join('\n');
+  return {
+    method: 'Sprocket occupied crew-seat positions exported as native GoH crew placement bones',
+    seats: metadata,
+    bodyFragment: fragmentFor(bodyBones, '  '),
+    turretFragment: (bone) => fragmentFor(turretBones.get(bone) || [], '  '),
+    count: metadata.length
+  };
+}
+
 function damageEffectsFragment(mesh, riggedGeometry, rig, damageModules, hullLiftGem = 0) {
   if (!riggedGeometry || !rig) return null;
   const lift = Number(hullLiftGem) || 0;
@@ -768,7 +917,8 @@ function riggedHullFragment(
   sprocketWeapons,
   sprocketAccessories = null,
   sprocketTextures = null,
-  hullLiftGem = 0
+  hullLiftGem = 0,
+  crewSeatBones = null
 ) {
   if (!rig || !riggedGeometry) return '';
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
@@ -831,6 +981,7 @@ function riggedHullFragment(
     bodyAccessories,
     bodySpareArmor,
     bodyInternals,
+    crewSeatBones && crewSeatBones.bodyFragment,
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
     bodySecondaryWeapons,
@@ -843,6 +994,7 @@ function riggedHullFragment(
     turretAccessories,
     turretSpareArmor,
     turretInternals,
+    crewSeatBones && crewSeatBones.turretFragment('turret'),
     turretSecondaryWeapons,
     turretSmokeLaunchers,
     turretDecals,
@@ -868,7 +1020,8 @@ function multiRiggedHullFragment(
   sprocketWeapons,
   sprocketAccessories = null,
   sprocketTextures = null,
-  hullLiftGem = 0
+  hullLiftGem = 0,
+  crewSeatBones = null
 ) {
   if (!rigPlan || !riggedGeometry || !sprocketWeapons) return '';
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
@@ -930,6 +1083,7 @@ function multiRiggedHullFragment(
       volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets[turretRole], '  '),
       volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[turretRole], '  '),
       spareArmorFragmentsForRole(sprocketAccessories, turretRole, '  '),
+      crewSeatBones && crewSeatBones.turretFragment(turret.bone),
       secondaryWeaponForesightFragment(sprocketAccessories, turretRole),
       smokeLauncherBoneFragment(sprocketAccessories, turretRole),
       gunBlocks,
@@ -943,6 +1097,7 @@ function multiRiggedHullFragment(
     volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets.body, '  '),
     volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets.body, '  '),
     spareArmorFragmentsForRole(sprocketAccessories, 'body', '  '),
+    crewSeatBones && crewSeatBones.bodyFragment,
     bodyDecals && bodyDecals.split(/\r?\n/).map((line) => `  ${line}`).join('\n'),
     '}',
     secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]),
@@ -1637,7 +1792,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       gemScale: mesh.statistics.scale,
       rig: primaryRig,
       sprocketInstall: options.sprocketInstall,
-      cacheDirectory: options.sprocketCacheDirectory
+      cacheDirectory: options.sprocketCacheDirectory,
+      includeDecals: options.includeSprocketDecals === true || options.includeDecals === true
     })
     : null;
   const vehicleAtlasUv = sprocketTextures && sprocketTextures.atlas
@@ -1673,6 +1829,15 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     sprocketAccessories && sprocketAccessories.spareArmor
   );
   const crewEntries = primaryRig ? crewEntryFragment(mesh, runningGear) : null;
+  const crewSeatBones = primaryRig
+    ? crewSeatBoneFragment(
+      vehicleIr,
+      mesh,
+      primaryRig,
+      multiRigPlan,
+      runningGear ? runningGear.hullLiftGem : 0
+    )
+    : null;
   const damageEffects = primaryRig
     ? damageEffectsFragment(
       mesh,
@@ -1701,7 +1866,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
         sprocketWeapons,
         sprocketAccessories,
         sprocketTextures,
-        hullLiftGem
+        hullLiftGem,
+        crewSeatBones
       )
       : riggedHullFragment(
         primaryRig,
@@ -1709,7 +1875,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
         sprocketWeapons,
         sprocketAccessories,
         sprocketTextures,
-        hullLiftGem
+        hullLiftGem,
+        crewSeatBones
       ),
     physicalVolumes.fragment,
     weaponAnimationFragment(weaponAnimations)
@@ -1770,6 +1937,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     damageModules,
     damageEffects,
     crewEntryPoints: crewEntries && crewEntries.points,
+    crewSeatBones,
     experimentalProceduralParts: includeProceduralParts,
     vanillaRunningGear: vanillaRunningGear ? {
       ...vanillaRunningGear.profile,
@@ -1877,6 +2045,7 @@ module.exports = {
   writeRiggedArmorVolumes,
   cannonMuzzleBoneFragment,
   weaponAnimationFragment,
+  crewSeatBoneFragment,
   damageEffectsFragment,
   secondaryWeaponForesightFragment,
   smokeLauncherBoneFragment,

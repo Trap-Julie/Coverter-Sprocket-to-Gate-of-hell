@@ -55,37 +55,49 @@ function validateCustomShell(source, availableTypes, weaponIndex) {
   };
 }
 
+function asCustomShellList(custom) {
+  return (Array.isArray(custom) ? custom : [custom]).filter((entry) => entry && entry.enabled === true);
+}
+
 function patchGunDefinition(raw, filling, custom) {
+  const customs = asCustomShellList(custom);
+  if (!customs.length) return String(raw).endsWith('\n') ? String(raw) : `${raw}\n`;
   const lines = String(raw).split(/\r?\n/);
   let fillingPatched = false;
   let velocityPatched = false;
-  let penetrationPatched = false;
+  const penetrationPatched = new Set();
   for (let index = 0; index < lines.length; index += 1) {
     if (/\{filling\s+"[^"]+"\}/.test(lines[index])) {
       lines[index] = lines[index].replace(/\{filling\s+"[^"]+"\}/, `{filling "${filling}"}`);
       fillingPatched = true;
     }
     if (/\("velocity m\/s"/.test(lines[index])) {
-      const typeExpression = new RegExp(`\\b${custom.type}\\([^)]*\\)`);
-      lines[index] = typeExpression.test(lines[index])
-        ? lines[index].replace(typeExpression, `${custom.type}(${custom.velocityMps})`)
-        : lines[index].replace(/\)\s*$/, ` ${custom.type}(${custom.velocityMps}))`);
+      for (const customShell of customs) {
+        const typeExpression = new RegExp(`\\b${customShell.type}\\([^)]*\\)`);
+        lines[index] = typeExpression.test(lines[index])
+          ? lines[index].replace(typeExpression, `${customShell.type}(${customShell.velocityMps})`)
+          : lines[index].replace(/\)\s*$/, ` ${customShell.type}(${customShell.velocityMps}))`);
+      }
       velocityPatched = true;
     }
-    if (/\("penetration_/.test(lines[index]) &&
-      new RegExp(`\\bshell\\(${custom.type}\\)`).test(lines[index])) {
-      for (const [name, value] of ['a', 'b', 'c', 'd', 'e'].map((name, point) => [name, custom.penetrationMm[point]])) {
-        const valueExpression = new RegExp(`\\b${name}\\([^)]*\\)`);
-        lines[index] = valueExpression.test(lines[index])
-          ? lines[index].replace(valueExpression, `${name}(${value})`)
-          : lines[index].replace(/\)\s*$/, ` ${name}(${value}))`);
+    if (/\("penetration_/.test(lines[index])) {
+      for (const customShell of customs) {
+        if (!new RegExp(`\\bshell\\(${customShell.type}\\)`).test(lines[index])) continue;
+        for (const [name, value] of ['a', 'b', 'c', 'd', 'e'].map((name, point) => [name, customShell.penetrationMm[point]])) {
+          const valueExpression = new RegExp(`\\b${name}\\([^)]*\\)`);
+          lines[index] = valueExpression.test(lines[index])
+            ? lines[index].replace(valueExpression, `${name}(${value})`)
+            : lines[index].replace(/\)\s*$/, ` ${name}(${value}))`);
+        }
+        penetrationPatched.add(customShell.type);
       }
-      penetrationPatched = true;
     }
-    if (/\("armor health custom"/.test(lines[index]) &&
-      new RegExp(`\\bshell\\(${custom.type}\\)`).test(lines[index])) {
-      lines[index] = lines[index].replace(/\bvelocity\([^)]*\)/, `velocity(${custom.velocityMps})`);
-      lines[index] = lines[index].replace(/\bfiller\([^)]*\)/, `filler(${custom.fillerKg})`);
+    if (/\("armor health custom"/.test(lines[index])) {
+      for (const customShell of customs) {
+        if (!new RegExp(`\\bshell\\(${customShell.type}\\)`).test(lines[index])) continue;
+        lines[index] = lines[index].replace(/\bvelocity\([^)]*\)/, `velocity(${customShell.velocityMps})`);
+        lines[index] = lines[index].replace(/\bfiller\([^)]*\)/, `filler(${customShell.fillerKg})`);
+      }
     }
   }
   if (!fillingPatched || !velocityPatched) {
@@ -93,10 +105,13 @@ function patchGunDefinition(raw, filling, custom) {
     error.code = 'S2G_CUSTOM_GUN_TEMPLATE_UNSUPPORTED';
     throw error;
   }
-  if (!penetrationPatched && custom.penetrationMm.some((value) => value > 0)) {
-    const insertion = `\t("penetration_medium" shell(${custom.type}) range(170) a(${custom.penetrationMm[0]}) b(${custom.penetrationMm[1]}) c(${custom.penetrationMm[2]}) d(${custom.penetrationMm[3]}) e(${custom.penetrationMm[4]}))`;
-    const closeIndex = lines.map((line) => line.trim()).lastIndexOf('}');
-    lines.splice(closeIndex < 0 ? lines.length : closeIndex, 0, insertion);
+  const closeIndex = lines.map((line) => line.trim()).lastIndexOf('}');
+  let insertionIndex = closeIndex < 0 ? lines.length : closeIndex;
+  for (const customShell of customs) {
+    if (penetrationPatched.has(customShell.type) || !customShell.penetrationMm.some((value) => value > 0)) continue;
+    const insertion = `\t("penetration_medium" shell(${customShell.type}) range(170) a(${customShell.penetrationMm[0]}) b(${customShell.penetrationMm[1]}) c(${customShell.penetrationMm[2]}) d(${customShell.penetrationMm[3]}) e(${customShell.penetrationMm[4]}))`;
+    lines.splice(insertionIndex, 0, insertion);
+    insertionIndex += 1;
   }
   return `${lines.join('\n')}\n`;
 }
@@ -126,6 +141,20 @@ function selectedAmmunitionTypes(cannonOverride) {
     .map((entry) => String(entry.type || '').toLowerCase()))];
 }
 
+function enabledCustomShellOverrides(cannonOverride, availableTypes, weaponIndex) {
+  if (!cannonOverride) return [];
+  const raw = Array.isArray(cannonOverride.customShells)
+    ? cannonOverride.customShells
+    : [cannonOverride.customShell].filter(Boolean);
+  const byType = new Map();
+  for (const entry of raw) {
+    const validated = validateCustomShell(entry, availableTypes, weaponIndex);
+    if (!validated) continue;
+    byType.set(validated.type, validated);
+  }
+  return [...byType.values()];
+}
+
 function sharesSourceAmmunition(ir, sourceIndex, candidateIndex) {
   const sourceWeapon = ir.weapons[sourceIndex] || {};
   const candidateWeapon = ir.weapons[candidateIndex] || {};
@@ -145,8 +174,11 @@ function generateCustomAmmunition(ir, modRoot, guns, overrides, gohInstall) {
   const cannonOverrides = new Map((overrides && overrides.cannons || [])
     .map((entry) => [Number(entry.weaponIndex), entry]));
   const enabled = guns.some((gun, index) => {
-    const custom = cannonOverrides.get(index) && cannonOverrides.get(index).customShell;
-    return custom && custom.enabled === true;
+    const override = cannonOverrides.get(index);
+    return Boolean(override && (
+      override.customShell && override.customShell.enabled === true ||
+      (override.customShells || []).some((entry) => entry && entry.enabled === true)
+    ));
   });
   if (!enabled) return { guns, manifest: { enabled: false, cannons: [] } };
   const archivePath = path.join(path.resolve(gohInstall), 'resource', 'gamelogic.pak');
@@ -159,12 +191,14 @@ function generateCustomAmmunition(ir, modRoot, guns, overrides, gohInstall) {
   try {
     const resolvedGuns = guns.map((gun, index) => {
       const cannonOverride = cannonOverrides.get(index);
-      if (!cannonOverride || !cannonOverride.customShell || cannonOverride.customShell.enabled !== true) return gun;
       const availableTypes = (gun.matchedGun.ammunitionTypes || []).map((type) => String(type).toLowerCase());
-      const custom = validateCustomShell(cannonOverride.customShell, availableTypes, index);
+      const customShells = enabledCustomShellOverrides(cannonOverride, availableTypes, index);
+      if (!customShells.length) return gun;
+      const customByType = new Map(customShells.map((custom) => [custom.type, custom]));
       const selectedTypes = selectedAmmunitionTypes(cannonOverride);
-      if (!selectedTypes.includes(custom.type)) {
-        const error = new Error(`Custom shell ${custom.type} has no rounds in cannon ${index + 1} inventory.`);
+      const unusedCustom = customShells.find((custom) => !selectedTypes.includes(custom.type));
+      if (unusedCustom) {
+        const error = new Error(`Custom shell ${unusedCustom.type} has no rounds in cannon ${index + 1} inventory.`);
         error.code = 'S2G_CUSTOM_SHELL_UNUSED';
         throw error;
       }
@@ -172,7 +206,7 @@ function generateCustomAmmunition(ir, modRoot, guns, overrides, gohInstall) {
       if (!archive.has(baseGunEntry)) throw new Error(`Matched GoH gun source is missing: ${baseGunEntry}`);
       const prefix = `${entitySlug(ir.identity.name)}_gun_${index + 1}`;
       const gunId = `${prefix}_custom`;
-      const gunRaw = patchGunDefinition(archive.readText(baseGunEntry), prefix, custom);
+      const gunRaw = patchGunDefinition(archive.readText(baseGunEntry), prefix, customShells);
       fs.writeFileSync(path.join(gunDirectory, gunId), gunRaw, 'utf8');
       const shells = [];
       for (const type of selectedTypes) {
@@ -184,16 +218,17 @@ function generateCustomAmmunition(ir, modRoot, guns, overrides, gohInstall) {
         }
         const outputName = `${prefix}.${type}.ammo`;
         const sourceRaw = archive.readText(entry.name);
-        const outputRaw = type === custom.type ? patchShellDefinition(sourceRaw, custom) : sourceRaw;
+        const outputRaw = customByType.has(type) ? patchShellDefinition(sourceRaw, customByType.get(type)) : sourceRaw;
         fs.writeFileSync(path.join(shellDirectory, outputName), outputRaw, 'utf8');
-        shells.push({ type, source: entry.name, output: `set/stuff/shell/${outputName}`, customized: type === custom.type });
+        shells.push({ type, source: entry.name, output: `set/stuff/shell/${outputName}`, customized: customByType.has(type) });
       }
       manifest.cannons.push({
         weaponIndex: index,
         sourceGunId: gun.matchedGunId,
         gunId,
         filling: prefix,
-        custom,
+        custom: customShells[0],
+        customShells,
         shells
       });
       return {
@@ -206,7 +241,7 @@ function generateCustomAmmunition(ir, modRoot, guns, overrides, gohInstall) {
           ammunitionTypes: selectedTypes,
           shellIds: selectedTypes.map((type) => `${prefix}.${type}`)
         },
-        customAmmunition: custom
+        customAmmunition: { enabled: true, shells: customShells }
       };
     });
     for (const generated of manifest.cannons) {
@@ -214,7 +249,10 @@ function generateCustomAmmunition(ir, modRoot, guns, overrides, gohInstall) {
       for (let index = 0; index < resolvedGuns.length; index += 1) {
         if (index === generated.weaponIndex) continue;
         const ownOverride = cannonOverrides.get(index);
-        if (ownOverride && ownOverride.customShell && ownOverride.customShell.enabled === true) continue;
+        if (ownOverride && (
+          ownOverride.customShell && ownOverride.customShell.enabled === true ||
+          (ownOverride.customShells || []).some((entry) => entry && entry.enabled === true)
+        )) continue;
         if (!sharesSourceAmmunition(ir, generated.weaponIndex, index)) continue;
         if (guns[index].matchedGunId !== generated.sourceGunId) continue;
         resolvedGuns[index] = {

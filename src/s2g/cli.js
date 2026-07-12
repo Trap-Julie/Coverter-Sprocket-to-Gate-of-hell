@@ -348,6 +348,7 @@ function convertCommand(source, options) {
     `Entite jouable : ${result.manifest.output.playableEntityId}`,
     `Peinture editable : ${result.manifest.appearance.editablePaint ? 'oui' : 'non'}`,
     `Emblemes : ${result.manifest.appearance.decalCount}`,
+    `Emblemes ignores : ${result.manifest.appearance.skippedDecalCount || 0}`,
     `Mod : ${result.paths.root}`,
     `Rapport : ${result.paths.reportPath}`,
     `Journal : ${logPath}`,

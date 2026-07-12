@@ -3,10 +3,12 @@
 const elements = Object.fromEntries([
   'connection', 'detectPaths', 'sprocketPath', 'gohPath', 'factionsPath',
   'vehicleSelect', 'vehicleCount', 'modName', 'scale', 'vehicleType', 'vehicleFolder', 'convertButton',
-  'cancelButton', 'installButton', 'uninstallButton', 'restoreButton',
+  'cancelButton', 'previewButton', 'installButton', 'uninstallButton', 'restoreButton',
   'cacheButton', 'progressPercent', 'progressBar', 'progressStage',
   'progressMessage', 'log', 'clearLog', 'toast', 'loadoutPanel',
-  'auditStatus', 'loadoutSummary', 'cannonEditor', 'mgEditor', 'ammoTotal', 'mgTotal'
+  'previewPanel', 'previewStatus', 'previewCanvas', 'previewMeta',
+  'auditStatus', 'loadoutSummary', 'crewEditor', 'crewTotal',
+  'cannonEditor', 'mgEditor', 'ammoTotal', 'mgTotal'
 ].map((id) => [id, document.getElementById(id)]));
 
 const state = {
@@ -17,6 +19,8 @@ const state = {
   managementReady: false,
   loadoutAnalysis: null,
   loadoutValid: false,
+  preview: null,
+  previewRenderer: null,
   polling: null,
   logKeys: new Set()
 };
@@ -94,6 +98,7 @@ function updateControls(job) {
   const blocked = state.loadoutAnalysis && state.loadoutAnalysis.audit.status === 'blocked';
   elements.convertButton.disabled = Boolean(running) || !elements.vehicleSelect.value || !state.loadoutAnalysis || !state.loadoutValid || blocked;
   elements.cancelButton.disabled = !running || job.kind !== 'convert';
+  elements.previewButton.disabled = running || !state.output || !state.conversionReady;
   elements.installButton.disabled = running || !state.output || !state.conversionReady;
   elements.uninstallButton.disabled = running || !state.modName || !state.managementReady;
   elements.restoreButton.disabled = running || !state.modName || !state.managementReady;
@@ -124,56 +129,98 @@ function labeledField(labelText, input, className = '') {
   return label;
 }
 
-function fillCustomDefaults(card, cannon, type) {
-  const defaults = cannon.customDefaults.find((entry) => entry.type === type) || cannon.customDefaults[0];
+function fillCustomDefaults(section, defaults) {
   if (!defaults) return;
-  card.querySelector('.custom-velocity').value = String(defaults.velocityMps);
-  card.querySelector('.custom-mass').value = String(defaults.massKg);
-  card.querySelector('.custom-filler').value = String(defaults.fillerKg);
-  const penetration = card.querySelectorAll('.custom-penetration');
+  section.querySelector('.custom-velocity').value = String(defaults.velocityMps);
+  section.querySelector('.custom-mass').value = String(defaults.massKg);
+  section.querySelector('.custom-filler').value = String(defaults.fillerKg);
+  const penetration = section.querySelectorAll('.custom-penetration');
   defaults.penetrationMm.forEach((value, index) => { if (penetration[index]) penetration[index].value = String(value); });
-  refreshInventorySummary();
 }
 
 function appendCustomShellEditor(card, cannon) {
   if (!cannon.customDefaults || !cannon.customDefaults.length) return;
-  const section = createElement('div', 'custom-shell');
-  const toggleLabel = createElement('label', 'custom-toggle');
-  const toggle = document.createElement('input');
-  toggle.type = 'checkbox';
-  toggle.className = 'custom-enable';
-  toggleLabel.append(toggle, document.createTextNode(' Modifier un obus pour ce canon'));
-  const fields = createElement('div', 'custom-fields hidden');
-  const typeSelect = document.createElement('select');
-  typeSelect.className = 'custom-type';
-  for (const defaults of cannon.customDefaults) typeSelect.append(new Option(defaults.type.toUpperCase(), defaults.type));
-  const velocity = numberField('custom-velocity', 600, 50, 2000);
-  const mass = numberField('custom-mass', 1, 0.01, 200, '0.01');
-  const filler = numberField('custom-filler', 0, 0, 50, '0.001');
-  const penetrationWrap = createElement('div', 'full');
-  penetrationWrap.append(createElement('label', '', 'Pénétration 0 / 100 / 500 / 1000 / 1500 m (mm)'));
-  const penetrationGrid = createElement('div', 'penetration-grid');
-  for (let index = 0; index < 5; index += 1) {
-    penetrationGrid.append(numberField('custom-penetration', 0, 0, 2000));
+  const wrapper = createElement('div', 'custom-shells');
+  wrapper.append(createElement('p', 'editor-help', 'Optionnel: modifie plusieurs types d obus. Chaque obus coche est sauvegarde, pas seulement celui ouvert.'));
+  for (const defaults of cannon.customDefaults) {
+    const section = createElement('div', 'custom-shell');
+    section.dataset.customType = defaults.type;
+    const toggleLabel = createElement('label', 'custom-toggle');
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.className = 'custom-enable';
+    toggleLabel.append(toggle, document.createTextNode(` Modifier ${String(defaults.type).toUpperCase()}`));
+    const fields = createElement('div', 'custom-fields hidden');
+    const type = document.createElement('input');
+    type.className = 'custom-type';
+    type.value = defaults.type;
+    type.readOnly = true;
+    const velocity = numberField('custom-velocity', defaults.velocityMps, 50, 2000);
+    const mass = numberField('custom-mass', defaults.massKg, 0.01, 200, '0.01');
+    const filler = numberField('custom-filler', defaults.fillerKg, 0, 50, '0.001');
+    const penetrationWrap = createElement('div', 'full');
+    penetrationWrap.append(createElement('label', '', 'Penetration 0 / 100 / 500 / 1000 / 1500 m (mm)'));
+    const penetrationGrid = createElement('div', 'penetration-grid');
+    for (let index = 0; index < 5; index += 1) {
+      penetrationGrid.append(numberField('custom-penetration', defaults.penetrationMm[index] || 0, 0, 2000));
+    }
+    penetrationWrap.append(penetrationGrid);
+    fields.append(
+      labeledField('Type modifie', type, 'full'),
+      labeledField('Vitesse (m/s)', velocity),
+      labeledField('Masse (kg)', mass),
+      labeledField('Charge explosive (kg)', filler),
+      penetrationWrap,
+      createElement('p', 'custom-error', 'Valeurs invalides ou aucun obus de ce type dans l inventaire.')
+    );
+    toggle.addEventListener('change', () => {
+      fields.classList.toggle('hidden', !toggle.checked);
+      if (toggle.checked) fillCustomDefaults(section, defaults);
+      refreshInventorySummary();
+    });
+    section.append(toggleLabel, fields);
+    wrapper.append(section);
   }
-  penetrationWrap.append(penetrationGrid);
-  fields.append(
-    labeledField('Type modifié', typeSelect, 'full'),
-    labeledField('Vitesse (m/s)', velocity),
-    labeledField('Masse (kg)', mass),
-    labeledField('Charge explosive (kg)', filler),
-    penetrationWrap,
-    createElement('p', 'custom-error', 'Valeurs invalides, pénétration croissante ou aucun obus de ce type dans l’inventaire.')
-  );
-  toggle.addEventListener('change', () => {
-    fields.classList.toggle('hidden', !toggle.checked);
-    if (toggle.checked) fillCustomDefaults(card, cannon, typeSelect.value);
-    refreshInventorySummary();
-  });
-  typeSelect.addEventListener('change', () => fillCustomDefaults(card, cannon, typeSelect.value));
-  section.append(toggleLabel, fields);
-  card.append(section);
-  fillCustomDefaults(card, cannon, typeSelect.value);
+  card.append(wrapper);
+}
+
+function roleLabel(role) {
+  const labels = {
+    driver: 'Conducteur',
+    gunner: 'Tireur',
+    commander: 'Chef de char',
+    loader: 'Chargeur',
+    radio: 'Radio',
+    machine_gunner: 'Mitrailleur'
+  };
+  return labels[String(role || '').toLowerCase()] || role || 'Equipage';
+}
+
+function renderCrewVisibility(crew) {
+  elements.crewEditor.textContent = '';
+  if (!crew.length) {
+    elements.crewEditor.append(createElement('p', 'editor-help', 'Aucun poste equipage occupe trouve dans le blueprint.'));
+    return;
+  }
+  for (const member of crew) {
+    const card = createElement('article', 'editor-card crew-card');
+    card.dataset.objectVuid = String(member.objectVuid);
+    card.dataset.place = member.gohPlace || '';
+    const visible = document.createElement('input');
+    visible.type = 'checkbox';
+    visible.className = 'crew-visible';
+    visible.checked = member.defaultVisible === true;
+    visible.addEventListener('change', refreshInventorySummary);
+    const toggle = createElement('label', 'crew-toggle');
+    toggle.append(visible, document.createTextNode(' Visible dehors'));
+    const position = member.positionM || [0, 0, 0];
+    card.append(
+      createElement('h4', '', `${roleLabel(member.sourceRole)} #${member.objectVuid}`),
+      createElement('p', 'meta', `${member.gohPlace || 'place inconnue'} - X ${Number(position[0]).toFixed(2)} - Y ${Number(position[1]).toFixed(2)} - Z ${Number(position[2]).toFixed(2)} m`),
+      toggle
+    );
+    elements.crewEditor.append(card);
+  }
 }
 
 function renderLoadout(analysis) {
@@ -182,6 +229,7 @@ function renderLoadout(analysis) {
   elements.auditStatus.className = `audit-badge ${analysis.audit.status}`;
   const issues = (analysis.audit.issues || []).map((issue) => issue.code).join(', ');
   elements.loadoutSummary.textContent = `${analysis.vehicle.crewCount} équipier(s), ${analysis.cannons.length} canon(s), ${analysis.machineGuns.length} position(s) MG 3D.${issues ? ` Diagnostic : ${issues}.` : ''}`;
+  renderCrewVisibility(analysis.crew || []);
   elements.cannonEditor.textContent = '';
   for (const cannon of analysis.cannons) {
     const card = createElement('article', 'editor-card cannon-card');
@@ -266,21 +314,26 @@ function refreshInventorySummary() {
     cannonRounds += total;
     card.classList.toggle('invalid', total > capacity);
     if (total > capacity) valid = false;
-    const customEnabled = card.querySelector('.custom-enable');
     let customValid = true;
-    if (customEnabled && customEnabled.checked) {
-      const type = card.querySelector('.custom-type').value;
+    for (const section of card.querySelectorAll('.custom-shell')) {
+      const customEnabled = section.querySelector('.custom-enable');
+      let sectionValid = true;
+      if (customEnabled && customEnabled.checked) {
+        const type = section.dataset.customType || section.querySelector('.custom-type').value;
       const typeRounds = [...card.querySelectorAll('.ammo-rounds')]
         .filter((input) => input.dataset.ammoType === type)
         .reduce((sum, input) => sum + Math.max(0, Math.floor(Number(input.value) || 0)), 0);
-      const velocity = Number(card.querySelector('.custom-velocity').value);
-      const mass = Number(card.querySelector('.custom-mass').value);
-      const filler = Number(card.querySelector('.custom-filler').value);
-      const penetration = [...card.querySelectorAll('.custom-penetration')].map((input) => Number(input.value));
-      customValid = typeRounds > 0 && velocity >= 50 && velocity <= 2000 && mass >= 0.01 && mass <= 200 &&
+        const velocity = Number(section.querySelector('.custom-velocity').value);
+        const mass = Number(section.querySelector('.custom-mass').value);
+        const filler = Number(section.querySelector('.custom-filler').value);
+        const penetration = [...section.querySelectorAll('.custom-penetration')].map((input) => Number(input.value));
+        sectionValid = typeRounds > 0 && velocity >= 50 && velocity <= 2000 && mass >= 0.01 && mass <= 200 &&
         filler >= 0 && filler <= 50 && filler <= mass && penetration.length === 5 &&
         penetration.every((value) => Number.isFinite(value) && value >= 0 && value <= 2000) &&
         penetration.every((value, index) => index === 0 || value <= penetration[index - 1]);
+      }
+      section.classList.toggle('custom-invalid', !sectionValid);
+      if (!sectionValid) customValid = false;
     }
     card.classList.toggle('custom-invalid', !customValid);
     if (!customValid) valid = false;
@@ -290,10 +343,24 @@ function refreshInventorySummary() {
     if (card.querySelector('.mg-kind').value === 'disabled') continue;
     mgRounds += Math.max(0, Math.floor(Number(card.querySelector('.mg-reserve').value) || 0));
   }
+  const visibleCrew = [...elements.crewEditor.querySelectorAll('.crew-visible')]
+    .filter((input) => input.checked).length;
+  elements.crewTotal.textContent = `${visibleCrew} visible(s)`;
   elements.ammoTotal.textContent = `${cannonRounds} obus chargés`;
   elements.mgTotal.textContent = `${mgRounds} cartouches en réserve`;
   state.loadoutValid = valid;
   updateControls(state.currentJob);
+}
+
+function customShellPayloads(card) {
+  return [...card.querySelectorAll('.custom-shell')].map((section) => ({
+    enabled: section.querySelector('.custom-enable') && section.querySelector('.custom-enable').checked === true,
+    type: section.dataset.customType || section.querySelector('.custom-type').value,
+    velocityMps: Number(section.querySelector('.custom-velocity').value),
+    massKg: Number(section.querySelector('.custom-mass').value),
+    fillerKg: Number(section.querySelector('.custom-filler').value),
+    penetrationMm: [...section.querySelectorAll('.custom-penetration')].map((input) => Number(input.value))
+  }));
 }
 
 function serializeLoadout() {
@@ -301,25 +368,27 @@ function serializeLoadout() {
     schemaVersion: '1.0.0',
     cannons: [...elements.cannonEditor.querySelectorAll('.cannon-card')]
       .filter((card) => card.querySelector('.ammo-rounds'))
-      .map((card) => ({
-        weaponIndex: Number(card.dataset.weaponIndex),
-        ammunition: [...card.querySelectorAll('.ammo-rounds')].map((input) => ({
-          type: input.dataset.ammoType,
-          rounds: Math.max(0, Math.floor(Number(input.value) || 0))
-        })),
-        customShell: card.querySelector('.custom-enable') && card.querySelector('.custom-enable').checked ? {
-          enabled: true,
-          type: card.querySelector('.custom-type').value,
-          velocityMps: Number(card.querySelector('.custom-velocity').value),
-          massKg: Number(card.querySelector('.custom-mass').value),
-          fillerKg: Number(card.querySelector('.custom-filler').value),
-          penetrationMm: [...card.querySelectorAll('.custom-penetration')].map((input) => Number(input.value))
-        } : { enabled: false }
-      })),
+      .map((card) => {
+        const customShells = customShellPayloads(card);
+        return {
+          weaponIndex: Number(card.dataset.weaponIndex),
+          ammunition: [...card.querySelectorAll('.ammo-rounds')].map((input) => ({
+            type: input.dataset.ammoType,
+            rounds: Math.max(0, Math.floor(Number(input.value) || 0))
+          })),
+          customShells,
+          customShell: customShells.find((entry) => entry.enabled) || { enabled: false }
+        };
+      }),
     machineGuns: [...elements.mgEditor.querySelectorAll('.mg-card')].map((card) => ({
       sourceObjectVuid: Number(card.dataset.objectVuid),
       kind: card.querySelector('.mg-kind').value,
       reserveRounds: Math.max(0, Math.floor(Number(card.querySelector('.mg-reserve').value) || 0))
+    })),
+    crewVisibility: [...elements.crewEditor.querySelectorAll('.crew-card')].map((card) => ({
+      objectVuid: Number(card.dataset.objectVuid),
+      place: card.dataset.place || undefined,
+      visible: card.querySelector('.crew-visible').checked === true
     }))
   };
 }
@@ -333,6 +402,8 @@ async function analyzeLoadout() {
   elements.auditStatus.textContent = 'analyse…';
   elements.auditStatus.className = 'audit-badge';
   elements.loadoutSummary.textContent = 'Lecture des racks, des obus GoH et des positions MG 3D…';
+  elements.crewEditor.textContent = '';
+  elements.crewTotal.textContent = '';
   elements.cannonEditor.textContent = '';
   elements.mgEditor.textContent = '';
   updateControls(state.currentJob);
@@ -350,6 +421,259 @@ async function analyzeLoadout() {
     elements.auditStatus.textContent = 'erreur';
     elements.auditStatus.className = 'audit-badge blocked';
     elements.loadoutSummary.textContent = error.message;
+    toast(error.message, true);
+  }
+}
+
+function vectorSubtract(left, right) {
+  return [left[0] - right[0], left[1] - right[1], left[2] - right[2]];
+}
+
+function vectorDot(left, right) {
+  return left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
+}
+
+function vectorCross(left, right) {
+  return [
+    left[1] * right[2] - left[2] * right[1],
+    left[2] * right[0] - left[0] * right[2],
+    left[0] * right[1] - left[1] * right[0]
+  ];
+}
+
+function vectorNormalize(value) {
+  const length = Math.hypot(value[0], value[1], value[2]) || 1;
+  return [value[0] / length, value[1] / length, value[2] / length];
+}
+
+function perspectiveMatrix(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2);
+  const nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0
+  ]);
+}
+
+function lookAtMatrix(eye, target, up) {
+  const z = vectorNormalize(vectorSubtract(eye, target));
+  const x = vectorNormalize(vectorCross(up, z));
+  const y = vectorCross(z, x);
+  return new Float32Array([
+    x[0], y[0], z[0], 0,
+    x[1], y[1], z[1], 0,
+    x[2], y[2], z[2], 0,
+    -vectorDot(x, eye), -vectorDot(y, eye), -vectorDot(z, eye), 1
+  ]);
+}
+
+function compileShader(gl, type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(shader) || 'Compilation shader impossible.');
+  }
+  return shader;
+}
+
+function createPreviewProgram(gl) {
+  const vertex = compileShader(gl, gl.VERTEX_SHADER, `
+attribute vec3 aPosition;
+attribute vec3 aNormal;
+uniform mat4 uProjection;
+uniform mat4 uView;
+varying float vLight;
+void main() {
+  vec3 n = normalize(aNormal);
+  float diffuse = max(dot(n, normalize(vec3(0.35, 0.8, 0.45))), 0.0);
+  vLight = 0.28 + diffuse * 0.72;
+  gl_Position = uProjection * uView * vec4(aPosition, 1.0);
+}`);
+  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, `
+precision mediump float;
+uniform vec4 uColor;
+varying float vLight;
+void main() {
+  gl_FragColor = vec4(uColor.rgb * vLight, uColor.a);
+}`);
+  const program = gl.createProgram();
+  gl.attachShader(program, vertex);
+  gl.attachShader(program, fragment);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(program) || 'Link shader impossible.');
+  }
+  return {
+    program,
+    attributes: {
+      position: gl.getAttribLocation(program, 'aPosition'),
+      normal: gl.getAttribLocation(program, 'aNormal')
+    },
+    uniforms: {
+      projection: gl.getUniformLocation(program, 'uProjection'),
+      view: gl.getUniformLocation(program, 'uView'),
+      color: gl.getUniformLocation(program, 'uColor')
+    }
+  };
+}
+
+function previewCenter(bounds) {
+  return bounds.min.map((value, index) => (Number(value) + Number(bounds.max[index])) / 2);
+}
+
+function previewRadius(bounds) {
+  return Math.max(1, Math.hypot(
+    Number(bounds.max[0]) - Number(bounds.min[0]),
+    Number(bounds.max[1]) - Number(bounds.min[1]),
+    Number(bounds.max[2]) - Number(bounds.min[2])
+  ) / 2);
+}
+
+function createPreviewRenderer(scene) {
+  const canvas = elements.previewCanvas;
+  const gl = canvas.getContext('webgl', { antialias: true });
+  if (!gl) throw new Error('WebGL indisponible dans ce navigateur.');
+  const shader = createPreviewProgram(gl);
+  const buffers = scene.meshes.map((mesh) => {
+    const vertexData = new Float32Array(mesh.positions.length + mesh.normals.length);
+    for (let index = 0, vertex = 0; index < mesh.positions.length; index += 3, vertex += 6) {
+      vertexData[vertex] = mesh.positions[index];
+      vertexData[vertex + 1] = mesh.positions[index + 1];
+      vertexData[vertex + 2] = mesh.positions[index + 2];
+      vertexData[vertex + 3] = mesh.normals[index] || 0;
+      vertexData[vertex + 4] = mesh.normals[index + 1] || 1;
+      vertexData[vertex + 5] = mesh.normals[index + 2] || 0;
+    }
+    const vertices = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
+    gl.bufferData(gl.ARRAY_BUFFER, vertexData, gl.STATIC_DRAW);
+    const indices = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(mesh.indices), gl.STATIC_DRAW);
+    return { vertices, indices, count: mesh.indices.length, color: new Float32Array(mesh.color) };
+  });
+  const target = previewCenter(scene.bounds);
+  const radius = previewRadius(scene.bounds);
+  const view = {
+    yaw: -0.85,
+    pitch: 0.32,
+    distance: radius * 2.7,
+    target
+  };
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+  }
+
+  function draw() {
+    resize();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0.025, 0.032, 0.035, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(shader.program);
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const projection = perspectiveMatrix(Math.PI / 4, aspect, 0.1, Math.max(2000, view.distance * 8));
+    const cp = Math.cos(view.pitch);
+    const eye = [
+      view.target[0] + view.distance * cp * Math.sin(view.yaw),
+      view.target[1] + view.distance * Math.sin(view.pitch),
+      view.target[2] + view.distance * cp * Math.cos(view.yaw)
+    ];
+    const camera = lookAtMatrix(eye, view.target, [0, 1, 0]);
+    gl.uniformMatrix4fv(shader.uniforms.projection, false, projection);
+    gl.uniformMatrix4fv(shader.uniforms.view, false, camera);
+    for (const buffer of buffers) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer.vertices);
+      gl.enableVertexAttribArray(shader.attributes.position);
+      gl.vertexAttribPointer(shader.attributes.position, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(shader.attributes.normal);
+      gl.vertexAttribPointer(shader.attributes.normal, 3, gl.FLOAT, false, 24, 12);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer.indices);
+      gl.uniform4fv(shader.uniforms.color, buffer.color);
+      gl.drawElements(gl.TRIANGLES, buffer.count, gl.UNSIGNED_SHORT, 0);
+    }
+  }
+
+  function onPointerDown(event) {
+    dragging = true;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    canvas.classList.add('dragging');
+    canvas.setPointerCapture(event.pointerId);
+  }
+  function onPointerMove(event) {
+    if (!dragging) return;
+    const dx = event.clientX - lastX;
+    const dy = event.clientY - lastY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    view.yaw += dx * 0.008;
+    view.pitch = Math.max(-1.35, Math.min(1.35, view.pitch + dy * 0.006));
+    draw();
+  }
+  function onPointerUp(event) {
+    dragging = false;
+    canvas.classList.remove('dragging');
+    try { canvas.releasePointerCapture(event.pointerId); } catch (_error) {}
+  }
+  function onWheel(event) {
+    event.preventDefault();
+    view.distance = Math.max(radius * 0.25, Math.min(radius * 10, view.distance * Math.exp(event.deltaY * 0.001)));
+    draw();
+  }
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('resize', draw);
+  draw();
+  return {
+    draw,
+    dispose() {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('wheel', onWheel);
+      window.removeEventListener('resize', draw);
+      for (const buffer of buffers) {
+        gl.deleteBuffer(buffer.vertices);
+        gl.deleteBuffer(buffer.indices);
+      }
+    }
+  };
+}
+
+async function loadPreview() {
+  if (!state.output) return;
+  elements.previewPanel.classList.remove('hidden');
+  elements.previewStatus.textContent = 'Chargement...';
+  elements.previewMeta.textContent = 'Lecture des meshes GoH generes dans le dossier de staging.';
+  try {
+    const scene = await api(`/api/preview?output=${encodeURIComponent(state.output)}`);
+    if (state.previewRenderer) state.previewRenderer.dispose();
+    state.preview = scene;
+    state.previewRenderer = createPreviewRenderer(scene);
+    elements.previewStatus.textContent = `${scene.meshCount} mesh(es), ${scene.triangleCount} triangles`;
+    elements.previewMeta.textContent = `${scene.vehicleName} - preview depuis ${scene.entityId || 'entite visuelle'}${scene.limited ? ' - limite triangle atteinte' : ''}. Molette = zoom, clic gauche = rotation.`;
+  } catch (error) {
+    elements.previewStatus.textContent = 'Preview indisponible';
+    elements.previewMeta.textContent = error.message;
     toast(error.message, true);
   }
 }
@@ -399,7 +723,10 @@ async function pollJob(id) {
     }
     stopPolling();
     if (job.status === 'completed') {
-      if (job.kind === 'convert') state.conversionReady = true;
+      if (job.kind === 'convert') {
+        state.conversionReady = true;
+        loadPreview();
+      }
       if (job.kind === 'install' || job.kind === 'restore-mod') state.managementReady = true;
       if (job.kind === 'uninstall-mod') state.managementReady = true;
       updateControls(job);
@@ -448,6 +775,12 @@ elements.convertButton.addEventListener('click', () => {
   state.output = null;
   state.conversionReady = false;
   state.managementReady = false;
+  state.preview = null;
+  if (state.previewRenderer) {
+    state.previewRenderer.dispose();
+    state.previewRenderer = null;
+  }
+  elements.previewPanel.classList.add('hidden');
   state.modName = makeModName(elements.modName.value);
   startJob('/api/jobs/convert', {
     source: elements.vehicleSelect.value,
@@ -466,6 +799,7 @@ elements.cancelButton.addEventListener('click', async () => {
   try { renderJob(await api(`/api/jobs/${state.currentJob.id}/cancel`, { method: 'POST', body: '{}' })); }
   catch (error) { toast(error.message, true); }
 });
+elements.previewButton.addEventListener('click', loadPreview);
 elements.installButton.addEventListener('click', () => startJob('/api/jobs/install', { output: state.output, goh: elements.gohPath.value }));
 elements.uninstallButton.addEventListener('click', () => startJob('/api/jobs/uninstall', { modName: state.modName, goh: elements.gohPath.value }));
 elements.restoreButton.addEventListener('click', () => startJob('/api/jobs/restore', { modName: state.modName, goh: elements.gohPath.value }));

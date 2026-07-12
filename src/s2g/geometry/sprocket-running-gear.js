@@ -510,7 +510,10 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     wheelInstances || automaticWheelInstances(ir)
   );
   const beltHalfWidthM = Number(ir.mobility.trackBelts[0].widthM) / 2;
-  const visualOutwardClearanceM = 0.055;
+  const torsionBarRoadwheel = (ir.mobility.runningGear.roadwheels || []).some((wheel) =>
+    String(wheel && wheel.suspensionKind || '').toLowerCase() === 'torsion_bar'
+  );
+  const visualOutwardClearanceM = torsionBarRoadwheel ? 0.085 : 0.055;
   const measuredHullHalfWidthM = Number.isFinite(Number(hullHalfWidthM))
     ? Number(hullHalfWidthM)
     : Number(ir.physical.dimensionsM.width) / 2;
@@ -547,7 +550,9 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     outwardShiftM,
     trackOutwardCorrectionM,
     exactSourcePlacement: Math.abs(outwardShiftM) <= 1e-6,
-    placementMethod: 'Sprocket track separation is treated as the belt inner-edge datum; wheels/suspensions keep their local offsets and receive the same datum-to-belt-centre correction',
+    placementMethod: torsionBarRoadwheel
+      ? 'Sprocket track separation is treated as the belt inner-edge datum; torsion-bar running gear receives extra outboard visual clearance to avoid wheel/chassis clipping'
+      : 'Sprocket track separation is treated as the belt inner-edge datum; wheels/suspensions keep their local offsets and receive the same datum-to-belt-centre correction',
     innerEdgeM,
     hullOverlapM,
     possibleHullIntersection: hullOverlapM > Number(clearanceM),
@@ -669,7 +674,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxisConvention,
           gemOffset
         });
-        const perModelAlignment = modelHasDriverType(model, 'torsionBar')
+        const torsionBarRoadwheelModel = wheel.kind === 'roadwheel' && wheel.suspensionKind === 'torsion_bar';
+        const perModelAlignment = modelHasDriverType(model, 'axleRod') ||
+          (torsionBarRoadwheelModel && modelHasDriverType(model, 'torsionBar'))
           ? alignAxleRodInward(transformed, side)
           : null;
         meshes.push(transformed);

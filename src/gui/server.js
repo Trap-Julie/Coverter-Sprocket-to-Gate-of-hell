@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { discoverGamePaths } = require('../s2g/path-discovery');
 const { buildLoadoutAnalysis } = require('../s2g/loadout-editor');
+const { buildPreviewScene } = require('./preview');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 const STATIC_ROOT = path.resolve(__dirname, 'web');
@@ -336,6 +337,13 @@ function createRequestHandler(options = {}) {
       }
       if (request.method === 'GET' && url.pathname === '/api/vehicles') {
         return sendJson(response, 200, { vehicles: listBlueprints(url.searchParams.get('factions')) });
+      }
+      if (request.method === 'GET' && url.pathname === '/api/preview') {
+        const output = requireDirectory(url.searchParams.get('output'), 'Mod converti');
+        if (!isPathInside(DEFAULT_OUTPUT_ROOT, output)) {
+          throw Object.assign(new Error('La preview doit provenir du dossier de staging géré.'), { code: 'UNMANAGED_MOD' });
+        }
+        return sendJson(response, 200, buildPreviewScene(output));
       }
       if (request.method === 'POST' && url.pathname === '/api/loadout/analyze') {
         const body = await parseJsonBody(request);

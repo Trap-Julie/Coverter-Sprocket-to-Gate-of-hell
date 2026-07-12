@@ -15,7 +15,8 @@ const {
 const {
   resolvePlayableGuns,
   sprocketMainAmmunitionProfile,
-  shareEmptyCannonAmmunition
+  shareEmptyCannonAmmunition,
+  sprocketCrewProfile
 } = require('./goh/playable-vehicle');
 
 const MACHINE_GUN_LABELS = Object.freeze({
@@ -117,6 +118,27 @@ function customShellDefaults(referenceIndex, match, ammunitionTypes, caliberMm) 
   });
 }
 
+function crewVisibilityRows(ir) {
+  const profile = sprocketCrewProfile(ir);
+  const byObjectVuid = new Map(profile.assignments.map((assignment) => [Number(assignment.objectVuid), assignment]));
+  return (ir.crew && ir.crew.seats || [])
+    .filter((seat) => seat.occupied)
+    .map((seat) => {
+      const assignment = byObjectVuid.get(Number(seat.objectVuid)) || {};
+      const position = seat.worldPositionM || seat.transform && seat.transform.positionM || [0, 0, 0];
+      return {
+        objectVuid: seat.objectVuid,
+        sourceRole: seat.role,
+        roleSource: seat.roleSource,
+        gohPlace: assignment.gohPlace || null,
+        inTurret: Boolean(seat.inTurret),
+        positionM: position.map((value) => Number(value) || 0),
+        defaultVisible: false
+      };
+    })
+    .sort((left, right) => Number(left.objectVuid) - Number(right.objectVuid));
+}
+
 function buildLoadoutAnalysis(source, options = {}) {
   const absoluteSource = path.resolve(source);
   const ir = analyzeBlueprint(absoluteSource);
@@ -139,6 +161,7 @@ function buildLoadoutAnalysis(source, options = {}) {
       rackCapacity: ir.ammunition.totalRoundCapacity
     },
     audit: auditVehicle(absoluteSource, reference.index),
+    crew: crewVisibilityRows(ir),
     cannons: ir.weapons.map((weapon, index) => {
       const matches = matchReport.weapons[index] && matchReport.weapons[index].matches || [];
       const ammunitionTypes = ammunitionRows(ammunition[index]);
@@ -175,5 +198,6 @@ module.exports = {
   machineGunPositions,
   ammunitionRows,
   customShellDefaults,
+  crewVisibilityRows,
   buildLoadoutAnalysis
 };

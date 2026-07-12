@@ -138,7 +138,7 @@ function roadwheelLongitudinalAxleStepM(definition) {
   const mountAssemblyLengthM = Math.max(0, Number(definition && definition.mountAssemblyLengthM) || 0);
   const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
   const spacingMode = Number(definition && definition.array && definition.array.spacingMode);
-  if (suspensionKind === 'generic' && [0, 1, 2].includes(spacingMode) && spacingM > 0) {
+  if (suspensionKind === 'torsion_bar' && [0, 1, 2].includes(spacingMode) && spacingM > 0) {
     return spacingM;
   }
   if (mountScale > 0 && mountAssemblyLengthM > 0) {

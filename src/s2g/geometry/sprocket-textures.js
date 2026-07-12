@@ -227,6 +227,9 @@ function decalMesh(ir, decal, rig, gemScale, material, atlas = null) {
 
 function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const appearance = ir.appearance || { paintJobs: [], decals: [] };
+  const sourceDecals = Array.isArray(appearance.decals) ? appearance.decals : [];
+  const exportRuntimeDecals = options.includeDecals === true;
+  const runtimeDecals = exportRuntimeDecals ? sourceDecals : [];
   const editableDirectory = path.join(entityDirectory, 'textures', 'editable');
   const runtimeDirectory = path.join(entityDirectory, 'textures', 'runtime');
   fs.mkdirSync(editableDirectory, { recursive: true });
@@ -239,7 +242,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     : null;
   const paintSource = paintResolution && paintResolution.source;
   const assetsByImage = new Map();
-  for (const decal of appearance.decals) {
+  for (const decal of runtimeDecals) {
     const source = resolveUserTexture(ir.source.path, decal.imageUrl);
     if (!source || path.extname(source).toLowerCase() !== '.png') {
       unresolved.push(decal.imageUrl);
@@ -323,6 +326,15 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       source: asset.source,
       rect: asset.rect
     })),
+    decals: {
+      runtimeExportEnabled: exportRuntimeDecals,
+      sourceCount: sourceDecals.length,
+      exportedCount: 0,
+      skippedCount: exportRuntimeDecals ? 0 : sourceDecals.length,
+      skippedReason: exportRuntimeDecals
+        ? null
+        : 'disabled by default: projected Sprocket decal volumes can crash GEM/GoH on some vehicles'
+    },
     runtimeUvMode: 'source Sprocket UVs preserved for hull, turret, gun and accessories; atlas is used for decals/editing sidecar',
     editing: 'Edit one logical zone in s2g_vehicle_atlas.png, then rebuild the runtime TGA without changing UVs.'
   };
@@ -359,7 +371,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   }
 
   const instances = [];
-  for (const [index, decal] of appearance.decals.entries()) {
+  for (const [index, decal] of runtimeDecals.entries()) {
     const source = resolveUserTexture(ir.source.path, decal.imageUrl);
     if (!source || path.extname(source).toLowerCase() !== '.png') continue;
     const asset = assetsByImage.get(path.resolve(source).toLowerCase());
@@ -382,6 +394,16 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       runtimeTexture: `textures/runtime/${atlasRuntimeName}`
     });
   }
+  atlasMetadata.decals.exportedCount = instances.length;
+  atlasMetadata.decals.skippedCount = Math.max(0, sourceDecals.length - instances.length);
+  if (exportRuntimeDecals && atlasMetadata.decals.skippedCount > 0) {
+    atlasMetadata.decals.skippedReason = 'source decal texture unresolved or unsupported';
+  }
+  fs.writeFileSync(
+    path.join(editableDirectory, parametersName),
+    `${JSON.stringify(atlasMetadata, null, 2)}\n`,
+    'utf8'
+  );
   return {
     references,
     vehicleDiffuse,
@@ -402,6 +424,10 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     atlas: atlasMetadata,
     uniqueEmblemCount: assetsByImage.size,
     decalCount: instances.length,
+    sourceDecalCount: sourceDecals.length,
+    skippedDecalCount: atlasMetadata.decals.skippedCount,
+    decalsEnabled: exportRuntimeDecals,
+    decalRuntimeMode: exportRuntimeDecals ? 'runtime_ply_enabled' : 'runtime_ply_disabled_safe_mode',
     unresolved: [...new Set(unresolved.filter(Boolean))],
     instances
   };

@@ -40,6 +40,7 @@ const {
   conversionRequest,
   safeTokenMatch
 } = require('../src/gui/server');
+const { buildPreviewScene } = require('../src/gui/preview');
 const {
   eulerDegreesToQuaternion,
   eulerDegreesToUnityQuaternion,
@@ -70,6 +71,7 @@ const {
   generateVehicleVisual,
   validateVehicleVisual,
   visualModel,
+  crewSeatBoneFragment,
   damageEffectsFragment,
   cannonMuzzleBoneFragment,
   weaponAnimationFragment,
@@ -170,6 +172,7 @@ const {
   sprocketMobilityProfile,
   crewTemplateForRoles,
   sprocketCrewProfile,
+  nativeCrewPlacementProfile,
   sprocketSecondaryWeaponProfile,
   sprocketSmokeLauncherProfile,
   smokeScreenDefinition,
@@ -325,6 +328,28 @@ test('GUI builds a shell-free conversion command with managed output and cancell
   assert.strictEqual(safeTokenMatch('launcher-secret', 'launcher-secret'), true);
   assert.strictEqual(safeTokenMatch('launcher-secret', 'wrong-secret'), false);
   assert.strictEqual(safeTokenMatch('', ''), false);
+});
+
+test('GUI builds a WebGL preview scene from staged GoH EPLY meshes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-preview-'));
+  const entityDirectory = path.join(root, 'resource', 'entity', '-vehicle', 's2g', 'development', 's2g_preview_vehicle');
+  fs.mkdirSync(entityDirectory, { recursive: true });
+  fs.writeFileSync(path.join(root, 's2g-vehicle-visual.json'), JSON.stringify({
+    entityId: 's2g_preview_vehicle',
+    geometry: { vertexCount: 8, triangleCount: 12 }
+  }), 'utf8');
+  fs.writeFileSync(path.join(entityDirectory, 'body.ply'), encodeEply(cubeMesh(1, 's2g_vehicle.mtl', [0, 0, 1])));
+  fs.writeFileSync(path.join(entityDirectory, 's2g_vehicle.mtl'), `{material simple
+  {diffuse "$/_vehicle/m24_chaffee"}
+  {color "128 64 32 255"}
+}
+`, 'utf8');
+  const preview = buildPreviewScene(root);
+  assert.strictEqual(preview.entityId, 's2g_preview_vehicle');
+  assert.strictEqual(preview.meshCount, 1);
+  assert.strictEqual(preview.triangleCount, 12);
+  assert.deepStrictEqual(preview.meshes[0].color, [0.502, 0.251, 0.125, 1]);
+  assert.strictEqual(preview.meshes[0].positions.length, 72);
 });
 
 test('extracts normalized vehicle data', () => {
@@ -775,6 +800,24 @@ test('validates and patches local custom GoH cannon ammunition definitions', () 
   assert.ok(gun.includes('apc(700)'));
   assert.ok(gun.includes('shell(apc) damage(125) velocity(700) filler(0.04)'));
   assert.ok(gun.includes('a(65) b(60) c(50) d(40) e(30)'));
+  const multiGun = patchGunDefinition(`{from "pattern gun"
+  {filling "bullet_old"}
+  ("velocity m/s" apc(660) he(590))
+  ("armor health custom" shell(apc) damage(125) velocity(660) filler(0))
+  ("armor health custom" shell(he) damage(90) velocity(590) filler(0.2))
+  ("penetration_medium" shell(apc) range(170) a(53) b(40) c(28) d(21) e(17))
+}
+`, 's2g_fixture_gun_multi', [custom, {
+    ...custom,
+    type: 'he',
+    velocityMps: 510,
+    massKg: 3.5,
+    fillerKg: 0.6,
+    penetrationMm: [0, 0, 0, 0, 0]
+  }]);
+  assert.ok(multiGun.includes('apc(700)'));
+  assert.ok(multiGun.includes('he(510)'));
+  assert.ok(multiGun.includes('shell(he) damage(90) velocity(510) filler(0.6)'));
   const shell = patchShellDefinition(`{from "pattern apc"
   {mass 3.06}
   ("ap_blast" args 0.4)
@@ -870,6 +913,88 @@ test('maps inferred Sprocket roles onto native GoH crew templates and places', (
   assert.deepStrictEqual(profile.assignments.map((assignment) => assignment.gohPlace), [
     'driver', 'gunner', 'charger', 'commander', 'gunner3'
   ]);
+});
+
+test('binds native GoH crew entities to generated Sprocket seat bones', () => {
+  const ir = analyzeBlueprint(fixture);
+  ir.crew.seats = [
+    {
+      objectVuid: 1,
+      occupied: true,
+      role: 'driver',
+      roleSource: 'test',
+      operatedComponents: [],
+      inTurret: false,
+      transform: { positionM: [0.1, 0.2, 0.3] },
+      worldPositionM: [0.1, 0.2, 0.3]
+    },
+    {
+      objectVuid: 2,
+      occupied: true,
+      role: 'gunner',
+      roleSource: 'test',
+      operatedComponents: ['cannon'],
+      inTurret: true,
+      transform: { positionM: [0.2, 0.3, 1.2] },
+      worldPositionM: [0.2, 0.3, 1.2]
+    },
+    {
+      objectVuid: 3,
+      occupied: true,
+      role: 'loader',
+      roleSource: 'test',
+      operatedComponents: ['breech'],
+      inTurret: false,
+      transform: { positionM: [0.8, 0.1, -0.5] },
+      worldPositionM: [0.8, 0.1, -0.5]
+    }
+  ];
+  ir.crew.occupiedSeatCount = 3;
+  const crew = sprocketCrewProfile(ir);
+  const visual = {
+    crewSeatBones: crewSeatBoneFragment(
+      ir,
+      { statistics: { scale: 20 } },
+      { turretPivotGem: [0, 0, 20] },
+      null,
+      1
+    )
+  };
+  const placement = nativeCrewPlacementProfile(crew, visual);
+  assert.strictEqual(placement.enabled, true);
+  assert.deepStrictEqual(placement.placements.map((entry) => [entry.place, entry.bone]), [
+    ['driver', 'driver'],
+    ['gunner', 'gunner'],
+    ['charger', 'charger']
+  ]);
+  assert.strictEqual(placement.fileName, null);
+  assert.strictEqual(placement.delivery, 'inline_def_after_tank_ext');
+  assert.deepStrictEqual(placement.hiddenPlaces, ['driver']);
+  assert.deepStrictEqual(placement.visiblePlaces, ['gunner', 'charger']);
+  assert.ok(visual.crewSeatBones.bodyFragment.includes('{bone "driver"'));
+  assert.ok(visual.crewSeatBones.bodyFragment.includes('{Position 6 -2 4}'));
+  assert.ok(visual.crewSeatBones.bodyFragment.includes('{bone "charger"'));
+  assert.ok(visual.crewSeatBones.bodyFragment.includes('{Position -10 -9 2}'));
+  assert.ok(visual.crewSeatBones.turretFragment('turret').includes('{bone "gunner"'));
+  assert.ok(placement.text.includes('("s2g_crew_human_hidden" place(driver) visor(driver))'));
+  assert.ok(!placement.text.includes('("crew_human_visible_anm" place(driver)'));
+  assert.ok(placement.text.includes('("crew_human_visible_anm" place(gunner)'));
+  assert.ok(placement.text.includes('("crew_human_visible_anm" place(charger)'));
+  assert.ok(placement.text.includes('crew_human_visible_anm is defined by /properties/tank.ext'));
+  assert.ok(!placement.text.includes('{bone'));
+  assert.ok(!placement.text.includes('crew_2_human'));
+  const userConfigured = nativeCrewPlacementProfile(crew, visual, {
+    crewVisibility: [
+      { objectVuid: 1, visible: false },
+      { objectVuid: 2, visible: true },
+      { objectVuid: 3, visible: false }
+    ]
+  });
+  assert.strictEqual(userConfigured.visibilityMode, 'user_configured_per_seat');
+  assert.deepStrictEqual(userConfigured.hiddenPlaces, ['driver', 'charger']);
+  assert.deepStrictEqual(userConfigured.visiblePlaces, ['gunner']);
+  assert.ok(userConfigured.text.includes('("s2g_crew_human_hidden" place(charger) visor(main))'));
+  assert.ok(!userConfigured.text.includes('("crew_human_visible_anm" place(charger)'));
 });
 
 test('recognizes Sprocket hull, turret and roof machine-gun parts', () => {
@@ -1493,10 +1618,10 @@ test('does not apply VVSS wheel-array placement to generic suspensions', () => {
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.14, -0.546667, 1.046667, 2.64]);
 });
 
-test('uses authored grouped wheel-array span for generic torsion-bar roadwheels', () => {
+test('uses compact grouped wheel-array spacing for torsion-bar roadwheels', () => {
   const positions = expandedArrayPositions({
     kind: 'roadwheel',
-    suspensionKind: 'generic',
+    suspensionKind: 'torsion_bar',
     diameterM: 0.38,
     transform: { positionM: [0, 0.025, -1.33100009] },
     array: {
@@ -1504,6 +1629,7 @@ test('uses authored grouped wheel-array span for generic torsion-bar roadwheels'
       count: 4,
       syncLengthEnabled: true,
       perGroup: 2,
+      groupingOffset: 1,
       spacingM: 0.135,
       groupSpacingM: 0.25,
       xOriginM: -1.288,
@@ -1511,7 +1637,7 @@ test('uses authored grouped wheel-array span for generic torsion-bar roadwheels'
       lengthM: 2.577
     }
   }, 2.577);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.331, -0.472, 0.387, 1.246]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.6875, -0.1675, 0.3525, 0.8725]);
 });
 
 test('places compact HVSS wheel-array groups inside the authored track span', () => {
@@ -1574,7 +1700,7 @@ test('keeps HVSS paired wheels away from sprocket and idler extremes', () => {
   );
 });
 
-test('uses Sprocket grouped spacing inside generic torsion-bar wheel arrays', () => {
+test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
   const wheels = automaticWheelInstances({
     mobility: {
       tracks: [{ contactLengthM: 2.577, rollersEnabled: false }],
@@ -1588,7 +1714,7 @@ test('uses Sprocket grouped spacing inside generic torsion-bar wheel arrays', ()
         rollers: [],
         roadwheels: [{
           kind: 'roadwheel',
-          suspensionKind: 'generic',
+          suspensionKind: 'torsion_bar',
           transform: { positionM: [0, 0.025, -1.33100009] },
           diameterM: 0.38,
           widthM: 0.09,
@@ -1599,6 +1725,7 @@ test('uses Sprocket grouped spacing inside generic torsion-bar wheel arrays', ()
             spacingMode: 2,
             count: 4,
             perGroup: 2,
+            groupingOffset: 1,
             spacingM: 0.135,
             groupSpacingM: 0.25,
             xOriginM: -1.288,
@@ -1611,7 +1738,7 @@ test('uses Sprocket grouped spacing inside generic torsion-bar wheel arrays', ()
   }).filter((wheel) => wheel.side === 'left');
   assert.deepStrictEqual(
     [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))],
-    [-1.3985, -1.2635, -0.5395, -0.4045, 0.3195, 0.4545, 1.1785, 1.3135]
+    [-0.755, -0.62, -0.235, -0.1, 0.285, 0.42, 0.805, 0.94]
   );
 });
 
@@ -2092,6 +2219,11 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.243) < 1e-9);
   assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.055) < 1e-9);
   assert.strictEqual(lateral.exactSourcePlacement, false);
+  const torsionIr = JSON.parse(JSON.stringify(ir));
+  torsionIr.mobility.runningGear.roadwheels[0].suspensionKind = 'torsion_bar';
+  const torsionLateral = resolveLateralPlacement(torsionIr, 0.831, 0.02);
+  assert.ok(Math.abs(torsionLateral.visualOutwardClearanceM - 0.085) < 1e-9);
+  assert.ok(Math.abs(torsionLateral.outwardShiftM - 0.273) < 1e-9);
   const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
   assert.ok(Math.abs(wideHull.trackCenterM - 0.974) < 1e-9);
   assert.ok(Math.abs(wideHull.outwardShiftM - 0.243) < 1e-9);
@@ -2673,6 +2805,11 @@ test('generates a statically valid native playable bridge', () => {
   for (const variant of validated.paths.destroyedVariants) {
     assert.ok(fs.existsSync(variant.defPath));
     assert.ok(fs.readFileSync(variant.defPath, 'utf8').includes(`../../${validated.paths.entityId}/fixture_native_visual.mdl`));
+  }
+  const localization = fs.readFileSync(validated.paths.localizationPath, 'utf8');
+  assert.ok(localization.includes(`msgctxt "desc/entity/${validated.manifest.entityId}"`));
+  for (const variant of validated.manifest.destroyedVariants) {
+    assert.ok(localization.includes(`msgctxt "desc/entity/${variant.entityId}"`));
   }
   const destroyed = validated.paths.destroyedVariants.find((variant) => variant.suffix === 'xx');
   assert.ok(fs.readFileSync(destroyed.defPath, 'utf8').includes('/properties/vehicle_xx.ext'));

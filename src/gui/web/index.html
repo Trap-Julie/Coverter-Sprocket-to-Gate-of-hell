@@ -56,6 +56,7 @@
         <div class="actions">
           <button id="convertButton" class="button primary" type="button">Convertir le véhicule</button>
           <button id="cancelButton" class="button danger" type="button" disabled>Annuler</button>
+          <button id="previewButton" class="button ghost" type="button" disabled>Apercu 3D</button>
           <button id="installButton" class="button accent" type="button" disabled>Installer dans GoH</button>
         </div>
       </section>
@@ -67,6 +68,11 @@
         </div>
         <p id="loadoutSummary" class="loadout-summary">Analyse du blueprint et des références Gates of Hell.</p>
         <div class="editor-group">
+          <div class="editor-title"><h3>Equipage visible</h3><span id="crewTotal" class="subtle"></span></div>
+          <p class="editor-help">Coche seulement les membres visibles depuis l exterieur. Ceux non coches restent utilisables dans le vehicule, mais ne sont pas exposes aux tirs legers.</p>
+          <div id="crewEditor" class="editor-grid"></div>
+        </div>
+        <div class="editor-group">
           <div class="editor-title"><h3>Canons et obus</h3><span id="ammoTotal" class="subtle"></span></div>
           <div id="cannonEditor" class="editor-grid"></div>
         </div>
@@ -77,9 +83,18 @@
         </div>
       </section>
 
+      <section id="previewPanel" class="panel preview-panel hidden">
+        <div class="section-heading compact">
+          <div><span class="step">04</span><h2>Apercu 3D avant installation</h2></div>
+          <span id="previewStatus" class="subtle">Aucune conversion chargee</span>
+        </div>
+        <canvas id="previewCanvas" width="1060" height="560" aria-label="Apercu 3D du vehicule converti"></canvas>
+        <p id="previewMeta" class="editor-help">Convertis le vehicule pour afficher le mesh GoH genere avant installation.</p>
+      </section>
+
       <section class="panel progress-panel">
         <div class="section-heading compact">
-          <div><span class="step">04</span><h2>Progression</h2></div>
+          <div><span class="step">05</span><h2>Progression</h2></div>
           <strong id="progressPercent">0 %</strong>
         </div>
         <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
@@ -91,7 +106,7 @@
 
       <section class="panel tools-panel">
         <div class="section-heading compact">
-          <div><span class="step">05</span><h2>Gestion</h2></div>
+          <div><span class="step">06</span><h2>Gestion</h2></div>
         </div>
         <div class="actions">
           <button id="uninstallButton" class="button ghost" type="button" disabled>Désinstaller</button>
@@ -102,7 +117,7 @@
 
       <section class="panel log-panel">
         <div class="section-heading compact">
-          <div><span class="step">06</span><h2>Journal</h2></div>
+          <div><span class="step">07</span><h2>Journal</h2></div>
           <button id="clearLog" class="text-button" type="button">Effacer l’affichage</button>
         </div>
         <div id="log" class="log" role="log" aria-live="polite"><p class="muted">Aucune opération en cours.</p></div>

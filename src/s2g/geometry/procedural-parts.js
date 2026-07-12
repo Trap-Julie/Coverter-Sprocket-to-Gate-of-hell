@@ -350,23 +350,40 @@ function authoredArrayEnd(entry, fallbackEnd) {
   return origin + offset + length;
 }
 
-function genericRoadwheelGroupPositions(entry, count, start, end) {
+function torsionBarRoadwheelGroupPositions(entry, count, start, end) {
   const array = entry && entry.array || {};
   const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
   const spacingMode = Number(array.spacingMode);
   if (
     entry.kind !== 'roadwheel' ||
-    suspensionKind !== 'generic' ||
+    suspensionKind !== 'torsion_bar' ||
     ![0, 1, 2].includes(spacingMode) ||
     count <= 1 ||
     !Number.isFinite(Number(array.xOriginM)) ||
     !Number.isFinite(Number(array.lengthM))
   ) return null;
 
-  // Torsion-bar/generic arrays are authored directly by the Sprocket wheel
-  // array: xOrigin + Forward gives the leading position and Length gives the
-  // active span. Stretching those groups with the legacy symmetric fallback
-  // cancels Forward and pushes grouped arrays into the sprocket/idler.
+  if (spacingMode === 2) {
+    const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+    const spacingM = Math.max(0, Number(array.spacingM) || 0);
+    const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
+    const groupStepM = perGroup * spacingM + groupSpacingM;
+    if (perGroup > 1 && groupStepM > 0) {
+      const direction = Math.sign(end - start) || 1;
+      const arrayCenter = (start + end) / 2;
+      const groupingOffset = Number(array.groupingOffset);
+      const offsetM = Number.isFinite(groupingOffset) ? groupingOffset * spacingM : 0;
+      const firstGroupCenter = arrayCenter + direction * offsetM -
+        direction * ((count - 1) * groupStepM / 2);
+      return Array.from({ length: count }, (_unused, group) =>
+        firstGroupCenter + direction * group * groupStepM
+      );
+    }
+  }
+
+  // Non-VVSS torsion-bar arrays are authored directly by the Sprocket wheel
+  // array. For Uniform/Interleaved, keep the active span instead of applying
+  // VVSS/HVSS compact-bogie assumptions.
   const groupStep = (end - start) / (count - 1);
   return Array.from({ length: count }, (_unused, group) => start + group * groupStep);
 }
@@ -384,8 +401,8 @@ function expandedArrayPositions(entry, contactLengthM) {
   if (centeredHvssRoadwheelGroups) return centeredHvssRoadwheelGroups;
   const uniformRoadwheelGroups = uniformRoadwheelGroupPositions(entry, count, start, legacyEnd);
   if (uniformRoadwheelGroups) return uniformRoadwheelGroups;
-  const genericRoadwheelGroups = genericRoadwheelGroupPositions(entry, count, start, authoredArrayEnd(entry, legacyEnd));
-  if (genericRoadwheelGroups) return genericRoadwheelGroups;
+  const torsionBarRoadwheelGroups = torsionBarRoadwheelGroupPositions(entry, count, start, authoredArrayEnd(entry, legacyEnd));
+  if (torsionBarRoadwheelGroups) return torsionBarRoadwheelGroups;
   const groupStep = count > 1 ? (legacyEnd - start) / (count - 1) : 0;
   const positions = [];
   for (let group = 0; group < count; group += 1) {
