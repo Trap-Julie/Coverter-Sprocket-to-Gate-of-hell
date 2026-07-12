@@ -344,12 +344,25 @@ test('GUI builds a WebGL preview scene from staged GoH EPLY meshes', () => {
   {color "128 64 32 255"}
 }
 `, 'utf8');
+  fs.writeFileSync(path.join(entityDirectory, 's2g_preview_vehicle.mdl'), `{skeleton
+  {bone "basis"
+    {bone "turret"
+      {Position 0 2 3}
+      {VolumeView "body.ply"}
+    }
+  }
+}
+`, 'utf8');
   const preview = buildPreviewScene(root);
   assert.strictEqual(preview.entityId, 's2g_preview_vehicle');
   assert.strictEqual(preview.meshCount, 1);
+  assert.strictEqual(preview.instanceCount, 1);
+  assert.strictEqual(preview.transformSource, 'mdl_bone_volumeview_instances');
   assert.strictEqual(preview.triangleCount, 12);
   assert.deepStrictEqual(preview.meshes[0].color, [0.502, 0.251, 0.125, 1]);
+  assert.strictEqual(preview.meshes[0].bone, 'turret');
   assert.strictEqual(preview.meshes[0].positions.length, 72);
+  assert.deepStrictEqual(preview.bounds, { min: [-1, 3, -3], max: [1, 5, -1] });
 });
 
 test('extracts normalized vehicle data', () => {
@@ -2268,6 +2281,57 @@ test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
   assert.ok(Math.abs(roadwheelLateralAxleStepM(runningGear.roadwheels[0]) - 0.15) < 1e-9);
   const visualGapM = longitudinal[1] - longitudinal[0] - runningGear.roadwheels[0].diameterM;
   assert.ok(Math.abs(visualGapM - runningGear.roadwheels[0].array.spacingM) < 1e-9);
+});
+
+test('insets generic paired roadwheel groups inside the authored Sprocket array span', () => {
+  const roadwheel = {
+    kind: 'roadwheel',
+    objectVuid: 36,
+    suspensionKind: 'generic',
+    mountPartGuid: 'a5d242f0-ab76-4f51-b8c0-5ffd795c9130',
+    mountScale: 0.6,
+    mountAssemblyLengthM: 1.18,
+    mountRearFacing: true,
+    transform: { positionM: [0, -0.0530000031, -1.544] },
+    diameterM: 0.192,
+    widthM: 0.06,
+    perAxle: 1,
+    array: {
+      spacingMode: 0,
+      count: 3,
+      syncLengthEnabled: true,
+      perGroup: 2,
+      spacingM: 0.135,
+      groupSpacingM: 0.25,
+      lengthM: 3.13,
+      xOriginM: -1.565,
+      xOffsetM: 0.021,
+      yOffsetM: -0.053
+    }
+  };
+  const groupCenters = expandedArrayPositions(roadwheel, 3.13);
+  assert.deepStrictEqual(groupCenters.map((value) => Number(value.toFixed(6))), [-1.19, 0.021, 1.232]);
+
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3.13, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.569, 0, 0] } },
+          { transform: { positionM: [0.569, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [roadwheel]
+      }
+    }
+  });
+  const leftRoadwheels = wheels
+    .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
+    .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6)))
+    .sort((left, right) => left - right);
+  assert.deepStrictEqual(leftRoadwheels, [-1.544, -0.836, -0.333, 0.375, 0.878, 1.586]);
 });
 
 test('centres Sprocket track link meshes on the belt centreline', () => {

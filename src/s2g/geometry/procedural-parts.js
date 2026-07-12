@@ -350,6 +350,44 @@ function authoredArrayEnd(entry, fallbackEnd) {
   return origin + offset + length;
 }
 
+function genericPairedRoadwheelGroupPositions(entry, count, start, end) {
+  const array = entry && entry.array || {};
+  const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  const origin = Number(array.xOriginM);
+  const length = Number(array.lengthM);
+  if (
+    entry.kind !== 'roadwheel' ||
+    suspensionKind !== 'generic' ||
+    spacingMode !== 0 ||
+    perGroup <= 1 ||
+    count <= 1 ||
+    !Number.isFinite(origin) ||
+    !Number.isFinite(length)
+  ) return null;
+
+  const mountScale = Math.max(0, Number(entry.mountScale) || 0);
+  const mountAssemblyLengthM = Math.max(0, Number(entry.mountAssemblyLengthM) || 0);
+  if (mountScale <= 0 || mountAssemblyLengthM <= 0) return null;
+  const axleStepM = mountAssemblyLengthM * mountScale;
+  if (!Number.isFinite(axleStepM) || axleStepM <= 0) return null;
+
+  // Generic paired mounts (example: 41M 44) store the array span as the
+  // envelope occupied by all roadwheel axles. The per-group wheels are later
+  // expanded around each group centre, so spreading the centres over the full
+  // span makes the first/last wheel overshoot into the sprocket/idler and
+  // changes the track shape. Inset centres by half the paired-axle step so the
+  // final wheel centres preserve the authored Sprocket span exactly.
+  const direction = Math.sign(end - start) || 1;
+  const firstGroupCenter = start + direction * (axleStepM / 2);
+  const lastGroupCenter = end - direction * (axleStepM / 2);
+  if (direction * (lastGroupCenter - firstGroupCenter) < -1e-9) return null;
+
+  const groupStep = count > 1 ? (lastGroupCenter - firstGroupCenter) / (count - 1) : 0;
+  return Array.from({ length: count }, (_unused, group) => firstGroupCenter + group * groupStep);
+}
+
 function torsionBarRoadwheelGroupPositions(entry, count, start, end) {
   const array = entry && entry.array || {};
   const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
@@ -401,6 +439,13 @@ function expandedArrayPositions(entry, contactLengthM) {
   if (centeredHvssRoadwheelGroups) return centeredHvssRoadwheelGroups;
   const uniformRoadwheelGroups = uniformRoadwheelGroupPositions(entry, count, start, legacyEnd);
   if (uniformRoadwheelGroups) return uniformRoadwheelGroups;
+  const genericPairedRoadwheelGroups = genericPairedRoadwheelGroupPositions(
+    entry,
+    count,
+    start,
+    authoredArrayEnd(entry, legacyEnd)
+  );
+  if (genericPairedRoadwheelGroups) return genericPairedRoadwheelGroups;
   const torsionBarRoadwheelGroups = torsionBarRoadwheelGroupPositions(entry, count, start, authoredArrayEnd(entry, legacyEnd));
   if (torsionBarRoadwheelGroups) return torsionBarRoadwheelGroups;
   const groupStep = count > 1 ? (legacyEnd - start) / (count - 1) : 0;

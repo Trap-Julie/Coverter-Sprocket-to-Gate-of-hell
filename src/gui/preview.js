@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { parseEply } = require('../s2g/goh/eply');
+const { parseSdl, groupName, groups, positionalValues } = require('../s2g/goh/sdl-parser');
 
 const MAX_PREVIEW_TRIANGLES = 260000;
 const MAX_PREVIEW_FILES = 320;
@@ -63,6 +64,125 @@ function collectFiles(directory, extension, limit = MAX_PREVIEW_FILES) {
   return results.sort((left, right) => path.basename(left).localeCompare(path.basename(right)));
 }
 
+function identityTransform() {
+  return { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
+}
+
+function transformPointRaw(transform, point) {
+  const m = transform.m;
+  const t = transform.t;
+  return [
+    m[0] * point[0] + m[1] * point[1] + m[2] * point[2] + t[0],
+    m[3] * point[0] + m[4] * point[1] + m[5] * point[2] + t[1],
+    m[6] * point[0] + m[7] * point[1] + m[8] * point[2] + t[2]
+  ];
+}
+
+function transformDirectionRaw(transform, direction) {
+  const m = transform.m;
+  return [
+    m[0] * direction[0] + m[1] * direction[1] + m[2] * direction[2],
+    m[3] * direction[0] + m[4] * direction[1] + m[5] * direction[2],
+    m[6] * direction[0] + m[7] * direction[1] + m[8] * direction[2]
+  ];
+}
+
+function multiplyTransform(parent, local) {
+  const a = parent.m;
+  const b = local.m;
+  return {
+    m: [
+      a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+      a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+      a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+      a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+      a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+      a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+      a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+      a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+      a[6] * b[2] + a[7] * b[5] + a[8] * b[8]
+    ],
+    t: transformPointRaw(parent, local.t)
+  };
+}
+
+function localTransformFromBone(node) {
+  const local = identityTransform();
+  for (const child of groups(node, 'brace')) {
+    const name = groupName(child);
+    const values = positionalValues(child).map(Number);
+    if (name === 'Position' && values.length >= 3) {
+      local.t = values.slice(0, 3);
+    } else if (name === 'orientation' && values.length >= 9) {
+      local.m = values.slice(0, 9);
+    } else if (name === 'matrix34' && values.length >= 12) {
+      local.m = values.slice(0, 9);
+      local.t = values.slice(9, 12);
+    }
+  }
+  return local;
+}
+
+function volumeViewName(node) {
+  const values = positionalValues(node);
+  return values.length ? String(values[0]) : null;
+}
+
+function resolveVolumePath(root, entityDirectory, fileName) {
+  const normalized = String(fileName || '').replace(/\\/g, '/');
+  if (!normalized) return null;
+  if (normalized.startsWith('/entity/')) {
+    return path.join(path.resolve(root), 'resource', ...normalized.replace(/^\/+/, '').split('/'));
+  }
+  return path.join(entityDirectory, ...normalized.split('/'));
+}
+
+function mdlPathForPreview(entityDirectory, visualManifest, playableManifest) {
+  const candidates = [
+    playableManifest && playableManifest.visual && playableManifest.visual.modelVfs,
+    visualManifest && visualManifest.entityId && `${visualManifest.entityId}.mdl`
+  ].filter(Boolean).map((name) => path.join(entityDirectory, path.basename(String(name))));
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const first = collectFiles(entityDirectory, '.mdl', 1)[0];
+  return first || null;
+}
+
+function collectVolumeInstances(root, entityDirectory, visualManifest, playableManifest) {
+  const mdlPath = mdlPathForPreview(entityDirectory, visualManifest, playableManifest);
+  if (!mdlPath || !fs.existsSync(mdlPath)) return [];
+  let tree;
+  try {
+    tree = parseSdl(fs.readFileSync(mdlPath, 'utf8'));
+  } catch (_error) {
+    return [];
+  }
+  const instances = [];
+  function visit(node, transform, boneName = 'root') {
+    for (const child of groups(node, 'brace')) {
+      const name = groupName(child);
+      if (name === 'bone') {
+        const atoms = child.children.slice(1)
+          .filter((entry) => entry.kind === 'atom' || entry.kind === 'string')
+          .map((entry) => String(entry.value));
+        const nextBoneName = atoms[atoms.length - 1] || boneName;
+        visit(child, multiplyTransform(transform, localTransformFromBone(child)), nextBoneName);
+      } else if (name === 'VolumeView') {
+        const fileName = volumeViewName(child);
+        const filePath = resolveVolumePath(root, entityDirectory, fileName);
+        if (filePath && fs.existsSync(filePath)) {
+          instances.push({ fileName, filePath, boneName, transform });
+        }
+      } else {
+        visit(child, transform, boneName);
+      }
+    }
+  }
+  visit(tree, identityTransform());
+  return instances;
+}
+
 function rounded(value) {
   return Math.round(Number(value) * 1000) / 1000;
 }
@@ -110,12 +230,13 @@ function materialColor(entityDirectory, materialName) {
   return deterministicColor(materialName);
 }
 
-function previewMeshFromEply(entityDirectory, filePath, parsed, material, triangleBudget) {
+function previewMeshFromEply(entityDirectory, instance, parsed, material, triangleBudget) {
   const positions = [];
   const normals = [];
+  const transform = instance.transform || identityTransform();
   for (const vertex of parsed.vertices) {
-    positions.push(...gemToPreview(vertex.position));
-    normals.push(...normalToPreview(vertex.normal));
+    positions.push(...gemToPreview(transformPointRaw(transform, vertex.position)));
+    normals.push(...normalToPreview(transformDirectionRaw(transform, vertex.normal)));
   }
   const first = Number(material.firstTriangle) * 3;
   const length = Number(material.triangleCount) * 3;
@@ -124,7 +245,9 @@ function previewMeshFromEply(entityDirectory, filePath, parsed, material, triang
   const triangles = Math.min(availableTriangles, triangleBudget.remaining);
   triangleBudget.remaining -= triangles;
   return {
-    name: path.basename(filePath),
+    name: `${path.basename(instance.filePath)}:${instance.boneName || 'root'}`,
+    file: path.basename(instance.filePath),
+    bone: instance.boneName || null,
     material: material.name,
     color: materialColor(entityDirectory, material.name),
     positions,
@@ -151,8 +274,15 @@ function buildPreviewScene(modRoot) {
     error.code = 'PREVIEW_ENTITY_MISSING';
     throw error;
   }
-  const files = collectFiles(entityDirectory, '.ply');
-  if (!files.length) {
+  const volumeInstances = collectVolumeInstances(root, entityDirectory, visualManifest || {}, playableManifest || {});
+  const fallbackFiles = collectFiles(entityDirectory, '.ply').map((filePath) => ({
+    fileName: path.basename(filePath),
+    filePath,
+    boneName: 'raw',
+    transform: identityTransform()
+  }));
+  const instances = volumeInstances.length ? volumeInstances : fallbackFiles;
+  if (!instances.length) {
     const error = new Error(`Aucun mesh .ply GoH trouve dans ${entityDirectory}.`);
     error.code = 'PREVIEW_MESH_MISSING';
     throw error;
@@ -161,20 +291,24 @@ function buildPreviewScene(modRoot) {
   const bounds = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   const triangleBudget = { remaining: MAX_PREVIEW_TRIANGLES };
   const skipped = [];
-  for (const filePath of files) {
+  const parsedByFile = new Map();
+  for (const instance of instances) {
     if (triangleBudget.remaining <= 0) {
-      skipped.push({ file: path.basename(filePath), reason: 'triangle_budget_reached' });
+      skipped.push({ file: path.basename(instance.filePath), reason: 'triangle_budget_reached' });
       continue;
     }
     let parsed;
     try {
-      parsed = parseEply(fs.readFileSync(filePath));
+      if (!parsedByFile.has(instance.filePath)) {
+        parsedByFile.set(instance.filePath, parseEply(fs.readFileSync(instance.filePath)));
+      }
+      parsed = parsedByFile.get(instance.filePath);
     } catch (error) {
-      skipped.push({ file: path.basename(filePath), reason: error.message });
+      skipped.push({ file: path.basename(instance.filePath), reason: error.message });
       continue;
     }
     for (const vertex of parsed.vertices) {
-      const position = gemToPreview(vertex.position);
+      const position = gemToPreview(transformPointRaw(instance.transform || identityTransform(), vertex.position));
       for (let axis = 0; axis < 3; axis += 1) {
         bounds.min[axis] = Math.min(bounds.min[axis], position[axis]);
         bounds.max[axis] = Math.max(bounds.max[axis], position[axis]);
@@ -182,7 +316,7 @@ function buildPreviewScene(modRoot) {
     }
     for (const material of parsed.materials) {
       if (triangleBudget.remaining <= 0) break;
-      const mesh = previewMeshFromEply(entityDirectory, filePath, parsed, material, triangleBudget);
+      const mesh = previewMeshFromEply(entityDirectory, instance, parsed, material, triangleBudget);
       if (mesh.indices.length) meshes.push(mesh);
     }
   }
@@ -211,6 +345,8 @@ function buildPreviewScene(modRoot) {
     maxTriangles: MAX_PREVIEW_TRIANGLES,
     triangleCount: meshes.reduce((sum, mesh) => sum + mesh.triangleCount, 0),
     meshCount: meshes.length,
+    instanceCount: instances.length,
+    transformSource: volumeInstances.length ? 'mdl_bone_volumeview_instances' : 'raw_ply_files',
     note: 'Preview WebGL construite depuis les fichiers EPLY GoH stagés. Le lighting GEM exact et les shaders TGA/DDS du jeu ne sont pas executes.'
   };
 }
@@ -219,5 +355,6 @@ module.exports = {
   buildPreviewScene,
   entityDirectoryFromVfs,
   findPreviewEntityDirectory,
-  collectFiles
+  collectFiles,
+  collectVolumeInstances
 };
