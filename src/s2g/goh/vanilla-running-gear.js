@@ -2,7 +2,10 @@
 
 const path = require('path');
 const { PakArchive } = require('./pak-reader');
-const { expandedArrayPositions } = require('../geometry/procedural-parts');
+const {
+  expandedArrayPositions,
+  compactPairedRoadwheelAxleStepM
+} = require('../geometry/procedural-parts');
 
 const AUTOMATIC_RUNNING_GEAR_PROFILES = {
   t35auto: {
@@ -141,6 +144,8 @@ function roadwheelLongitudinalAxleStepM(definition) {
   if (suspensionKind === 'torsion_bar' && [0, 1, 2].includes(spacingMode) && spacingM > 0) {
     return spacingM;
   }
+  const compactPairedStepM = compactPairedRoadwheelAxleStepM(definition);
+  if (compactPairedStepM) return compactPairedStepM;
   if (mountScale > 0 && mountAssemblyLengthM > 0) {
     return mountAssemblyLengthM * mountScale;
   }

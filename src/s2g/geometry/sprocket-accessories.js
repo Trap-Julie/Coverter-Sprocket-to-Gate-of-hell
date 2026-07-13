@@ -72,6 +72,52 @@ const SECONDARY_WEAPON_PARTS = Object.freeze({
     kind: 'besa_turret', caliberMm: 7.92, gohWeaponId: 'besa', mounting: 'turret',
     initialFilling: 'ammo mgun_ger belt mk2', beltRounds: 225,
     ammoInventoryItem: 'ammo mgun_ger belt mk2', reserveRounds: 1350
+  },
+  'catalog:mg42_tank_port': {
+    kind: 'mg42_tank_port', caliberMm: 7.92, gohWeaponId: 'mg42_tank', mounting: 'port',
+    initialFilling: 'ammo mgun_ger belt ap', beltRounds: 150,
+    ammoInventoryItem: 'ammo mgun_ger belt ap', reserveRounds: 1200
+  },
+  'catalog:dt_tank': {
+    kind: 'dt_tank', caliberMm: 7.62, gohWeaponId: 'dt', mounting: 'turret',
+    initialFilling: 'ammo mgun_rus dt', beltRounds: 63,
+    ammoInventoryItem: 'ammo mgun_rus dt', reserveRounds: 756
+  },
+  'catalog:sg43_tank': {
+    kind: 'sg43_tank', caliberMm: 7.62, gohWeaponId: 'sg43', mounting: 'turret',
+    initialFilling: 'ammo mgun_rus belt ap', beltRounds: 250,
+    ammoInventoryItem: 'ammo mgun_rus belt ap', reserveRounds: 1500
+  },
+  'catalog:vickers_tank': {
+    kind: 'vickers_tank', caliberMm: 7.7, gohWeaponId: 'vickers_tank', mounting: 'turret',
+    initialFilling: 'ammo mgun_eng belt', beltRounds: 250,
+    ammoInventoryItem: 'ammo mgun_eng belt', reserveRounds: 1500
+  },
+  'catalog:berezin_roof': {
+    kind: 'berezin_roof', caliberMm: 12.7, gohWeaponId: 'berezin', mounting: 'roof',
+    initialFilling: 'ammo hmgun_rus api', beltRounds: 100,
+    ammoInventoryItem: 'ammo hmgun_rus api', reserveRounds: 600
+  },
+  'catalog:maxim_1910_turret': {
+    kind: 'maxim_1910_turret', caliberMm: 7.62, gohWeaponId: 'maxim_1910_30', mounting: 'turret',
+    initialFilling: 'ammo mgun_rus belt ap', beltRounds: 250,
+    ammoInventoryItem: 'ammo mgun_rus belt ap', reserveRounds: 1500
+  },
+  'catalog:maxim_m09_31_turret': {
+    kind: 'maxim_m09_31_turret', caliberMm: 7.62, gohWeaponId: 'maxim_m09_31', mounting: 'turret',
+    initialFilling: 'ammo mgun_rus belt ap', beltRounds: 250,
+    ammoInventoryItem: 'ammo mgun_rus belt ap', reserveRounds: 1500
+  },
+  'catalog:maxim_m32_turret': {
+    kind: 'maxim_m32_turret', caliberMm: 7.62, gohWeaponId: 'maxim_m32', mounting: 'turret',
+    initialFilling: 'ammo mgun_rus belt ap', beltRounds: 250,
+    ammoInventoryItem: 'ammo mgun_rus belt ap', reserveRounds: 1500
+  },
+  'catalog:vehicle_flamethrower': {
+    kind: 'vehicle_flamethrower', caliberMm: 0, gohWeaponId: 'e4_5_flame_thrower',
+    gohSetCategory: 'flame', mounting: 'turret', weaponType: 'secondary_flamer',
+    initialFilling: null, beltRounds: 0,
+    ammoInventoryItem: 'ammo flame_thrower', reserveRounds: 300
   }
 });
 

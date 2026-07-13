@@ -44,7 +44,7 @@ function printUsage() {
     '  node src/s2g/cli.js detect-paths [--output <config.json>]',
     '  node src/s2g/cli.js clear-cache [--output <cache-directory>] [--dry-run]',
     '  node src/s2g/cli.js plan-rigs <vehicle.blueprint> [--output <directory>] [--scale <factor>]',
-    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--vehicle-type <type>] [--vehicle-folder <folder>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
+    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--merge-local-mod] [--scale <factor> | --hull-height <metres>] [--vehicle-type <type>] [--vehicle-folder <folder>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
     '  node src/s2g/cli.js refresh-installed-visuals --sprocket <sprocket-install> --goh <goh-install> --output <staging-directory> [--mod-name <installed-mod>]... [--dry-run]',
     '  node src/s2g/cli.js validate-conversion <mod-directory>',
     '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
@@ -169,6 +169,8 @@ function parseArguments(argv) {
       options.experimentalProceduralParts = true;
     } else if (argument === '--sprocket-running-gear') {
       options.sprocketRunningGear = true;
+    } else if (argument === '--merge-local-mod') {
+      options.mergeLocalMod = true;
     } else if (argument === '--dry-run') {
       options.dryRun = true;
     } else if (argument === '--progress-json') {
@@ -332,6 +334,7 @@ function convertCommand(source, options) {
     targetHullHeightM: options.hullHeight,
     vehicleType: options.vehicleType,
     vehicleFolder: options.vehicleFolder,
+    mergeLocalMod: options.mergeLocalMod,
     loadoutOverrides,
     operation: {
       logPath,
@@ -346,7 +349,7 @@ function convertCommand(source, options) {
     `Vehicule : ${result.manifest.vehicle.name}`,
     `Entite visuelle : ${result.manifest.output.visualEntityId}`,
     `Entite jouable : ${result.manifest.output.playableEntityId}`,
-    `Peinture editable : ${result.manifest.appearance.editablePaint ? 'oui' : 'non'}`,
+    `Textures runtime : ${result.manifest.appearance.runtimeTextures ? 'oui' : 'non'}`,
     `Emblemes : ${result.manifest.appearance.decalCount}`,
     `Emblemes ignores : ${result.manifest.appearance.skippedDecalCount || 0}`,
     `Mod : ${result.paths.root}`,

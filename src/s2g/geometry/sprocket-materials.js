@@ -5,7 +5,6 @@ const path = require('path');
 const { extractAddressableTextures } = require('../sprocket/assetstudio-extractor');
 const {
   decodePng,
-  encodePng,
   encodeTga,
   applyPaintJob,
   solidImage,
@@ -55,32 +54,11 @@ function inspectSprocketPartMaterial(options) {
 
 function exportSprocketPartMaterial(options) {
   const id = options.id;
-  const editableDirectory = path.join(options.entityDirectory, 'textures', 'editable');
   const runtimeDirectory = path.join(options.entityDirectory, 'textures', 'runtime');
-  fs.mkdirSync(editableDirectory, { recursive: true });
   fs.mkdirSync(runtimeDirectory, { recursive: true });
   const inspection = options.inspection || inspectSprocketPartMaterial(options);
   const { extracted, base, normal, arm, mask } = inspection;
   const references = [];
-  const copyEditable = (source, suffix) => {
-    if (!source) return null;
-    const name = `${id}_${suffix}.png`;
-    fs.copyFileSync(source, path.join(editableDirectory, name));
-    references.push(`textures/editable/${name}`);
-    return name;
-  };
-  copyEditable(base, 'basecolour_source');
-  copyEditable(normal, 'normal_source');
-  copyEditable(arm, 'arm_source');
-  copyEditable(mask, 'paint_mask_source');
-  const parametersName = `${id}_paint_parameters.json`;
-  fs.writeFileSync(
-    path.join(editableDirectory, parametersName),
-    `${JSON.stringify(options.paintJob || {}, null, 2)}\n`,
-    'utf8'
-  );
-  references.push(`textures/editable/${parametersName}`);
-
   const diffuseName = `${id}_diffuse.tga`;
   const bumpName = normal ? `${id}_normal_bc3.dds` : null;
   const specularName = `${id}_specular.tga`;
@@ -89,15 +67,13 @@ function exportSprocketPartMaterial(options) {
   const bakedDiffuse = mask
     ? blendWithPaintMask(baseImage, paintedDiffuse, decodePng(fs.readFileSync(mask)), 1)
     : paintedDiffuse;
-  const bakedPreviewName = `${id}_diffuse_baked.png`;
-  fs.writeFileSync(path.join(editableDirectory, bakedPreviewName), encodePng(bakedDiffuse));
   fs.writeFileSync(path.join(runtimeDirectory, diffuseName), encodeTga(bakedDiffuse));
   if (normal) fs.writeFileSync(path.join(runtimeDirectory, bumpName), encodeDdsBc3(decodePng(fs.readFileSync(normal))));
   const specularImage = arm
     ? specularFromArm(decodePng(fs.readFileSync(arm)), options.paintJob)
     : solidImage(32, 32, 32);
   fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularImage));
-  references.push(`textures/editable/${bakedPreviewName}`, `textures/runtime/${diffuseName}`);
+  references.push(`textures/runtime/${diffuseName}`);
   if (bumpName) references.push(`textures/runtime/${bumpName}`);
   references.push(`textures/runtime/${specularName}`);
 
@@ -125,7 +101,7 @@ function exportSprocketPartMaterial(options) {
     bumpVfs,
     specularVfs,
     references,
-    editable: { base, normal, arm, mask }
+    sourceTextures: { base, normal, arm, mask }
   };
 }
 

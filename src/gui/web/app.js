@@ -2,13 +2,13 @@
 
 const elements = Object.fromEntries([
   'connection', 'detectPaths', 'sprocketPath', 'gohPath', 'factionsPath',
-  'vehicleSelect', 'vehicleCount', 'modName', 'scale', 'vehicleType', 'vehicleFolder', 'convertButton',
+  'vehicleSelect', 'vehicleCount', 'modName', 'scale', 'vehicleType', 'vehicleFolder', 'localModPath', 'convertButton',
   'cancelButton', 'previewButton', 'installButton', 'uninstallButton', 'restoreButton',
   'cacheButton', 'progressPercent', 'progressBar', 'progressStage',
   'progressMessage', 'log', 'clearLog', 'toast', 'loadoutPanel',
   'previewPanel', 'previewStatus', 'previewCanvas', 'previewMeta',
   'auditStatus', 'loadoutSummary', 'crewEditor', 'crewTotal',
-  'cannonEditor', 'mgEditor', 'ammoTotal', 'mgTotal'
+  'engineSound', 'engineSoundHint', 'cannonEditor', 'mgEditor', 'ammoTotal', 'mgTotal'
 ].map((id) => [id, document.getElementById(id)]));
 
 const state = {
@@ -21,6 +21,7 @@ const state = {
   loadoutValid: false,
   preview: null,
   previewRenderer: null,
+  directLocalMod: false,
   polling: null,
   logKeys: new Set()
 };
@@ -96,12 +97,14 @@ async function loadVehicles() {
 function updateControls(job) {
   const running = job && job.status === 'running';
   const blocked = state.loadoutAnalysis && state.loadoutAnalysis.audit.status === 'blocked';
+  const directLocalMod = Boolean(elements.localModPath.value.trim() || state.directLocalMod);
   elements.convertButton.disabled = Boolean(running) || !elements.vehicleSelect.value || !state.loadoutAnalysis || !state.loadoutValid || blocked;
   elements.cancelButton.disabled = !running || job.kind !== 'convert';
   elements.previewButton.disabled = running || !state.output || !state.conversionReady;
-  elements.installButton.disabled = running || !state.output || !state.conversionReady;
-  elements.uninstallButton.disabled = running || !state.modName || !state.managementReady;
-  elements.restoreButton.disabled = running || !state.modName || !state.managementReady;
+  elements.installButton.disabled = directLocalMod || running || !state.output || !state.conversionReady;
+  elements.installButton.textContent = directLocalMod ? 'Déjà dans le mod local' : 'Installer dans GoH';
+  elements.uninstallButton.disabled = directLocalMod || running || !state.modName || !state.managementReady;
+  elements.restoreButton.disabled = directLocalMod || running || !state.modName || !state.managementReady;
 }
 
 function createElement(tag, className, text) {
@@ -223,12 +226,37 @@ function renderCrewVisibility(crew) {
   }
 }
 
+function renderEngineSound(analysis) {
+  const profile = analysis.engineSound || {};
+  const options = Array.isArray(profile.options) ? profile.options : [];
+  elements.engineSound.replaceChildren();
+  const autoLabel = profile.defaultMacro
+    ? `Auto (${profile.defaultLabel || profile.defaultMacro} - ${profile.defaultMacro})`
+    : 'Auto';
+  elements.engineSound.append(new Option(autoLabel, ''));
+  const recommended = options.filter((entry) => entry.recommended);
+  const others = options.filter((entry) => !entry.recommended);
+  const addOption = (entry, prefix = '') => {
+    elements.engineSound.append(new Option(`${prefix}${entry.label || entry.macro} - ${entry.macro}`, entry.macro));
+  };
+  for (const entry of recommended) addOption(entry, 'Recommandé · ');
+  if (recommended.length && others.length) {
+    const separator = new Option('──────── autres sons ────────', '__separator');
+    separator.disabled = true;
+    elements.engineSound.append(separator);
+  }
+  for (const entry of others) addOption(entry);
+  elements.engineSound.value = '';
+  elements.engineSoundHint.textContent = `${recommended.length || options.length} option(s) moteur`;
+}
+
 function renderLoadout(analysis) {
   elements.loadoutPanel.classList.remove('hidden');
   elements.auditStatus.textContent = analysis.audit.status;
   elements.auditStatus.className = `audit-badge ${analysis.audit.status}`;
   const issues = (analysis.audit.issues || []).map((issue) => issue.code).join(', ');
   elements.loadoutSummary.textContent = `${analysis.vehicle.crewCount} équipier(s), ${analysis.cannons.length} canon(s), ${analysis.machineGuns.length} position(s) MG 3D.${issues ? ` Diagnostic : ${issues}.` : ''}`;
+  renderEngineSound(analysis);
   renderCrewVisibility(analysis.crew || []);
   elements.cannonEditor.textContent = '';
   for (const cannon of analysis.cannons) {
@@ -366,6 +394,7 @@ function customShellPayloads(card) {
 function serializeLoadout() {
   return {
     schemaVersion: '1.0.0',
+    engineSound: elements.engineSound.value ? { macro: elements.engineSound.value } : null,
     cannons: [...elements.cannonEditor.querySelectorAll('.cannon-card')]
       .filter((card) => card.querySelector('.ammo-rounds'))
       .map((card) => {
@@ -404,6 +433,8 @@ async function analyzeLoadout() {
   elements.loadoutSummary.textContent = 'Lecture des racks, des obus GoH et des positions MG 3D…';
   elements.crewEditor.textContent = '';
   elements.crewTotal.textContent = '';
+  elements.engineSound.replaceChildren();
+  elements.engineSoundHint.textContent = '';
   elements.cannonEditor.textContent = '';
   elements.mgEditor.textContent = '';
   updateControls(state.currentJob);
@@ -412,7 +443,8 @@ async function analyzeLoadout() {
       source,
       factions: elements.factionsPath.value,
       sprocket: elements.sprocketPath.value,
-      goh: elements.gohPath.value
+      goh: elements.gohPath.value,
+      vehicleType: elements.vehicleType.value || null
     }) });
     if (elements.vehicleSelect.value !== source) return;
     state.loadoutAnalysis = analysis;
@@ -665,7 +697,7 @@ async function loadPreview() {
   elements.previewStatus.textContent = 'Chargement...';
   elements.previewMeta.textContent = 'Lecture des meshes GoH generes dans le dossier de staging.';
   try {
-    const scene = await api(`/api/preview?output=${encodeURIComponent(state.output)}`);
+    const scene = await api(`/api/preview?output=${encodeURIComponent(state.output)}&goh=${encodeURIComponent(elements.gohPath.value)}`);
     if (state.previewRenderer) state.previewRenderer.dispose();
     state.preview = scene;
     state.previewRenderer = createPreviewRenderer(scene);
@@ -705,6 +737,7 @@ function renderJob(job) {
   addLogs(job.logs);
   if (job.output) state.output = job.output;
   if (job.modName) state.modName = job.modName;
+  state.directLocalMod = Boolean(job.directLocalMod);
   updateControls(job);
 }
 
@@ -756,6 +789,10 @@ async function startJob(route, body) {
 
 elements.detectPaths.addEventListener('click', detectPaths);
 elements.factionsPath.addEventListener('change', loadVehicles);
+elements.localModPath.addEventListener('input', () => updateControls(state.currentJob));
+elements.vehicleType.addEventListener('change', () => {
+  if (elements.vehicleSelect.value) analyzeLoadout();
+});
 elements.vehicleSelect.addEventListener('change', () => {
   const option = elements.vehicleSelect.selectedOptions[0];
   if (option && option.value) {
@@ -775,6 +812,7 @@ elements.convertButton.addEventListener('click', () => {
   state.output = null;
   state.conversionReady = false;
   state.managementReady = false;
+  state.directLocalMod = Boolean(elements.localModPath.value.trim());
   state.preview = null;
   if (state.previewRenderer) {
     state.previewRenderer.dispose();
@@ -791,6 +829,7 @@ elements.convertButton.addEventListener('click', () => {
     scale: Number(elements.scale.value),
     vehicleType: elements.vehicleType.value || null,
     vehicleFolder: elements.vehicleFolder.value.trim() || null,
+    localModPath: elements.localModPath.value.trim() || null,
     loadout: serializeLoadout()
   });
 });

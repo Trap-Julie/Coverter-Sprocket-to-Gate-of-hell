@@ -24,16 +24,14 @@ et le 37 mm de tourelle du M3 Lee, restent explicitement bloqués jusqu'au rig
 multi-tourelles.
 
 Les peintures Sprocket ne sont plus remplacées par la texture du M24. Le PNG
-source est copié dans `textures/editable`, puis converti en TGA 32 bits dans
-`textures/runtime` pour GoH. Les décals et emblèmes sont exportés comme meshes
-projetés attachés au bon bone ; chaque image conserve également son PNG
-éditable. L'AV-3 exporte son camouflage `Bundfarbenanstrich_2.png`. Le contrôle
+source est converti directement en textures runtime GoH dans `textures/runtime`.
+Les décals et emblèmes sont exportés comme meshes projetés attachés au bon bone.
+L'AV-3 exporte son camouflage `Bundfarbenanstrich_2.png`. Le contrôle
 M6A1 exporte 25 décals utilisant 6 images uniques, sans ressource non résolue.
 
 La texture runtime n'est plus une simple copie du PNG. Le convertisseur bake
 la teinte RGB, la saturation, l'état, la saleté, la rugosité et le metallic du
-paint job Sprocket, tout en conservant le PNG source, un aperçu PNG du résultat
-et les paramètres JSON modifiables. Les roues, barbotins, tendeurs et maillons
+paint job Sprocket directement dans les fichiers runtime. Les roues, barbotins, tendeurs et maillons
 utilisent maintenant les vraies textures `BaseColour`, `Normal`, `ARM` et
 `DPMask` extraites des matériaux Addressables des pièces choisies dans Sprocket.
 Le paint job `Powertrain` est appliqué par-dessus le masque de peinture ; les
@@ -41,9 +39,8 @@ anciens matériaux visuels M24 et Sherman ne sont plus utilisés.
 
 La carrosserie conserve maintenant les UV Sprocket d'origine pour la texture
 runtime, afin d'éviter l'étirement des camouflages et de garder la même densité
-de motif qu'en jeu. Un atlas éditable reste généré en parallèle
-(`textures/editable/s2g_vehicle_atlas.json`) pour les décals, emblèmes et le futur
-éditeur de zones, mais il n'écrase plus les UV caisse/tourelle/canon/accessoires.
+de motif qu'en jeu. Les décals et emblèmes utilisent aussi un atlas runtime ;
+aucun fichier `textures/editable` n'est écrit par défaut.
 
 Les normal maps runtime sont maintenant encodées en DDS BC3/DXT5 avec mipmaps.
 Les meshes bump utilisent le layout EPLY vanilla de 48 octets avec tangentes,

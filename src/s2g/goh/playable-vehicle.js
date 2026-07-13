@@ -18,6 +18,53 @@ const GOH_FUEL_CONSUMPTION_MULTIPLIER = 4;
 const NEWTON_METRE_RPM_PER_MECHANICAL_HP = 7120.909;
 const MAX_PLAYABLE_ENTITY_ID_LENGTH = 36;
 const DEFAULT_VEHICLE_EXPLOSIVE_CHARGE_ITEM = 'satchel_charge_usa';
+const S2G_INTERACTION_INCLUDE = '(include "s2g/generated.inc")';
+const DEFAULT_INTERACTION_ENTITY_SET = `{entities
+\t(include "debug.inc")
+\t(include "generic.inc")
+\t(include "dummy.inc")
+\t(include "explosive.inc")
+\t(include "grenade.inc")
+\t(include "flora.inc")
+\t(include "fauna.inc")
+\t(include "human.inc")
+\t(include "weapons-defines.inc")
+\t(include "icon.inc")
+\t(include "vehicle/animation-defines.inc")
+\t(include "tank/sound-defines.inc")
+\t(include "vehicle/vehicle-main.inc")
+\t(include "vehicle/car-main.inc")
+\t(include "vehicle/moto.inc")
+\t(include "tank/tank-main.inc")
+\t(include "tank/tank-specifics.inc")
+\t(include "cannon.inc")
+\t(include "airborne.inc")
+\t(include "marine.inc")
+\t(include "railway.inc")
+\t(include "dogs.inc")
+\t(include "skirmish.inc")
+\t(include "stuff.inc")
+\t(include "multiplayer.inc")
+\t(include "muzzle.inc")
+\t(include "shell.inc")
+\t(include "construction/post.inc")
+\t(include "construction/fence.inc")
+\t(include "construction/target.inc")
+\t(include "construction/shed.inc")
+\t(include "construction/dummy.inc")
+\t(include "construction/generic.inc")
+\t(include "construction/windows.inc")
+\t(include "construction/parts.inc")
+\t(include "construction/foxhole.inc")
+\t(include "construction/sandbag.inc")
+\t(include "construction/staged.inc")
+\t(include "construction/special.inc")
+\t(include "construction/building.inc")
+\t(include "construction/burning.inc")
+\t(include "construction/bridge.inc")
+\t(include "construction/placement.inc")
+}
+`;
 
 const VEHICLE_TYPE_ALIASES = Object.freeze({
   light: 'light_tank',
@@ -47,6 +94,54 @@ const VEHICLE_TYPE_ALIASES = Object.freeze({
   'self propelled gun': 'assault_gun',
   self_propelled_gun: 'assault_gun'
 });
+
+const ENGINE_SOUND_OPTIONS = Object.freeze([
+  { macro: 'pz1_sound', label: 'Panzer I', recommendedFor: ['light_tank'] },
+  { macro: 'pz2_sound', label: 'Panzer II', recommendedFor: ['light_tank'] },
+  { macro: 'pz38_sound', label: 'Panzer 38(t)', recommendedFor: ['light_tank', 'medium_tank'] },
+  { macro: 't26_sound', label: 'T-26', recommendedFor: ['light_tank'] },
+  { macro: 'bt_sound', label: 'BT / char rapide', recommendedFor: ['light_tank'] },
+  { macro: 't70_sound', label: 'T-70', recommendedFor: ['light_tank'] },
+  { macro: 'm3_stuart_sound', label: 'M3 Stuart', recommendedFor: ['light_tank'] },
+  { macro: 'm5a1_stuart_sound', label: 'M5A1 Stuart', recommendedFor: ['light_tank'] },
+  { macro: 'm22_locust_sound', label: 'M22 Locust', recommendedFor: ['light_tank'] },
+  { macro: 'm24_chaffee_sound', label: 'M24 Chaffee', recommendedFor: ['light_tank'] },
+  { macro: 'light_mk_sound', label: 'Light Mk', recommendedFor: ['light_tank'] },
+  { macro: 'tetrarch_sound', label: 'Tetrarch', recommendedFor: ['light_tank'] },
+  { macro: 'pz3_sound', label: 'Panzer III', recommendedFor: ['medium_tank'] },
+  { macro: 'pz4_sound', label: 'Panzer IV / essence moyen', recommendedFor: ['medium_tank', 'tank_destroyer', 'assault_gun'] },
+  { macro: 't34_sound', label: 'T-34 / diesel moyen', recommendedFor: ['medium_tank', 'tank_destroyer', 'assault_gun'] },
+  { macro: 't34_85_45_sound', label: 'T-34-85', recommendedFor: ['medium_tank'] },
+  { macro: 'su85_sound', label: 'SU-85', recommendedFor: ['tank_destroyer', 'assault_gun', 'medium_tank'] },
+  { macro: 'crusader_sound', label: 'Crusader', recommendedFor: ['medium_tank'] },
+  { macro: 'cromwell_sound', label: 'Cromwell', recommendedFor: ['medium_tank'] },
+  { macro: 'valentine_sound', label: 'Valentine', recommendedFor: ['medium_tank'] },
+  { macro: 'm3_lee_sound', label: 'M3 Lee', recommendedFor: ['medium_tank'] },
+  { macro: 'm4_sherman_sound', label: 'M4 Sherman', recommendedFor: ['medium_tank'] },
+  { macro: 'm4a2_sherman_sound', label: 'M4A2 Sherman', recommendedFor: ['medium_tank'] },
+  { macro: 'm4a3_sherman_sound', label: 'M4A3 Sherman', recommendedFor: ['medium_tank'] },
+  { macro: 'm4a4_sherman_sound', label: 'M4A4 Sherman', recommendedFor: ['medium_tank'] },
+  { macro: 'm4_radial_sound', label: 'M4 radial', recommendedFor: ['medium_tank'] },
+  { macro: 'm4_ford_v8_sound', label: 'M4 Ford V8', recommendedFor: ['medium_tank'] },
+  { macro: 'm10_gmc_sound', label: 'M10 GMC', recommendedFor: ['tank_destroyer', 'medium_tank'] },
+  { macro: 'char_b1_sound', label: 'Char B1', recommendedFor: ['heavy_tank', 'medium_tank'] },
+  { macro: 'pzb2_sound', label: 'Pz B2', recommendedFor: ['heavy_tank'] },
+  { macro: 'matilda_mk2_sound', label: 'Matilda Mk II', recommendedFor: ['heavy_tank', 'medium_tank'] },
+  { macro: 'churchill_sound', label: 'Churchill', recommendedFor: ['heavy_tank'] },
+  { macro: 'kv_sound', label: 'KV', recommendedFor: ['heavy_tank', 'super_heavy'] },
+  { macro: 'is_sound', label: 'IS', recommendedFor: ['heavy_tank', 'super_heavy'] },
+  { macro: 'pz5_sound', label: 'Panther', recommendedFor: ['medium_tank', 'heavy_tank'] },
+  { macro: 'pz6_sound', label: 'Tiger I', recommendedFor: ['heavy_tank'] },
+  { macro: 'pz6b_sound', label: 'Tiger II', recommendedFor: ['heavy_tank', 'super_heavy'] },
+  { macro: 'ferdinand_sound', label: 'Ferdinand', recommendedFor: ['tank_destroyer', 'heavy_tank'] },
+  { macro: 'm26_pershing_sound', label: 'M26 Pershing', recommendedFor: ['heavy_tank', 'medium_tank'] }
+].map((entry) => Object.freeze({
+  ...entry,
+  engineBase: entry.macro.replace(/_sound$/i, ''),
+  recommendedFor: Object.freeze(entry.recommendedFor || [])
+})));
+
+const ENGINE_SOUND_BY_MACRO = new Map(ENGINE_SOUND_OPTIONS.map((entry) => [entry.macro, entry]));
 
 function playableEntityId(vehicleName) {
   const full = `${entitySlug(vehicleName)}_native_playable`;
@@ -137,7 +232,9 @@ function playablePaths(modRoot, vehicleName, classification, options = {}) {
     defPath: path.join(entityDirectory, `${entityId}.def`),
     extPath: path.join(entityDirectory, `${entityId}.ext`),
     destroyedVariants,
-    localizationPath: path.join(root, 'localizations', 'default', 'interface', 'text', 's2g_playable.pot'),
+    localizationPath: path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 's2g_playable.pot'),
+    interactionEntitySetPath: path.join(root, 'resource', 'set', 'interaction_entity', 'entity.set'),
+    interactionGeneratedPath: path.join(root, 'resource', 'set', 'interaction_entity', 's2g', 'generated.inc'),
     manifestPath: path.join(root, 's2g-playable-manifest.json'),
     visualManifestPath: path.join(root, 's2g-vehicle-visual.json'),
     proxyManifestPath: path.join(root, 's2g-proxy-manifest.json')
@@ -732,6 +829,7 @@ function sprocketSecondaryWeaponProfile(visual, crew) {
         reserveRounds: source.reserveRounds,
         place: source.place,
         foresightBone: source.foresightBone,
+        nativeForesightAlias: source.nativeForesightAlias || null,
         yawBone: source.yawBone,
         pitchBone: source.pitchBone,
         yawLimitsDeg: source.yawLimitsDeg,
@@ -753,6 +851,23 @@ function sprocketSecondaryWeaponProfile(visual, crew) {
     operableCount: weapons.filter((weapon) => weapon.operable).length,
     weapons
   };
+}
+
+function crewOperatorForAssignment(assignment, sourcePositionM) {
+  if (!assignment) return null;
+  return {
+    sourceSeatObjectVuid: assignment.objectVuid,
+    sourceRole: assignment.sourceRole,
+    gohPlace: assignment.gohPlace,
+    distanceM: distance3(sourcePositionM, assignment.sourcePositionM)
+  };
+}
+
+function preferredVehicleFlameOperator(weapon, crew) {
+  const assignments = crew && Array.isArray(crew.assignments) ? crew.assignments : [];
+  const gunner3 = assignments.find((assignment) => assignment.gohPlace === 'gunner3');
+  if (gunner3) return crewOperatorForAssignment(gunner3, weapon.sourcePositionM);
+  return weapon.operator || null;
 }
 
 function sprocketSmokeLauncherProfile(visual) {
@@ -803,12 +918,97 @@ function smokeScreenDefinition(profile) {
   }`;
 }
 
-function vehicleProps(profile, smokeLaunchers = null) {
+function engineSoundCatalog(vehicleType = null) {
+  const normalizedType = vehicleType ? normalizeVehicleType(vehicleType) : null;
+  return ENGINE_SOUND_OPTIONS.map((entry) => ({
+    macro: entry.macro,
+    engineBase: entry.engineBase,
+    label: entry.label,
+    recommendedFor: [...entry.recommendedFor],
+    recommended: normalizedType ? entry.recommendedFor.includes(normalizedType) : false
+  }));
+}
+
+function normalizeEngineSoundOverride(value) {
+  if (value === undefined || value === null) return null;
+  const raw = typeof value === 'string'
+    ? value
+    : value.macro || value.engineSound || value.sound || value.id || '';
+  const macro = String(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '');
+  if (!macro || macro === 'auto' || macro === 'default') return null;
+  const option = ENGINE_SOUND_BY_MACRO.get(macro);
+  if (!option) {
+    const error = new Error(`Unsupported engine sound macro "${raw}".`);
+    error.code = 'S2G_ENGINE_SOUND_UNSUPPORTED';
+    error.supportedMacros = engineSoundCatalog().map((entry) => entry.macro);
+    throw error;
+  }
+  return option;
+}
+
+function engineSoundProfile(fuel = null, vehicleProfile = null, override = null) {
+  const fuelType = String(fuel && fuel.fuelType || 'diesel').trim().toLowerCase() === 'fuel'
+    ? 'fuel'
+    : 'diesel';
+  const selected = normalizeEngineSoundOverride(override);
+  const engineBase = selected ? selected.engineBase : fuelType === 'fuel' ? 'pz4' : 't34';
+  const rotateTurret = vehicleProfile && vehicleProfile.props === 'heavy'
+    ? 'vehicle/turret/handcrank/handcrank_heavy'
+    : 'vehicle/turret/handcrank/handcrank_light';
+  const macro = `${engineBase}_sound`;
+  return {
+    enabled: true,
+    method: selected
+      ? 'vanilla GoH interaction_entity engine sound macro selected by user loadout'
+      : 'vanilla GoH interaction_entity engine sound macro selected by mobility fuel type',
+    fuelType,
+    engineBase,
+    macro,
+    label: selected ? selected.label : fuelType === 'fuel' ? 'Auto essence moyen (Panzer IV)' : 'Auto diesel moyen (T-34)',
+    selection: selected ? selected.macro : 'auto',
+    props: ['engine', fuelType],
+    links: {
+      engineStart: `vehicle/engine/${engineBase}/start`,
+      engineStop: `vehicle/engine/${engineBase}/stop`,
+      engineIdle: `vehicle/engine/${engineBase}/idle`,
+      engineFull: `vehicle/engine/${engineBase}/full`,
+      exhaust: `vehicle/engine/${engineBase}/exhaust`,
+      move: `vehicle/tracks/${engineBase}`,
+      brake: 'vehicle/wheels/brake',
+      rotateTurret,
+      rotateGun: 'vehicle/turret/gun/gun_vertical'
+    }
+  };
+}
+
+function engineSoundDefinition(profile) {
+  // Important: GoH crashes when an `on "add_movement_sound"` block is placed
+  // directly at game_entity root in generated playable vehicle definitions.
+  // The actual sound macro is emitted in resource/set/interaction_entity/s2g/
+  // generated.inc, matching vanilla tank-specifics.inc usage.
+  void profile;
+  return '';
+}
+
+function secondaryWeaponProps(profile) {
+  const weapons = profile && Array.isArray(profile.weapons) ? profile.weapons : [];
+  const props = [];
+  if (weapons.some((weapon) => weapon.operable && String(weapon.gohSetCategory || '').toLowerCase() === 'flame')) {
+    props.push('flame');
+  }
+  return props;
+}
+
+function vehicleProps(profile, smokeLaunchers = null, engineSound = engineSoundProfile(), secondaryWeapons = null) {
   const props = [
     profile && profile.props || 'medium',
     'vision_lev04',
     'muzzle_75mm_76mm',
-    'diesel'
+    ...(engineSound && Array.isArray(engineSound.props) ? engineSound.props : ['engine', 'diesel']),
+    ...secondaryWeaponProps(secondaryWeapons)
   ];
   if (smokeLaunchers && smokeLaunchers.enabled) {
     props.push('smoke', '4in_2x');
@@ -816,25 +1016,246 @@ function vehicleProps(profile, smokeLaunchers = null) {
   return [...new Set(props)].map((prop) => `"${prop}"`).join(' ');
 }
 
+function isFlameWeapon(weapon) {
+  return String(weapon && weapon.gohSetCategory || '').toLowerCase() === 'flame';
+}
+
+function secondaryWeaponRuntimePlace(profile, weapon) {
+  if (!isFlameWeapon(weapon)) return weapon.place;
+  const operable = profile && Array.isArray(profile.weapons)
+    ? profile.weapons.filter((entry) => entry.operable)
+    : [];
+  const flameIndex = operable
+    .filter((entry) => isFlameWeapon(entry))
+    .findIndex((entry) => entry === weapon || Number(entry.sourceObjectVuid) === Number(weapon.sourceObjectVuid));
+  return `flamer${Math.max(0, flameIndex) + 1}`;
+}
+
+function secondaryWeaponRuntimeForesight(weapon) {
+  if (isFlameWeapon(weapon)) return weapon.nativeForesightAlias || 'foresight4';
+  return weapon.foresightBone;
+}
+
+function secondaryWeaponControlBlock(weapon) {
+  if (isFlameWeapon(weapon)) {
+    return weapon.mount === 'coaxial'
+      ? `\n      {basic}\n      {ai_in_manual}`
+      : `\n      ("abm_mgun")\n      {basic}`;
+  }
+  return `\n      ("abm_mgun")\n      {basic}\n      {ai_in_manual}`;
+}
+
 function secondaryWeaponDefinition(profile) {
   return profile.weapons.filter((weapon) => weapon.operable).map((weapon) => {
     const filling = weapon.initialFilling
       ? `filling "${weapon.initialFilling}" ${weapon.beltRounds}`
       : 'filled';
-    const type = weapon.mount === 'roof'
+    const isFlame = isFlameWeapon(weapon);
+    const type = isFlame
+      ? (weapon.mount === 'coaxial' ? 'coaxial_flamer' : 'secondary_flamer')
+      : weapon.weaponType || (weapon.mount === 'roof'
       ? 'aa'
-      : weapon.mount === 'coaxial' ? 'coaxial' : 'hull';
-    return `    {place "${weapon.place}"
+      : weapon.mount === 'coaxial' ? 'coaxial' : 'hull');
+    const controls = secondaryWeaponControlBlock(weapon);
+    const foresight = secondaryWeaponRuntimeForesight(weapon);
+    return `    {place "${secondaryWeaponRuntimePlace(profile, weapon)}"
       {type "${type}"}
       {weapon "${weapon.gohWeaponId}" ${filling}}
-      {foresight "${weapon.foresightBone}"}
+      {foresight "${foresight}"}
       {gunner "${weapon.operator.gohPlace}"}
-      {charger "${weapon.operator.gohPlace}"}
-      ("abm_mgun")
-      {basic}
-      {ai_in_manual}
+      {charger "${weapon.operator.gohPlace}"}${controls}
     }`;
   }).join('\n');
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function flameWeaponInteractionSettings(weapon) {
+  const weaponId = String(weapon && weapon.gohWeaponId || '').toLowerCase();
+  if (weaponId.includes('croc')) {
+    return {
+      view: 'flamer_fire_croc',
+      macro: 'flame_weapon_1x_shot',
+      rangeM: 80,
+      speed: 45
+    };
+  }
+  if (weaponId.includes('ato')) {
+    return {
+      view: 'flamer_fire_tank',
+      macro: 'flame_weapon',
+      rangeM: 80,
+      speed: 45
+    };
+  }
+  return {
+    view: 'flamer_fire_tank',
+    macro: 'flame_weapon',
+    rangeM: 55,
+    speed: 40
+  };
+}
+
+function flameForesightIndex(foresight) {
+  const match = String(foresight || '').match(/^foresight(\d+)$/i);
+  return match ? Math.max(1, Number(match[1]) || 4) : 4;
+}
+
+function flameInteractionProfiles(profile) {
+  return (profile && Array.isArray(profile.weapons) ? profile.weapons : [])
+    .filter((weapon) => weapon.operable && isFlameWeapon(weapon))
+    .map((weapon) => {
+      const foresight = secondaryWeaponRuntimeForesight(weapon);
+      return {
+        sourcePlace: weapon.place,
+        place: secondaryWeaponRuntimePlace(profile, weapon),
+        foresight,
+        foresightIndex: flameForesightIndex(foresight),
+        weaponId: weapon.gohWeaponId,
+        ...flameWeaponInteractionSettings(weapon)
+      };
+    });
+}
+
+function flameInteractionBlock(entityId, secondaryWeapons) {
+  const profiles = flameInteractionProfiles(secondaryWeapons);
+  if (!profiles.length) return '';
+  const viewLines = profiles
+    .map((profile) => `\t\t{add_view "${profile.view}" "${profile.place}" "${profile.foresight}"}`)
+    .join('\n');
+  const macroLines = profiles
+    .map((profile) => `\t("${profile.macro}" args ${profile.place} ${profile.rangeM} ${profile.foresightIndex} ${profile.speed})`)
+    .join('\n');
+  return `; BEGIN S2G ${entityId}
+{"${entityId} tank"
+\t{on spawn
+${viewLines}
+\t}
+\t{on "_explosion"
+\t\t{spawn "fuel_die"}
+\t\t{blastwave c4 5 r0 4 r1 15}
+\t\t{fire radius 5 time 15 heating 10}
+\t}
+${macroLines}
+}
+; END S2G ${entityId}
+`;
+}
+
+function engineSoundInteractionProfile(engineSound) {
+  if (!engineSound || engineSound.enabled === false) return null;
+  const option = normalizeEngineSoundOverride(
+    engineSound.macro || (engineSound.fuelType === 'fuel' ? 'pz4_sound' : 't34_sound')
+  );
+  if (!option) return null;
+  return {
+    macro: option.macro,
+    engineBase: engineSound.engineBase || option.engineBase,
+    fuelType: engineSound.fuelType || null
+  };
+}
+
+function playableInteractionBlock(entityId, definition) {
+  const engineSound = engineSoundInteractionProfile(definition && definition.engineSound);
+  const flameProfiles = flameInteractionProfiles(definition && definition.secondaryWeapons);
+  if (!engineSound && !flameProfiles.length) return '';
+  const lines = [
+    `; BEGIN S2G ${entityId}`,
+    `{"${entityId} tank"`
+  ];
+  if (engineSound) lines.push(`\t("${engineSound.macro}")`);
+  if (flameProfiles.length) {
+    lines.push('\t{on spawn');
+    for (const profile of flameProfiles) {
+      lines.push(`\t\t{add_view "${profile.view}" "${profile.place}" "${profile.foresight}"}`);
+    }
+    lines.push('\t}');
+    lines.push('\t{on "_explosion"');
+    lines.push('\t\t{spawn "fuel_die"}');
+    lines.push('\t\t{blastwave c4 5 r0 4 r1 15}');
+    lines.push('\t\t{fire radius 5 time 15 heating 10}');
+    lines.push('\t}');
+    for (const profile of flameProfiles) {
+      lines.push(`\t("${profile.macro}" args ${profile.place} ${profile.rangeM} ${profile.foresightIndex} ${profile.speed})`);
+    }
+  }
+  lines.push('}');
+  lines.push(`; END S2G ${entityId}`);
+  return `${lines.join('\n')}\n`;
+}
+
+function mergeGeneratedInteractionBlock(existingSource, entityId, block) {
+  const marker = escapeRegExp(entityId);
+  const pattern = new RegExp(`\\n?; BEGIN S2G ${marker}\\n[\\s\\S]*?; END S2G ${marker}\\n?`, 'g');
+  const withoutCurrent = String(existingSource || '').replace(pattern, '').trimEnd();
+  const nextBlock = String(block || '').trimEnd();
+  if (!nextBlock) return withoutCurrent ? `${withoutCurrent}\n` : '';
+  return withoutCurrent ? `${withoutCurrent}\n\n${nextBlock}\n` : `${nextBlock}\n`;
+}
+
+function readVanillaInteractionEntitySet(gohInstall) {
+  if (!gohInstall) return DEFAULT_INTERACTION_ENTITY_SET;
+  const archivePath = path.join(path.resolve(gohInstall), 'resource', 'gamelogic.pak');
+  if (!fs.existsSync(archivePath)) return DEFAULT_INTERACTION_ENTITY_SET;
+  const archive = new PakArchive(archivePath);
+  try {
+    const entry = 'set/interaction_entity/entity.set';
+    if (!archive.has(entry)) return DEFAULT_INTERACTION_ENTITY_SET;
+    return archive.readText(entry);
+  } catch (error) {
+    return DEFAULT_INTERACTION_ENTITY_SET;
+  } finally {
+    archive.close();
+  }
+}
+
+function ensureS2gInteractionInclude(source) {
+  const text = String(source || DEFAULT_INTERACTION_ENTITY_SET).trimEnd();
+  if (text.includes(S2G_INTERACTION_INCLUDE)) return `${text}\n`;
+  const closing = text.lastIndexOf('}');
+  if (closing < 0 || !text.includes('{entities')) {
+    return ensureS2gInteractionInclude(DEFAULT_INTERACTION_ENTITY_SET);
+  }
+  const before = text.slice(0, closing).trimEnd();
+  const after = text.slice(closing);
+  return `${before}\n\t${S2G_INTERACTION_INCLUDE}\n${after}\n`;
+}
+
+function writePlayableInteractionEntity(paths, definition, options = {}) {
+  const block = playableInteractionBlock(paths.entityId, definition);
+  const existingGenerated = fs.existsSync(paths.interactionGeneratedPath)
+    ? fs.readFileSync(paths.interactionGeneratedPath, 'utf8')
+    : '';
+  const generated = mergeGeneratedInteractionBlock(existingGenerated, paths.entityId, block);
+  const profiles = flameInteractionProfiles(definition.secondaryWeapons);
+  const engineSound = engineSoundInteractionProfile(definition.engineSound);
+
+  if (generated.trim()) {
+    fs.mkdirSync(path.dirname(paths.interactionGeneratedPath), { recursive: true });
+    fs.writeFileSync(paths.interactionGeneratedPath, normalizeSdlNumbers(generated), 'utf8');
+    const entitySetSource = fs.existsSync(paths.interactionEntitySetPath)
+      ? fs.readFileSync(paths.interactionEntitySetPath, 'utf8')
+      : readVanillaInteractionEntitySet(options.gohInstall);
+    fs.mkdirSync(path.dirname(paths.interactionEntitySetPath), { recursive: true });
+    fs.writeFileSync(
+      paths.interactionEntitySetPath,
+      ensureS2gInteractionInclude(entitySetSource),
+      'utf8'
+    );
+  } else if (existingGenerated) {
+    fs.writeFileSync(paths.interactionGeneratedPath, '', 'utf8');
+  }
+
+  return {
+    enabled: Boolean(engineSound || profiles.length),
+    include: S2G_INTERACTION_INCLUDE,
+    entitySetPath: path.relative(paths.root, paths.interactionEntitySetPath).replace(/\\/g, '/'),
+    generatedPath: path.relative(paths.root, paths.interactionGeneratedPath).replace(/\\/g, '/'),
+    engineSound,
+    flameWeapons: profiles
+  };
 }
 
 function secondaryWeaponControllerDefinition(profile) {
@@ -995,7 +1416,8 @@ function requireSecondaryWeaponReferences(gohInstall, profile) {
   const archive = new PakArchive(archivePath);
   try {
     for (const weapon of profile.weapons) {
-      const entry = `set/stuff/mgun/${weapon.gohWeaponId}`;
+      const category = String(weapon.gohSetCategory || 'mgun').trim().replace(/[^a-zA-Z0-9_-]+/g, '');
+      const entry = `set/stuff/${category || 'mgun'}/${weapon.gohWeaponId}`;
       if (!archive.has(entry)) throw new Error(`GoH secondary weapon reference is missing: ${entry}`);
     }
   } finally {
@@ -1414,7 +1836,7 @@ function applyCannonAmmunitionOverrides(profiles, guns, overrides = {}) {
   });
 }
 
-function applySecondaryWeaponOverrides(profile, overrides = {}) {
+function applySecondaryWeaponOverrides(profile, overrides = {}, crew = null) {
   const requested = new Map((overrides.machineGuns || []).map((entry) => [Number(entry.sourceObjectVuid), entry]));
   return {
     ...profile,
@@ -1431,6 +1853,10 @@ function applySecondaryWeaponOverrides(profile, overrides = {}) {
         throw error;
       }
       const reserveRounds = Math.max(0, Math.min(100000, Math.floor(Number(override.reserveRounds) || 0)));
+      const isSelectedFlame = String(selected.gohSetCategory || '').toLowerCase() === 'flame';
+      const operator = isSelectedFlame
+        ? preferredVehicleFlameOperator(weapon, crew)
+        : weapon.operator;
       return {
         ...weapon,
         ...selected,
@@ -1439,12 +1865,13 @@ function applySecondaryWeaponOverrides(profile, overrides = {}) {
         sourcePartName: weapon.sourcePartName,
         place: weapon.place,
         foresightBone: weapon.foresightBone,
+        nativeForesightAlias: weapon.nativeForesightAlias || null,
         yawBone: weapon.yawBone,
         pitchBone: weapon.pitchBone,
         assetFileName: weapon.assetFileName,
         sourcePositionM: weapon.sourcePositionM,
-        operator: weapon.operator,
-        operable: Boolean(weapon.operator),
+        operator,
+        operable: Boolean(operator),
         reserveRounds,
         selectedKind: selected.kind,
         userConfigured: true
@@ -1458,7 +1885,8 @@ function playableDefinition(ir, context) {
   const crewPlacement = nativeCrewPlacementProfile(crew, context.visual, context.loadoutOverrides);
   const secondaryWeapons = applySecondaryWeaponOverrides(
     sprocketSecondaryWeaponProfile(context.visual, crew),
-    context.loadoutOverrides
+    context.loadoutOverrides,
+    crew
   );
   const smokeLaunchers = sprocketSmokeLauncherProfile(context.visual);
   const utilityInventory = vehicleUtilityInventoryProfile(
@@ -1491,6 +1919,11 @@ function playableDefinition(ir, context) {
   const traverse = context.visual.riggedVisual.primaryRig.traverseDeg;
   const modelVfs = context.modelFileName;
   const fuel = sprocketFuelProfile(ir, context.visual);
+  const engineSound = engineSoundProfile(
+    fuel,
+    context.profile,
+    context.loadoutOverrides && context.loadoutOverrides.engineSound
+  );
   return {
     modelVfs,
     crewCount,
@@ -1506,6 +1939,7 @@ function playableDefinition(ir, context) {
     powerHp,
     mobility,
     fuel,
+    engineSound,
     utilityInventory,
     text: `; Generated native playable bridge — first runtime integration milestone.
 ; Source blueprint: ${ir.source.path}
@@ -1514,7 +1948,7 @@ function playableDefinition(ir, context) {
 {game_entity
   (include "/properties/tank.ext")
   (include "/properties/selection/vehicle.inc" scale(1.1))
-  {props ${vehicleProps(context.profile, smokeLaunchers)}}
+  {props ${vehicleProps(context.profile, smokeLaunchers, engineSound, secondaryWeapons)}}
   {extension "${modelVfs}"}
 ${crewPlacement.enabled && crewPlacement.fileName ? `  {extension "${crewPlacement.fileName}"}` : ''}
   (include "${context.entityId}.ext")
@@ -1534,6 +1968,8 @@ ${vehicleAmmoInventory(cannonAmmunition, secondaryWeapons, smokeLaunchers, utili
 ${cannonWeaponDefinition(cannons)}
 ${secondaryWeaponDefinition(secondaryWeapons)}
   }
+
+${engineSoundDefinition(engineSound)}
 
   {mass ${Math.round(massKg)}}
   {Chassis
@@ -1558,11 +1994,34 @@ ${secondaryWeaponControllerDefinition(secondaryWeapons)}
   };
 }
 
-function localizationPot(entityIds, vehicleName) {
+function localizationClassLabel(vehicleType) {
+  switch (normalizeVehicleType(vehicleType)) {
+    case 'light_tank':
+      return 'Light Tank';
+    case 'heavy_tank':
+      return 'Heavy Tank';
+    case 'super_heavy':
+      return 'Super Heavy Tank';
+    case 'tank_destroyer':
+      return 'Tank Destroyer';
+    case 'assault_gun':
+      return 'Assault Gun';
+    case 'medium_tank':
+    default:
+      return 'Medium Tank';
+  }
+}
+
+function localizationPot(entityIds, vehicleName, vehicleType = 'medium_tank') {
   const ids = [...new Set((Array.isArray(entityIds) ? entityIds : [entityIds]).filter(Boolean))];
   const escaped = String(vehicleName).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const special = localizationClassLabel(vehicleType);
   const entries = ids.map((entityId) => `msgctxt "desc/entity/${entityId}"
 msgid "${escaped} (Sprocket native playable)"
+msgstr ""
+
+msgctxt "info/special/${entityId}"
+msgid "<c(c3baae)>${special}</c>"
 msgstr ""`).join('\n\n');
   return `msgid ""
 msgstr ""
@@ -1677,6 +2136,9 @@ function validatePlayableVehicle(modRoot) {
     for (const entityId of requiredLocalizationIds) {
       if (!localization.includes(`msgctxt "desc/entity/${entityId}"`)) {
         errors.push(`Playable localization lacks desc/entity/${entityId}.`);
+      }
+      if (!localization.includes(`msgctxt "info/special/${entityId}"`)) {
+        errors.push(`Playable localization lacks info/special/${entityId}.`);
       }
     }
   }
@@ -1834,10 +2296,15 @@ function validatePlayableVehicle(modRoot) {
         const filling = weapon.initialFilling
           ? `{weapon "${weapon.gohWeaponId}" filling "${weapon.initialFilling}" ${weapon.beltRounds}}`
           : `{weapon "${weapon.gohWeaponId}" filled}`;
+        const runtimePlace = secondaryWeaponRuntimePlace(manifest.weapon.secondary, weapon);
+        const runtimeForesight = secondaryWeaponRuntimeForesight(weapon);
+        const start = definition.indexOf(`{place "${runtimePlace}"`);
+        const end = start < 0 ? -1 : definition.indexOf('\n    }', start);
+        const block = start < 0 || end < 0 ? '' : definition.slice(start, end);
         for (const token of [
-          `{place "${weapon.place}"`,
+          `{place "${runtimePlace}"`,
           filling,
-          `{foresight "${weapon.foresightBone}"}`,
+          `{foresight "${runtimeForesight}"}`,
           `{gunner "${weapon.operator && weapon.operator.gohPlace}"}`,
           `{item "${weapon.ammoInventoryItem}"`,
           `{bone "${weapon.yawBone}"`,
@@ -1847,12 +2314,73 @@ function validatePlayableVehicle(modRoot) {
         ]) {
           if (!definition.includes(token)) errors.push(`Secondary weapon ${weapon.place} lacks ${token}.`);
         }
+        if (isFlameWeapon(weapon)) {
+          const expectedType = weapon.mount === 'coaxial' ? 'coaxial_flamer' : 'secondary_flamer';
+          const requiredFlameTokens = weapon.mount === 'coaxial'
+            ? [`{type "${expectedType}"}`, '{basic}', '{ai_in_manual}']
+            : [`{type "${expectedType}"}`, '{basic}', '("abm_mgun")'];
+          for (const token of requiredFlameTokens) {
+            if (!block.includes(token)) errors.push(`Flame weapon ${weapon.place} lacks ${token}.`);
+          }
+          if (!/^flamer\d+$/.test(runtimePlace)) {
+            errors.push(`Flame weapon ${weapon.place} must use a native flamerN place name.`);
+          }
+        }
       }
       if (weapon.operator && weapon.operator.gohPlace === 'driver') {
         errors.push(`Secondary weapon ${weapon.place} is incorrectly assigned to the driver.`);
       }
       if (!visualModel.includes(`{bone "${weapon.foresightBone}"`)) {
         errors.push(`Secondary weapon ${weapon.place} lacks visual foresight ${weapon.foresightBone}.`);
+      }
+      const runtimeForesight = secondaryWeaponRuntimeForesight(weapon);
+      if (runtimeForesight !== weapon.foresightBone && !visualModel.includes(`{bone "${runtimeForesight}"`)) {
+        errors.push(`Secondary weapon ${weapon.place} lacks native visual foresight alias ${runtimeForesight}.`);
+      }
+    }
+    const flameProfiles = flameInteractionProfiles(manifest.weapon && manifest.weapon.secondary);
+    if (flameProfiles.length) {
+      if (!manifest.interactionEntity || manifest.interactionEntity.enabled !== true) {
+        errors.push('Playable manifest lacks native interaction_entity flame metadata.');
+      }
+      if (!fs.existsSync(paths.interactionEntitySetPath)) {
+        errors.push(`Missing interaction_entity include set: ${paths.interactionEntitySetPath}`);
+      } else {
+        const entitySet = fs.readFileSync(paths.interactionEntitySetPath, 'utf8');
+        if (!entitySet.includes(S2G_INTERACTION_INCLUDE)) {
+          errors.push(`interaction_entity/entity.set lacks ${S2G_INTERACTION_INCLUDE}.`);
+        }
+        try { parseSdl(entitySet); } catch (error) {
+          errors.push(`Invalid interaction_entity SDL ${paths.interactionEntitySetPath}: ${error.message}`);
+        }
+        const unsafeNumbers = unsafeSdlNumbers(entitySet);
+        if (unsafeNumbers.length) errors.push(`GEM-unsafe numeric notation in ${paths.interactionEntitySetPath}: ${unsafeNumbers.join(', ')}`);
+      }
+      if (!fs.existsSync(paths.interactionGeneratedPath)) {
+        errors.push(`Missing generated flame interaction profile: ${paths.interactionGeneratedPath}`);
+      } else {
+        const generatedInteraction = fs.readFileSync(paths.interactionGeneratedPath, 'utf8');
+        try { parseSdl(generatedInteraction); } catch (error) {
+          errors.push(`Invalid generated flame interaction SDL ${paths.interactionGeneratedPath}: ${error.message}`);
+        }
+        const unsafeNumbers = unsafeSdlNumbers(generatedInteraction);
+        if (unsafeNumbers.length) errors.push(`GEM-unsafe numeric notation in ${paths.interactionGeneratedPath}: ${unsafeNumbers.join(', ')}`);
+        if (!generatedInteraction.includes(`{"${manifest.entityId} tank"`)) {
+          errors.push(`Generated flame interaction lacks entity block for ${manifest.entityId}.`);
+        }
+        for (const profile of flameProfiles) {
+          for (const token of [
+            `{add_view "${profile.view}" "${profile.place}" "${profile.foresight}"}`,
+            `("${profile.macro}" args ${profile.place} ${profile.rangeM} ${profile.foresightIndex} ${profile.speed})`
+          ]) {
+            if (!generatedInteraction.includes(token)) {
+              errors.push(`Generated flame interaction lacks ${token}.`);
+            }
+          }
+        }
+      }
+      if (definition.includes('("flame_weapon"')) {
+        errors.push('Playable definition contains unsafe inline flame interaction macro; use interaction_entity instead.');
       }
     }
     const smoke = manifest.weapon && manifest.weapon.smokeLaunchers;
@@ -1936,6 +2464,50 @@ function validatePlayableVehicle(modRoot) {
     }
     if (!definition.includes(`range(${Number(manifest.mobility.fuel.rangeKm).toFixed(3)})`)) {
       errors.push('Playable definition uses the wrong Sprocket fuel range.');
+    }
+    const engineSound = manifest.mobility && manifest.mobility.engineSound;
+    if (!engineSound || !Array.isArray(engineSound.props) || !engineSound.props.includes('engine')) {
+      errors.push('Playable manifest lacks an engine sound profile.');
+    } else {
+      if (definition.includes('{on "add_movement_sound" overload')) {
+        errors.push('Playable definition contains unsafe root-level add_movement_sound handler.');
+      }
+      for (const prop of engineSound.props) {
+        if (!definition.includes(`"${prop}"`)) {
+          errors.push(`Playable definition lacks engine sound prop "${prop}".`);
+        }
+      }
+      const soundProfile = engineSoundInteractionProfile(engineSound);
+      if (!manifest.interactionEntity || manifest.interactionEntity.enabled !== true) {
+        errors.push('Playable manifest lacks native interaction_entity engine-sound metadata.');
+      }
+      if (!soundProfile) {
+        errors.push('Playable manifest lacks a valid native engine-sound macro.');
+      } else {
+        if (!manifest.interactionEntity || !manifest.interactionEntity.engineSound ||
+          manifest.interactionEntity.engineSound.macro !== soundProfile.macro) {
+          errors.push(`Playable interaction metadata lacks ${soundProfile.macro}.`);
+        }
+        if (!fs.existsSync(paths.interactionEntitySetPath)) {
+          errors.push(`Missing interaction_entity include set: ${paths.interactionEntitySetPath}`);
+        } else {
+          const entitySet = fs.readFileSync(paths.interactionEntitySetPath, 'utf8');
+          if (!entitySet.includes(S2G_INTERACTION_INCLUDE)) {
+            errors.push(`interaction_entity/entity.set lacks ${S2G_INTERACTION_INCLUDE}.`);
+          }
+        }
+        if (!fs.existsSync(paths.interactionGeneratedPath)) {
+          errors.push(`Missing generated engine-sound interaction profile: ${paths.interactionGeneratedPath}`);
+        } else {
+          const generatedInteraction = fs.readFileSync(paths.interactionGeneratedPath, 'utf8');
+          if (!generatedInteraction.includes(`{"${manifest.entityId} tank"`)) {
+            errors.push(`Generated interaction lacks entity block for ${manifest.entityId}.`);
+          }
+          if (!generatedInteraction.includes(`("${soundProfile.macro}")`)) {
+            errors.push(`Generated interaction lacks engine sound macro ${soundProfile.macro}.`);
+          }
+        }
+      }
     }
   }
   const fuel = manifest.mobility && manifest.mobility.fuel;
@@ -2120,6 +2692,9 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   };
   const definition = playableDefinition(ir, context);
   requireSecondaryWeaponReferences(options.gohInstall, definition.secondaryWeapons);
+  const interactionEntity = writePlayableInteractionEntity(paths, definition, {
+    gohInstall: options.gohInstall
+  });
   const extension = playableExtension(ir, paths.profile, visual);
   fs.mkdirSync(path.dirname(paths.localizationPath), { recursive: true });
   fs.writeFileSync(paths.defPath, normalizeSdlNumbers(definition.text), 'utf8');
@@ -2152,7 +2727,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     proxyManifest.entityId,
     ...paths.destroyedVariants.map((variant) => variant.entityId)
   ];
-  fs.writeFileSync(paths.localizationPath, localizationPot(runtimeEntityAliases, ir.identity.name), 'utf8');
+  fs.writeFileSync(paths.localizationPath, localizationPot(runtimeEntityAliases, ir.identity.name, paths.vehicleType), 'utf8');
   const damageInterface = options.gohInstall
     ? generateShermanDamageInterface(
       paths.root,
@@ -2200,6 +2775,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       utilityInventory: definition.utilityInventory,
       customAmmunition: customAmmunition.manifest
     },
+    interactionEntity,
     crew: {
       ...definition.crew,
       nativePlacement: definition.crewPlacement,
@@ -2210,7 +2786,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       powerHp: definition.powerHp,
       fallbackMethod: proxy.fallbackMethod,
       profile: definition.mobility,
-      fuel: definition.fuel
+      fuel: definition.fuel,
+      engineSound: definition.engineSound
     },
     armor: extension.armor,
     destroyedVariants: paths.destroyedVariants.map((variant) => ({
@@ -2248,10 +2825,22 @@ module.exports = {
   sprocketSecondaryWeaponProfile,
   sprocketSmokeLauncherProfile,
   smokeScreenDefinition,
+  engineSoundCatalog,
+  normalizeEngineSoundOverride,
+  engineSoundProfile,
+  engineSoundDefinition,
+  secondaryWeaponProps,
   vehicleProps,
   spareArmorModules,
   externalSpareArmorExtension,
   externalSpareArmorProfile,
+  flameInteractionProfiles,
+  flameInteractionBlock,
+  engineSoundInteractionProfile,
+  playableInteractionBlock,
+  mergeGeneratedInteractionBlock,
+  ensureS2gInteractionInclude,
+  writePlayableInteractionEntity,
   secondaryWeaponDefinition,
   secondaryWeaponControllerDefinition,
   secondaryAmmoInventory,

@@ -36,6 +36,12 @@ function isPathInside(root, candidate) {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
+function isDirectLocalModPath(goh, candidate) {
+  const modsRoot = path.resolve(path.resolve(goh), 'mods');
+  const resolved = path.resolve(candidate);
+  return isPathInside(modsRoot, resolved) && path.dirname(resolved).toLowerCase() === modsRoot.toLowerCase();
+}
+
 function requireDirectory(candidate, label) {
   const resolved = path.resolve(String(candidate || ''));
   let stat;
@@ -114,6 +120,7 @@ function publicJob(job) {
     message: job.message,
     output: job.output || null,
     modName: job.modName || null,
+    directLocalMod: Boolean(job.directLocalMod),
     startedAt: job.startedAt,
     finishedAt: job.finishedAt || null,
     exitCode: job.exitCode,
@@ -212,8 +219,17 @@ function conversionRequest(body) {
     throw error;
   }
   const modName = slugify(body.modName || path.basename(source, path.extname(source)));
-  const output = path.resolve(DEFAULT_OUTPUT_ROOT, modName);
-  if (!isPathInside(DEFAULT_OUTPUT_ROOT, output)) throw new Error('Dossier de sortie non autorisé.');
+  const localModPath = String(body.localModPath || '').trim();
+  const directLocalMod = Boolean(localModPath);
+  const output = directLocalMod
+    ? requireDirectory(localModPath, 'Mod local existant')
+    : path.resolve(DEFAULT_OUTPUT_ROOT, modName);
+  if (directLocalMod && !isDirectLocalModPath(goh, output)) {
+    const error = new Error('Le mod local doit etre un dossier direct dans Gates of Hell/mods, pas un mod Workshop.');
+    error.code = 'INVALID_LOCAL_MOD_TARGET';
+    throw error;
+  }
+  if (!directLocalMod && !isPathInside(DEFAULT_OUTPUT_ROOT, output)) throw new Error('Dossier de sortie non autorisé.');
   fs.mkdirSync(DEFAULT_LOG_ROOT, { recursive: true });
   fs.mkdirSync(DEFAULT_JOB_ROOT, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -235,12 +251,22 @@ function conversionRequest(body) {
     '--cancel-file', cancelFile,
     '--progress-json'
   ];
+  if (directLocalMod) args.push('--merge-local-mod');
   if (vehicleType) args.push('--vehicle-type', vehicleType);
   if (vehicleFolder) args.push('--vehicle-folder', vehicleFolder);
   if (loadoutFile) args.push('--loadout', loadoutFile);
   return {
     args,
-    metadata: { output, modName, cancelFile, loadoutFile, goh, vehicleType: vehicleType || null, vehicleFolder: vehicleFolder || null }
+    metadata: {
+      output,
+      modName: directLocalMod ? path.basename(output) : modName,
+      cancelFile,
+      loadoutFile,
+      goh,
+      vehicleType: vehicleType || null,
+      vehicleFolder: vehicleFolder || null,
+      directLocalMod
+    }
   };
 }
 
@@ -340,7 +366,10 @@ function createRequestHandler(options = {}) {
       }
       if (request.method === 'GET' && url.pathname === '/api/preview') {
         const output = requireDirectory(url.searchParams.get('output'), 'Mod converti');
-        if (!isPathInside(DEFAULT_OUTPUT_ROOT, output)) {
+        const gohParameter = url.searchParams.get('goh');
+        const localGoh = gohParameter ? requireDirectory(gohParameter, 'Installation Gates of Hell') : null;
+        const allowedLocalMod = localGoh && isDirectLocalModPath(localGoh, output);
+        if (!isPathInside(DEFAULT_OUTPUT_ROOT, output) && !allowedLocalMod) {
           throw Object.assign(new Error('La preview doit provenir du dossier de staging géré.'), { code: 'UNMANAGED_MOD' });
         }
         return sendJson(response, 200, buildPreviewScene(output));
@@ -353,7 +382,8 @@ function createRequestHandler(options = {}) {
         const source = requireBlueprint(body.source, factions);
         return sendJson(response, 200, buildLoadoutAnalysis(source, {
           sprocketInstall: sprocket,
-          gohInstall: goh
+          gohInstall: goh,
+          vehicleType: body.vehicleType || null
         }));
       }
       if (request.method === 'GET' && /^\/api\/jobs\/[a-f0-9]+$/.test(url.pathname)) {

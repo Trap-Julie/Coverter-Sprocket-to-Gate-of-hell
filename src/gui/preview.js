@@ -106,6 +106,15 @@ function multiplyTransform(parent, local) {
   };
 }
 
+function basisRowsToTransformMatrix(values) {
+  const rows = values.slice(0, 9).map(Number);
+  return [
+    rows[0], rows[3], rows[6],
+    rows[1], rows[4], rows[7],
+    rows[2], rows[5], rows[8]
+  ];
+}
+
 function localTransformFromBone(node) {
   const local = identityTransform();
   for (const child of groups(node, 'brace')) {
@@ -114,9 +123,9 @@ function localTransformFromBone(node) {
     if (name === 'Position' && values.length >= 3) {
       local.t = values.slice(0, 3);
     } else if (name === 'orientation' && values.length >= 9) {
-      local.m = values.slice(0, 9);
+      local.m = basisRowsToTransformMatrix(values);
     } else if (name === 'matrix34' && values.length >= 12) {
-      local.m = values.slice(0, 9);
+      local.m = basisRowsToTransformMatrix(values);
       local.t = values.slice(9, 12);
     }
   }
@@ -184,7 +193,8 @@ function collectVolumeInstances(root, entityDirectory, visualManifest, playableM
 }
 
 function rounded(value) {
-  return Math.round(Number(value) * 1000) / 1000;
+  const result = Math.round(Number(value) * 1000) / 1000;
+  return Object.is(result, -0) ? 0 : result;
 }
 
 function gemToPreview(position) {

@@ -350,6 +350,33 @@ function authoredArrayEnd(entry, fallbackEnd) {
   return origin + offset + length;
 }
 
+const COMPACT_PAIRED_ROADWHEEL_MOUNT_GUIDS = new Set([
+  // Used by 41M 44 and AV-8 B. This Sprocket mount is a compact paired bogie:
+  // wheel-to-wheel spacing comes from the wheel array, while mount scale
+  // controls the suspension mesh. Reusing the mount visual length as wheel
+  // spacing pushes the pairs into the sprocket/idler area.
+  'a5d242f0-ab76-4f51-b8c0-5ffd795c9130'
+]);
+
+function isCompactPairedRoadwheelMount(entry) {
+  return Boolean(entry) &&
+    entry.kind === 'roadwheel' &&
+    String(entry.suspensionKind || '').toLowerCase() === 'generic' &&
+    COMPACT_PAIRED_ROADWHEEL_MOUNT_GUIDS.has(String(entry.mountPartGuid || '').toLowerCase());
+}
+
+function compactPairedRoadwheelAxleStepM(entry) {
+  if (!isCompactPairedRoadwheelMount(entry)) return null;
+  const array = entry && entry.array || {};
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  if (spacingMode !== 0 || perGroup <= 1) return null;
+  const diameterM = Math.max(0, Number(entry.diameterM) || 0);
+  const spacingM = Math.max(0, Number(array.spacingM) || 0);
+  const axleStepM = diameterM + spacingM;
+  return Number.isFinite(axleStepM) && axleStepM > 0 ? axleStepM : null;
+}
+
 function genericPairedRoadwheelGroupPositions(entry, count, start, end) {
   const array = entry && entry.array || {};
   const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
@@ -370,22 +397,26 @@ function genericPairedRoadwheelGroupPositions(entry, count, start, end) {
   const mountScale = Math.max(0, Number(entry.mountScale) || 0);
   const mountAssemblyLengthM = Math.max(0, Number(entry.mountAssemblyLengthM) || 0);
   if (mountScale <= 0 || mountAssemblyLengthM <= 0) return null;
-  const axleStepM = mountAssemblyLengthM * mountScale;
+  const axleStepM = compactPairedRoadwheelAxleStepM(entry) || mountAssemblyLengthM * mountScale;
   if (!Number.isFinite(axleStepM) || axleStepM <= 0) return null;
 
-  // Generic paired mounts (example: 41M 44) store the array span as the
-  // envelope occupied by all roadwheel axles. The per-group wheels are later
-  // expanded around each group centre, so spreading the centres over the full
-  // span makes the first/last wheel overshoot into the sprocket/idler and
-  // changes the track shape. Inset centres by half the paired-axle step so the
-  // final wheel centres preserve the authored Sprocket span exactly.
+  // Generic paired Uniform mounts are compact bogie blocks.
+  // Stretching their group centres over the full authored span places the
+  // first/last wheel directly at the sprocket/idler extremes and deforms the
+  // track contour. Keep the Sprocket-authored bogie size, add the authored
+  // group spacing, then centre the resulting block inside the array span.
   const direction = Math.sign(end - start) || 1;
-  const firstGroupCenter = start + direction * (axleStepM / 2);
-  const lastGroupCenter = end - direction * (axleStepM / 2);
-  if (direction * (lastGroupCenter - firstGroupCenter) < -1e-9) return null;
+  const span = Math.abs(end - start);
+  const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
+  const groupStepM = axleStepM + groupSpacingM;
+  const blockLengthM = axleStepM + Math.max(0, count - 1) * groupStepM;
+  if (!Number.isFinite(blockLengthM) || blockLengthM <= 0 || blockLengthM > span + 1e-9) return null;
 
-  const groupStep = count > 1 ? (lastGroupCenter - firstGroupCenter) / (count - 1) : 0;
-  return Array.from({ length: count }, (_unused, group) => firstGroupCenter + group * groupStep);
+  const arrayCenter = (start + end) / 2;
+  const firstGroupCenter = arrayCenter - direction * ((count - 1) * groupStepM / 2);
+  return Array.from({ length: count }, (_unused, group) =>
+    firstGroupCenter + direction * group * groupStepM
+  );
 }
 
 function torsionBarRoadwheelGroupPositions(entry, count, start, end) {
@@ -666,6 +697,7 @@ function appendProceduralParts(mesh, ir) {
 
 module.exports = {
   expandedArrayPositions,
+  compactPairedRoadwheelAxleStepM,
   appendTrackRun,
   appendWidthCylinder,
   appendLocalFrustum,

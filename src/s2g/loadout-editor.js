@@ -16,7 +16,11 @@ const {
   resolvePlayableGuns,
   sprocketMainAmmunitionProfile,
   shareEmptyCannonAmmunition,
-  sprocketCrewProfile
+  sprocketCrewProfile,
+  classificationProfile,
+  normalizeVehicleType,
+  engineSoundCatalog,
+  engineSoundProfile
 } = require('./goh/playable-vehicle');
 
 const MACHINE_GUN_LABELS = Object.freeze({
@@ -24,7 +28,16 @@ const MACHINE_GUN_LABELS = Object.freeze({
   mg34_port: 'MG 34 (Allemagne)',
   browning_50_roof: 'Browning M2 .50 (USA)',
   dshkm_roof: 'DShK 12,7 mm (URSS)',
-  besa_turret: 'Besa 7,92 mm'
+  besa_turret: 'Besa 7,92 mm',
+  mg42_tank_port: 'MG 42 tank (Allemagne)',
+  dt_tank: 'DT 7,62 mm (URSS)',
+  sg43_tank: 'SG-43 7,62 mm (URSS)',
+  vickers_tank: 'Vickers tank 7,7 mm (UK)',
+  berezin_roof: 'Berezin UB 12,7 mm (URSS)',
+  maxim_1910_turret: 'Maxim 1910/30 7,62 mm',
+  maxim_m09_31_turret: 'Maxim M09/31 7,62 mm',
+  maxim_m32_turret: 'Maxim M/32 7,62 mm',
+  vehicle_flamethrower: 'Lance-flammes véhicule'
 });
 
 function machineGunCatalog() {
@@ -151,11 +164,13 @@ function buildLoadoutAnalysis(source, options = {}) {
   const ammunition = shareEmptyCannonAmmunition(ir, guns.map((gun, index) =>
     sprocketMainAmmunitionProfile(ir, gun, index)
   ));
+  const vehicleType = normalizeVehicleType(options.vehicleType || ir.classification.type);
+  const defaultEngineSound = engineSoundProfile(null, classificationProfile(vehicleType));
   return {
     source: absoluteSource,
     vehicle: {
       name: ir.identity.name,
-      classification: ir.classification.type,
+      classification: vehicleType,
       crewCount: ir.crew.occupiedSeatCount,
       cannonCount: ir.weapons.length,
       rackCapacity: ir.ammunition.totalRoundCapacity
@@ -188,13 +203,19 @@ function buildLoadoutAnalysis(source, options = {}) {
       };
     }),
     machineGuns: machineGunPositions(ir, options.sprocketInstall),
-    machineGunCatalog: machineGunCatalog()
+    machineGunCatalog: machineGunCatalog(),
+    engineSound: {
+      defaultMacro: defaultEngineSound.macro,
+      defaultLabel: defaultEngineSound.label,
+      options: engineSoundCatalog(vehicleType)
+    }
   };
 }
 
 module.exports = {
   MACHINE_GUN_LABELS,
   machineGunCatalog,
+  engineSoundCatalog,
   machineGunPositions,
   ammunitionRows,
   customShellDefaults,

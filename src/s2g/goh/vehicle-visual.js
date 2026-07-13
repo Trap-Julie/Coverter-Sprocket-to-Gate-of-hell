@@ -742,6 +742,32 @@ function crossProduct(left, right) {
   ];
 }
 
+function nativeFlameForesightAliases(loadoutOverrides) {
+  const aliases = new Map();
+  const machineGuns = loadoutOverrides && Array.isArray(loadoutOverrides.machineGuns)
+    ? loadoutOverrides.machineGuns
+    : [];
+  for (const entry of machineGuns) {
+    if (String(entry && entry.kind || '').toLowerCase() === 'vehicle_flamethrower') {
+      aliases.set(Number(entry.sourceObjectVuid), 'foresight4');
+    }
+  }
+  return aliases;
+}
+
+function applyNativeWeaponVisualAliases(sprocketAccessories, loadoutOverrides) {
+  if (!sprocketAccessories || !sprocketAccessories.profile) return sprocketAccessories;
+  const aliases = nativeFlameForesightAliases(loadoutOverrides);
+  if (!aliases.size) return sprocketAccessories;
+  for (const instance of sprocketAccessories.profile.instances || []) {
+    if (!instance.secondaryWeapon) continue;
+    const alias = aliases.get(Number(instance.objectVuid));
+    if (!alias) continue;
+    instance.secondaryWeapon.nativeForesightAlias = alias;
+  }
+  return sprocketAccessories;
+}
+
 function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOffset = [0, 0, 0]) {
   const instances = sprocketAccessories && sprocketAccessories.profile &&
     sprocketAccessories.profile.instances || [];
@@ -757,10 +783,30 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
             const right = normalizedDirection(crossProduct(referenceUp, forward));
             return [forward, right, normalizedDirection(crossProduct(forward, right))];
           })();
-      const muzzleDistance = Math.max(0.1, Math.hypot(...(weapon.muzzlePositionLocalGem || [1, 0, 0])));
+      const muzzleLocal = Array.isArray(weapon.muzzlePositionLocalGem) && weapon.muzzlePositionLocalGem.length >= 3
+        ? weapon.muzzlePositionLocalGem.slice(0, 3).map(Number)
+        : [1, 0, 0];
+      const safeMuzzleLocal = muzzleLocal.every((value) => Number.isFinite(value)) &&
+          Math.hypot(...muzzleLocal) > 1e-6
+        ? muzzleLocal
+        : [0.1, 0, 0];
       const position = weapon.positionGem.map((value, axis) =>
         Number(value) + Number(positionOffset[axis] || 0)
       );
+      const foresightNames = [...new Set([
+        weapon.foresightBone,
+        weapon.nativeForesightAlias
+      ].filter(Boolean))];
+      const foresightBones = foresightNames.map((name) => [
+        `    {bone "${name}"`,
+        '      {matrix34',
+        '        1 0 0',
+        '        0 0 -1',
+        '        0 1 0',
+        `        ${safeMuzzleLocal.join(' ')}`,
+        '      }',
+        '    }'
+      ].join('\n'));
       return [
         `{bone revolute "${weapon.yawBone}"`,
         `  {limits ${weapon.yawLimitsDeg.join(' ')}}`,
@@ -789,14 +835,7 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
         '      }',
         `      {VolumeView "${weapon.assetFileName}"}`,
         '    }',
-        `    {bone "${weapon.foresightBone}"`,
-        '      {matrix34',
-        '        1 0 0',
-        '        0 0 -1',
-        '        0 1 0',
-        `        ${muzzleDistance} 0 0`,
-        '      }',
-        '    }',
+        ...foresightBones,
         '  }',
         '}'
       ].join('\n');
@@ -1242,7 +1281,7 @@ function applyVehicleAtlasUv(paths, atlas, mesh, riggedGeometry, sprocketWeapons
     if (fileName.endsWith('.ply') && !knownAccessoryFiles.has(fileName)) preserveWritten(fileName, 'accessories');
   }
   return {
-    method: 'Sprocket source UVs preserved for runtime vehicle paint; editable atlas kept for decals and future zone editing',
+    method: 'Sprocket source UVs preserved for runtime vehicle paint; runtime-only atlas kept for decals',
     runtimeUvMode: 'preserve_sprocket_source_uv',
     atlasSize: atlas.size,
     paddingPixels: atlas.layout.paddingPixels,
@@ -1417,6 +1456,9 @@ function validateVehicleVisual(modRoot) {
     }
     if (!modelSource.includes(`{bone "${weapon.foresightBone}"`)) {
       errors.push(`Secondary weapon lacks foresight bone ${weapon.foresightBone}.`);
+    }
+    if (weapon.nativeForesightAlias && !modelSource.includes(`{bone "${weapon.nativeForesightAlias}"`)) {
+      errors.push(`Secondary weapon lacks native foresight alias ${weapon.nativeForesightAlias}.`);
     }
     for (const bone of [weapon.yawBone, weapon.pitchBone]) {
       if (!modelSource.includes(`{bone revolute "${bone}"`)) {
@@ -1777,7 +1819,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     paths.entityDirectory,
     sprocketWeapons
   );
-  const sprocketAccessories = includeSprocketRunningGear && primaryRig
+  const sprocketAccessories = applyNativeWeaponVisualAliases(includeSprocketRunningGear && primaryRig
     ? buildSprocketAccessoryAssets(vehicleIr, paths.entityDirectory, {
       sprocketInstall: options.sprocketInstall,
       gemScale: mesh.statistics.scale,
@@ -1786,7 +1828,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       cacheDirectory: options.sprocketCacheDirectory,
       material: 's2g_vehicle.mtl'
     })
-    : null;
+    : null, options.loadoutOverrides);
   const sprocketTextures = includeSprocketRunningGear
     ? exportSprocketTextures(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
@@ -2008,7 +2050,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       'Track-link meshes recentered on their Sprocket belt centreline before left/right placement.',
       'Placed 3D parts transformed with Unity Quaternion.Euler Z-X-Y surface frames.',
       'Sprocket paint, condition, grime, roughness, metallic and normal data baked into source-UV runtime textures.',
-      'Editable atlas still generated for decals, emblems and future per-zone repainting without stretching runtime UVs.'
+      'Only runtime textures are exported; no editable texture sidecar is written.'
     ],
     filesModified: [...new Set([
       path.relative(paths.root, paths.mdlPath),

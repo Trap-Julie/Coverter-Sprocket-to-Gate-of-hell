@@ -36,21 +36,20 @@ node src/s2g/cli.js calibrate-scale `
 - correction des normales orientées vers le centre de chaque structure ;
 - winding horaire GEM ;
 - UV Sprocket conservés pour la texture runtime ;
-- matériau local éditable, sans texture de carrosserie vanilla.
+- matériau local runtime, sans texture de carrosserie vanilla.
 
-## Peintures et emblèmes éditables
+## Peintures et emblèmes runtime
 
 Le premier `paintJob` du blueprint fournit la texture principale. Le générateur
 écrit une texture runtime complète (`textures/runtime/s2g_vehicle_diffuse.tga`)
 qui garde les UV Sprocket d'origine afin de conserver la densité du camouflage.
-Il écrit aussi `textures/editable/s2g_vehicle_atlas.png` et son plan
-`s2g_vehicle_atlas.json` pour les décals, emblèmes et le futur éditeur par zones.
+Les décals et emblèmes sont cuits directement dans des textures runtime.
 Le runtime utilise un diffuse unique, une carte specular dérivée de l'ARM et une
 normal map BC3 avec mipmaps.
 
 Chaque objet `decal`/`decalTransform` résolu produit un petit mesh projeté,
 attaché à `body`, `turret` ou `gun` selon sa hiérarchie. Les images d'emblème
-sont dédupliquées, copiées en PNG éditable et converties en TGA avec alpha. Le
+sont dédupliquées et converties en TGA runtime avec alpha. Le
 M6A1 de contrôle exporte 25 instances pour 6 emblèmes uniques ; l'AV-3 actuel
 n'a aucun décal placé et exporte seulement son camouflage.
 

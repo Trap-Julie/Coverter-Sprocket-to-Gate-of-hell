@@ -24,7 +24,7 @@ const { vehicleBlueprintFiles, auditLibrary, markdownAudit } = require('../src/s
 const { parseSteamLibraryFolders, discoverGamePaths } = require('../src/s2g/path-discovery');
 const { createOperationReporter } = require('../src/s2g/operation');
 const { clearManagedCache } = require('../src/s2g/cache-management');
-const { machineGunCatalog, ammunitionRows } = require('../src/s2g/loadout-editor');
+const { machineGunCatalog, ammunitionRows, engineSoundCatalog: loadoutEngineSoundCatalog } = require('../src/s2g/loadout-editor');
 const {
   validateCustomShell,
   patchGunDefinition,
@@ -115,8 +115,10 @@ const {
 } = require('../src/s2g/geometry/raster');
 const {
   vehicleAtlasLayout,
-  remapMeshUvToAtlas
+  remapMeshUvToAtlas,
+  exportSprocketTextures
 } = require('../src/s2g/geometry/sprocket-textures');
+const { exportSprocketPartMaterial } = require('../src/s2g/geometry/sprocket-materials');
 const {
   resolvePrimaryTurretRig,
   resolveWeaponRigPlan,
@@ -176,9 +178,20 @@ const {
   sprocketSecondaryWeaponProfile,
   sprocketSmokeLauncherProfile,
   smokeScreenDefinition,
+  engineSoundCatalog,
+  normalizeEngineSoundOverride,
+  engineSoundProfile,
+  engineSoundDefinition,
+  secondaryWeaponProps,
   vehicleProps,
   externalSpareArmorExtension,
   externalSpareArmorProfile,
+  flameInteractionProfiles,
+  flameInteractionBlock,
+  engineSoundInteractionProfile,
+  playableInteractionBlock,
+  mergeGeneratedInteractionBlock,
+  ensureS2gInteractionInclude,
   secondaryWeaponDefinition,
   secondaryAmmoInventory,
   applyCannonAmmunitionOverrides,
@@ -325,6 +338,29 @@ test('GUI builds a shell-free conversion command with managed output and cancell
   assert.ok(request.args.includes('usa/custom_td'));
   assert.strictEqual(request.metadata.modName, 'nova_two_a');
   assert.strictEqual(isPathInside(DEFAULT_OUTPUT_ROOT, request.metadata.output), true);
+  const localMod = path.join(goh, 'mods', 'existing_local_mod');
+  fs.mkdirSync(localMod, { recursive: true });
+  fs.writeFileSync(path.join(localMod, 'mod.info'), '{mod {name "Existing Local"}}', 'utf8');
+  const direct = conversionRequest({
+    factions,
+    sprocket,
+    goh,
+    source,
+    scale: 25,
+    modName: 'Ignored For Direct',
+    localModPath: localMod
+  });
+  assert.strictEqual(direct.metadata.output, localMod);
+  assert.strictEqual(direct.metadata.modName, 'existing_local_mod');
+  assert.strictEqual(direct.metadata.directLocalMod, true);
+  assert.ok(direct.args.includes('--merge-local-mod'));
+  assert.throws(() => conversionRequest({
+    factions,
+    sprocket,
+    goh,
+    source,
+    localModPath: path.dirname(goh)
+  }), (error) => error.code === 'INVALID_LOCAL_MOD_TARGET');
   assert.strictEqual(safeTokenMatch('launcher-secret', 'launcher-secret'), true);
   assert.strictEqual(safeTokenMatch('launcher-secret', 'wrong-secret'), false);
   assert.strictEqual(safeTokenMatch('', ''), false);
@@ -347,7 +383,12 @@ test('GUI builds a WebGL preview scene from staged GoH EPLY meshes', () => {
   fs.writeFileSync(path.join(entityDirectory, 's2g_preview_vehicle.mdl'), `{skeleton
   {bone "basis"
     {bone "turret"
-      {Position 0 2 3}
+      {matrix34
+        1 0 0
+        0 0 1
+        0 -1 0
+        0 2 3
+      }
       {VolumeView "body.ply"}
     }
   }
@@ -362,7 +403,7 @@ test('GUI builds a WebGL preview scene from staged GoH EPLY meshes', () => {
   assert.deepStrictEqual(preview.meshes[0].color, [0.502, 0.251, 0.125, 1]);
   assert.strictEqual(preview.meshes[0].bone, 'turret');
   assert.strictEqual(preview.meshes[0].positions.length, 72);
-  assert.deepStrictEqual(preview.bounds, { min: [-1, 3, -3], max: [1, 5, -1] });
+  assert.deepStrictEqual(preview.bounds, { min: [-1, 2, -2], max: [1, 4, 0] });
 });
 
 test('extracts normalized vehicle data', () => {
@@ -499,7 +540,7 @@ test('plans independent bones for multiple turret rings and gun mounts', () => {
   assert.deepStrictEqual(plan.turrets.flatMap((turret) => turret.guns.map((gun) => gun.bone)), ['gun_rot', 'gun_rot1']);
 });
 
-test('converts editable PNG textures to uncompressed GoH TGA textures', () => {
+test('converts PNG textures to runtime GoH TGA and DDS textures', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const image = decodePng(png);
   assert.strictEqual(image.width, 1);
@@ -521,7 +562,7 @@ test('converts editable PNG textures to uncompressed GoH TGA textures', () => {
   assert.strictEqual(dds.readUInt32LE(28), 3);
 });
 
-test('bakes Sprocket saturation tint condition and grime into editable paint', () => {
+test('bakes Sprocket saturation tint condition and grime into runtime paint', () => {
   const source = { width: 1, height: 1, rgba: Buffer.from([200, 100, 50, 255]) };
   const clean = applyPaintJob(source, {
     tint: [1, 1, 1], saturation: 1, condition: 1, grime: 0
@@ -542,7 +583,7 @@ test('bakes Sprocket saturation tint condition and grime into editable paint', (
   assert.deepStrictEqual([...masked.rgba], [100, 100, 100, 255, 20, 40, 60, 255]);
 });
 
-test('assigns non-overlapping editable atlas zones to vehicle components', () => {
+test('assigns non-overlapping runtime atlas zones to vehicle components', () => {
   const atlas = vehicleAtlasLayout(3);
   const zones = Object.values(atlas.zones);
   for (let left = 0; left < zones.length; left += 1) {
@@ -566,6 +607,35 @@ test('assigns non-overlapping editable atlas zones to vehicle components', () =>
     assert.ok(vertex.uv[0] >= atlas.zones.gun.x && vertex.uv[0] <= atlas.zones.gun.x + atlas.zones.gun.width);
     assert.ok(vertex.uv[1] >= atlas.zones.gun.y && vertex.uv[1] <= atlas.zones.gun.y + atlas.zones.gun.height);
   }
+});
+
+test('exports only runtime texture files for vehicle paint and part materials', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-runtime-textures-'));
+  const vehicle = exportSprocketTextures({
+    source: { path: fixture },
+    appearance: { paintJobs: [], decals: [] }
+  }, directory);
+  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_diffuse.tga'));
+  assert.ok(vehicle.references.every((entry) => !entry.includes('/editable/')));
+  assert.strictEqual(fs.existsSync(path.join(directory, 'textures', 'editable')), false);
+
+  const basePath = path.join(directory, 'base.png');
+  fs.writeFileSync(basePath, encodePng({ width: 1, height: 1, rgba: Buffer.from([80, 120, 160, 255]) }));
+  const material = exportSprocketPartMaterial({
+    id: 'part_test',
+    entityDirectory: directory,
+    materialGuid: 'mat',
+    inspection: {
+      extracted: { assetPath: 'asset', bundleName: 'bundle' },
+      base: basePath,
+      normal: null,
+      arm: null,
+      mask: null
+    }
+  });
+  assert.ok(material.references.includes('textures/runtime/part_test_diffuse.tga'));
+  assert.ok(material.references.every((entry) => !entry.includes('/editable/')));
+  assert.strictEqual(fs.existsSync(path.join(directory, 'textures', 'editable')), false);
 });
 
 test('audits a Sprocket vehicle library for automatic-conversion blockers', () => {
@@ -699,7 +769,7 @@ test('maps each Sprocket smoke-launcher object to three native grenades', () => 
   assert.strictEqual(smoke.fixedRangeM, 35);
   assert.deepStrictEqual(smoke.launchers[0].shotBones, ['smoke_shot1', 'smoke_shot2', 'smoke_shot3']);
   assert.ok(smokeScreenDefinition(smoke).includes('{itemTags "grenade nbks"}'));
-  assert.strictEqual(vehicleProps({ props: 'medium' }, smoke), '"medium" "vision_lev04" "muzzle_75mm_76mm" "diesel" "smoke" "4in_2x"');
+  assert.strictEqual(vehicleProps({ props: 'medium' }, smoke), '"medium" "vision_lev04" "muzzle_75mm_76mm" "engine" "diesel" "smoke" "4in_2x"');
   assert.ok(vehicleAmmoInventory([], { weapons: [] }, smoke).includes('{item "nbks grenade" 6}'));
   assert.ok(vehicleAmmoInventory([], { weapons: [] }, smoke).includes('{item "satchel_charge_usa" 1}'));
   assert.deepStrictEqual(vehicleUtilityInventoryProfile({ explosiveChargeItem: 'satchel_charge_eng', explosiveChargeCount: 2 }), {
@@ -787,7 +857,127 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.strictEqual(mg.weapons[0].gohWeaponId, 'mg34_tank');
   assert.strictEqual(mg.weapons[0].reserveRounds, 420);
   assert.deepStrictEqual(mg.weapons[0].sourcePositionM, [1, 2, 3]);
+  const maxim = applySecondaryWeaponOverrides({ weapons: [{
+    sourceObjectVuid: 78, rigRole: 'turret', sourcePartGuid: 'x', sourcePartName: 'port',
+    place: 's2g_mgun2', foresightBone: 'f2', yawBone: 'y2', pitchBone: 'p2',
+    sourcePositionM: [4, 5, 6], operator: { gohPlace: 'charger' }, operable: true
+  }] }, { machineGuns: [{ sourceObjectVuid: 78, kind: 'maxim_1910_turret', reserveRounds: 2500 }] });
+  assert.strictEqual(maxim.weapons[0].gohWeaponId, 'maxim_1910_30');
+  assert.strictEqual(maxim.weapons[0].ammoInventoryItem, 'ammo mgun_rus belt ap');
+  const flamer = applySecondaryWeaponOverrides({ weapons: [{
+    sourceObjectVuid: 79, rigRole: 'body', sourcePartGuid: 'x', sourcePartName: 'port',
+    place: 's2g_mgun3', foresightBone: 'f3', yawBone: 'y3', pitchBone: 'p3',
+    nativeForesightAlias: 'foresight4',
+    sourcePositionM: [7, 8, 9], operator: { gohPlace: 'gunner3' }, operable: true
+  }] }, { machineGuns: [{ sourceObjectVuid: 79, kind: 'vehicle_flamethrower', reserveRounds: 450 }] });
+  assert.strictEqual(flamer.weapons[0].gohSetCategory, 'flame');
+  assert.strictEqual(flamer.weapons[0].weaponType, 'secondary_flamer');
+  assert.strictEqual(flamer.weapons[0].gohWeaponId, 'e4_5_flame_thrower');
+  assert.deepStrictEqual(secondaryWeaponProps(flamer), ['flame']);
+  const flameDefinition = secondaryWeaponDefinition(flamer);
+  assert.ok(flameDefinition.includes('{place "flamer1"'));
+  assert.ok(flameDefinition.includes('{type "secondary_flamer"}'));
+  assert.ok(flameDefinition.includes('{foresight "foresight4"}'));
+  assert.ok(flameDefinition.includes('("abm_mgun")'));
+  assert.ok(flameDefinition.includes('{basic}'));
+  assert.ok(!flameDefinition.includes('{ai_in_manual}'));
+  const flameVisualFragment = secondaryWeaponForesightFragment({ profile: { instances: [{
+    role: 'body',
+    secondaryWeapon: {
+      index: 3,
+      yawBone: 'y3',
+      pitchBone: 'p3',
+      yawLimitsDeg: [-10, 10],
+      pitchLimitsDeg: [-8, 12],
+      assetFileName: 'flamer.ply',
+      foresightBone: 'f3',
+      nativeForesightAlias: 'foresight4',
+      basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+      muzzlePositionLocalGem: [2, -0.4, -0.7],
+      positionGem: [0, 0, 0]
+    }
+  }] } }, 'body');
+  assert.ok(flameVisualFragment.includes('{bone "f3"'));
+  assert.ok(flameVisualFragment.includes('{bone "foresight4"'));
+  assert.ok(flameVisualFragment.includes('2 -0.4 -0.7'));
+  assert.ok(vehicleProps({ props: 'medium' }, null, undefined, flamer).includes('"flame"'));
+  assert.ok(vehicleAmmoInventory([], flamer).includes('{item "ammo flame_thrower" 450}'));
+  const flameInteractionProfilesList = flameInteractionProfiles(flamer);
+  assert.deepStrictEqual(flameInteractionProfilesList.map((entry) => ({
+    place: entry.place,
+    foresight: entry.foresight,
+    macro: entry.macro,
+    rangeM: entry.rangeM,
+    speed: entry.speed
+  })), [{
+    place: 'flamer1',
+    foresight: 'foresight4',
+    macro: 'flame_weapon',
+    rangeM: 55,
+    speed: 40
+  }]);
+  const flameInteraction = flameInteractionBlock('s2g_test_flamer', flamer);
+  assert.ok(flameInteraction.includes('{"s2g_test_flamer tank"'));
+  assert.ok(flameInteraction.includes('{add_view "flamer_fire_tank" "flamer1" "foresight4"}'));
+  assert.ok(flameInteraction.includes('("flame_weapon" args flamer1 55 4 40)'));
+  parseSdl(flameInteraction);
+  const entitySet = ensureS2gInteractionInclude('{entities\n\t(include "tank/tank-specifics.inc")\n}\n');
+  assert.ok(entitySet.includes('(include "s2g/generated.inc")'));
+  parseSdl(entitySet);
+  const mergedInteraction = mergeGeneratedInteractionBlock('', 's2g_test_flamer', flameInteraction);
+  assert.ok(mergedInteraction.includes('BEGIN S2G s2g_test_flamer'));
+  assert.strictEqual(mergeGeneratedInteractionBlock(mergedInteraction, 's2g_test_flamer', '').trim(), '');
+  const engineSound = engineSoundProfile({ fuelType: 'fuel' }, { props: 'medium' });
+  assert.deepStrictEqual(engineSoundInteractionProfile(engineSound), {
+    macro: 'pz4_sound',
+    engineBase: 'pz4',
+    fuelType: 'fuel'
+  });
+  const heavyEngineSound = engineSoundProfile({ fuelType: 'diesel' }, { props: 'heavy' }, { macro: 'pz6_sound' });
+  assert.strictEqual(heavyEngineSound.macro, 'pz6_sound');
+  assert.strictEqual(heavyEngineSound.engineBase, 'pz6');
+  assert.strictEqual(heavyEngineSound.selection, 'pz6_sound');
+  assert.ok(engineSoundCatalog('heavy_tank').some((entry) => entry.macro === 'pz6_sound' && entry.recommended));
+  assert.ok(loadoutEngineSoundCatalog('light_tank').some((entry) => entry.macro === 'bt_sound' && entry.recommended));
+  assert.strictEqual(normalizeEngineSoundOverride('Auto'), null);
+  assert.throws(() => normalizeEngineSoundOverride({ macro: 'missing_sound' }), /Unsupported engine sound macro/);
+  const playableInteraction = playableInteractionBlock('s2g_test_vehicle', {
+    engineSound,
+    secondaryWeapons: flamer
+  });
+  assert.ok(playableInteraction.includes('{"s2g_test_vehicle tank"'));
+  assert.ok(playableInteraction.includes('("pz4_sound")'));
+  assert.ok(playableInteraction.includes('{add_view "flamer_fire_tank" "flamer1" "foresight4"}'));
+  parseSdl(playableInteraction);
+  const reassignedFlamer = applySecondaryWeaponOverrides({ weapons: [{
+    sourceObjectVuid: 80, rigRole: 'body', sourcePartGuid: 'x', sourcePartName: 'port',
+    place: 's2g_mgun5', foresightBone: 'f5', yawBone: 'y5', pitchBone: 'p5',
+    sourcePositionM: [0, 0, 0], operator: { gohPlace: 'commander' }, operable: true
+  }] }, { machineGuns: [{ sourceObjectVuid: 80, kind: 'vehicle_flamethrower', reserveRounds: 300 }] }, {
+    assignments: [
+      { objectVuid: 1, sourceRole: 'commander', gohPlace: 'commander', sourcePositionM: [0, 0, 0] },
+      { objectVuid: 2, sourceRole: 'gunner', gohPlace: 'gunner3', sourcePositionM: [1, 0, 0] }
+    ]
+  });
+  assert.strictEqual(reassignedFlamer.weapons[0].operator.gohPlace, 'gunner3');
+  const coaxFlamer = {
+    weapons: [{
+      ...flamer.weapons[0],
+      place: 's2g_mgun4',
+      mount: 'coaxial',
+      weaponType: 'coaxial_flamer'
+    }]
+  };
+  const coaxFlameDefinition = secondaryWeaponDefinition(coaxFlamer);
+  assert.ok(coaxFlameDefinition.includes('{place "flamer1"'));
+  assert.ok(coaxFlameDefinition.includes('{type "coaxial_flamer"}'));
+  assert.ok(coaxFlameDefinition.includes('{basic}'));
+  assert.ok(coaxFlameDefinition.includes('{ai_in_manual}'));
+  assert.ok(!coaxFlameDefinition.includes('("abm_mgun")'));
   assert.ok(machineGunCatalog().some((entry) => entry.kind === 'browning_50_roof'));
+  assert.ok(machineGunCatalog().some((entry) => entry.kind === 'mg42_tank_port' && entry.gohWeaponId === 'mg42_tank'));
+  assert.ok(!machineGunCatalog().some((entry) => entry.kind === 'maxim_quad_roof'));
+  assert.ok(machineGunCatalog().some((entry) => entry.kind === 'vehicle_flamethrower' && entry.gohWeaponId === 'e4_5_flame_thrower'));
   assert.deepStrictEqual(ammunitionRows({ totalRounds: 4, availableTypes: ['ap', 'he'], racks: [
     { ammoType: 'ap', rounds: 4 }
   ] }), [{ type: 'ap', rounds: 4 }, { type: 'he', rounds: 0 }]);
@@ -1100,7 +1290,7 @@ test('generates oriented foresight bones for Sprocket secondary weapons', () => 
       assetFileName: 's2g_mgun1.ply',
       forwardGem: [0, 1, 0],
       positionGem: [10, 20, 30],
-      muzzlePositionLocalGem: [5, 0, 0]
+      muzzlePositionLocalGem: [5, -1, 2]
     }
   }] } }, 'body');
   assert.ok(fragment.includes('{bone revolute "s2g_mgun1_yaw"'));
@@ -1109,6 +1299,7 @@ test('generates oriented foresight bones for Sprocket secondary weapons', () => 
   assert.ok(fragment.includes('{VolumeView "s2g_mgun1.ply"}'));
   assert.ok(fragment.includes('0 1 0'));
   assert.ok(fragment.includes('10 20 30'));
+  assert.ok(fragment.includes('5 -1 2'));
 });
 
 test('summarizes armor from numeric strings and arrays', () => {
@@ -1257,6 +1448,24 @@ test('initializes a native converter-managed mod without a vanilla proxy profile
   assert.strictEqual(fs.existsSync(path.join(modRoot, 's2g-proxy-manifest.json')), false);
 });
 
+test('merges into an existing local GoH mod without replacing its mod.info', () => {
+  const gohRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-local-merge-'));
+  const modRoot = path.join(gohRoot, 'mods', 'existing_local_mod');
+  fs.mkdirSync(modRoot, { recursive: true });
+  const originalInfo = '{mod {name "Existing Local Mod"}}';
+  fs.writeFileSync(path.join(modRoot, 'mod.info'), originalInfo, 'utf8');
+  const initialized = initializeNativeMod(analyzeBlueprint(fixture), gohRoot, modRoot, {
+    mergeLocalMod: true
+  });
+  assert.strictEqual(initialized.modName, 'existing_local_mod');
+  assert.strictEqual(initialized.mergeLocalMod, true);
+  assert.strictEqual(initialized.preservedModInfo, true);
+  assert.strictEqual(fs.readFileSync(path.join(modRoot, 'mod.info'), 'utf8'), originalInfo);
+  assert.throws(() => initializeNativeMod(analyzeBlueprint(fixture), gohRoot, path.join(gohRoot, 'workshop', 'bad'), {
+    mergeLocalMod: true
+  }), (error) => error.code === 'GOH_LOCAL_MOD_TARGET_INVALID');
+});
+
 test('safely uninstalls only converter-managed mods into backup storage', () => {
   const gohRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-uninstall-'));
   const target = installedModTarget(gohRoot, 'managed_test');
@@ -1335,7 +1544,7 @@ test('clears only converter-managed cache entries', () => {
   assert.strictEqual(fs.readFileSync(path.join(cache, 'keep-user-file.txt'), 'utf8'), 'keep');
 });
 
-test('renders a complete native conversion report including editable appearance', () => {
+test('renders a complete native conversion report including runtime appearance', () => {
   const report = renderConversionReport({
     status: 'ready',
     source: { path: fixture, sha256: 'abc' },
@@ -1343,10 +1552,10 @@ test('renders a complete native conversion report including editable appearance'
     output: { modRoot: 'out/native', visualEntityId: 'visual', playableEntityId: 'playable' },
     audit: { status: 'ready' },
     gunMatches: [{ index: 1, sourceName: '75 mm', caliberMm: 75, gunId: '75mm_m3', score: 0.95 }],
-    appearance: { editablePaint: true, decalCount: 2, uniqueEmblemCount: 1 },
+    appearance: { runtimeTextures: true, decalCount: 2, uniqueEmblemCount: 1 },
     stages: [{ name: 'visual', valid: true }, { name: 'playable', valid: true }]
   });
-  assert.ok(report.includes('Peinture editable : oui'));
+  assert.ok(report.includes('Textures runtime : oui'));
   assert.ok(report.includes('Emblemes : 2 instance(s), 1 image(s)'));
   assert.ok(report.includes('75mm_m3'));
 });
@@ -2283,7 +2492,7 @@ test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
   assert.ok(Math.abs(visualGapM - runningGear.roadwheels[0].array.spacingM) < 1e-9);
 });
 
-test('insets generic paired roadwheel groups inside the authored Sprocket array span', () => {
+test('uses Sprocket wheel spacing for 41M44/AV8B compact paired roadwheel mounts', () => {
   const roadwheel = {
     kind: 'roadwheel',
     objectVuid: 36,
@@ -2310,7 +2519,7 @@ test('insets generic paired roadwheel groups inside the authored Sprocket array 
     }
   };
   const groupCenters = expandedArrayPositions(roadwheel, 3.13);
-  assert.deepStrictEqual(groupCenters.map((value) => Number(value.toFixed(6))), [-1.19, 0.021, 1.232]);
+  assert.deepStrictEqual(groupCenters.map((value) => Number(value.toFixed(6))), [-0.556, 0.021, 0.598]);
 
   const wheels = automaticWheelInstances({
     mobility: {
@@ -2331,7 +2540,64 @@ test('insets generic paired roadwheel groups inside the authored Sprocket array 
     .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6)))
     .sort((left, right) => left - right);
-  assert.deepStrictEqual(leftRoadwheels, [-1.544, -0.836, -0.333, 0.375, 0.878, 1.586]);
+  assert.deepStrictEqual(leftRoadwheels, [-0.7195, -0.3925, -0.1425, 0.1845, 0.4345, 0.7615]);
+  assert.ok(Math.abs(roadwheelLongitudinalAxleStepM(roadwheel) - 0.327) < 1e-9);
+
+  const av8bRoadwheel = {
+    ...roadwheel,
+    objectVuid: 44,
+    transform: { positionM: [0, 0.025, -2.48500013] },
+    diameterM: 0.192,
+    widthM: 0.14,
+    perAxle: 2,
+    spacingOnAxleM: 0.08,
+    array: {
+      ...roadwheel.array,
+      count: 5,
+      lengthM: 6,
+      xOriginM: -3,
+      xOffsetM: 0.515,
+      yOffsetM: 0.025
+    }
+  };
+  const av8bCenters = expandedArrayPositions(av8bRoadwheel, 6);
+  assert.deepStrictEqual(av8bCenters.map((value) => Number(value.toFixed(6))), [
+    -0.639,
+    -0.062,
+    0.515,
+    1.092,
+    1.669
+  ]);
+  const av8bWheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 6, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.95, 0, 0] } },
+          { transform: { positionM: [0.95, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [av8bRoadwheel]
+      }
+    }
+  });
+  const av8bLeftLongitudinal = [...new Set(av8bWheels
+    .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
+    .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((left, right) => left - right);
+  assert.deepStrictEqual(av8bLeftLongitudinal, [
+    -0.8025,
+    -0.4755,
+    -0.2255,
+    0.1015,
+    0.3515,
+    0.6785,
+    0.9285,
+    1.2555,
+    1.5055,
+    1.8325
+  ]);
 });
 
 test('centres Sprocket track link meshes on the belt centreline', () => {
@@ -2851,10 +3117,18 @@ test('generates a statically valid native playable bridge', () => {
   assert.strictEqual(validated.manifest.mobility.profile.speed.forwardKph, 48);
   assert.ok(validated.manifest.mobility.profile.engine.powerHp > 0);
   assert.ok(validated.manifest.mobility.profile.terrain.trackPerformance > 0);
+  assert.strictEqual(engineSoundDefinition(validated.manifest.mobility.engineSound), '');
   assert.strictEqual(validated.manifest.visual.runningGearSuspension.groupCount, 2);
   assert.strictEqual(validated.manifest.weapon.primaryAmmunition.totalRounds, 36);
   const definition = fs.readFileSync(validated.paths.defPath, 'utf8');
   assert.ok(definition.includes('{extension "fixture_native_visual.mdl"}'));
+  assert.ok(!definition.includes('{on "add_movement_sound" overload'));
+  assert.ok(definition.includes('"engine"'));
+  assert.ok(definition.includes('"diesel"'));
+  const generatedInteraction = fs.readFileSync(validated.paths.interactionGeneratedPath, 'utf8');
+  assert.ok(generatedInteraction.includes(`{"${validated.manifest.entityId} tank"`));
+  assert.ok(generatedInteraction.includes('("t34_sound")'));
+  assert.strictEqual(validated.manifest.interactionEntity.engineSound.macro, 't34_sound');
   assert.ok(fs.existsSync(path.join(validated.paths.entityDirectory, 'fixture_native_visual.mdl')));
   fs.rmSync(visualDirectory, { recursive: true, force: true });
   const strippedVisualValidation = validateVehicleVisual(modRoot);
@@ -2871,9 +3145,12 @@ test('generates a statically valid native playable bridge', () => {
     assert.ok(fs.readFileSync(variant.defPath, 'utf8').includes(`../../${validated.paths.entityId}/fixture_native_visual.mdl`));
   }
   const localization = fs.readFileSync(validated.paths.localizationPath, 'utf8');
+  assert.ok(validated.paths.localizationPath.includes(path.join('interface', 'text', 'desc')));
   assert.ok(localization.includes(`msgctxt "desc/entity/${validated.manifest.entityId}"`));
+  assert.ok(localization.includes(`msgctxt "info/special/${validated.manifest.entityId}"`));
   for (const variant of validated.manifest.destroyedVariants) {
     assert.ok(localization.includes(`msgctxt "desc/entity/${variant.entityId}"`));
+    assert.ok(localization.includes(`msgctxt "info/special/${variant.entityId}"`));
   }
   const destroyed = validated.paths.destroyedVariants.find((variant) => variant.suffix === 'xx');
   assert.ok(fs.readFileSync(destroyed.defPath, 'utf8').includes('/properties/vehicle_xx.ext'));

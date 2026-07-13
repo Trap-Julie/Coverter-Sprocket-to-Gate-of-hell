@@ -10,7 +10,6 @@ const { bodyMeshToGunLocal, mirrorTurretLocalPoint } = require('./sprocket-rig')
 const { addMeshTangents } = require('./mesh-tangents');
 const {
   decodePng,
-  encodePng,
   encodeTga,
   encodeDdsBc3,
   applyPaintJob,
@@ -230,9 +229,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const sourceDecals = Array.isArray(appearance.decals) ? appearance.decals : [];
   const exportRuntimeDecals = options.includeDecals === true;
   const runtimeDecals = exportRuntimeDecals ? sourceDecals : [];
-  const editableDirectory = path.join(entityDirectory, 'textures', 'editable');
   const runtimeDirectory = path.join(entityDirectory, 'textures', 'runtime');
-  fs.mkdirSync(editableDirectory, { recursive: true });
   fs.mkdirSync(runtimeDirectory, { recursive: true });
   const references = [];
   const unresolved = [];
@@ -278,33 +275,25 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     Math.max(sourcePaint.width, sourcePaint.height) * 2
   ))));
   const layout = vehicleAtlasLayout(assetsByImage.size);
-  const sourceAtlas = atlasImage(atlasSize);
   const bakedAtlas = atlasImage(atlasSize);
   const specularAtlas = atlasImage(atlasSize, [20, 20, 20, 255]);
   const normalAtlas = atlasImage(atlasSize, [128, 128, 255, 255]);
   for (const rect of Object.values(layout.zones)) {
-    blitScaled(sourcePaint, sourceAtlas, rect, layout.paddingPixels);
     blitScaled(bakedPaint, bakedAtlas, rect, layout.paddingPixels);
     blitScaled(specularPaint, specularAtlas, rect, layout.paddingPixels);
     blitScaled(normalPaint, normalAtlas, rect, layout.paddingPixels);
   }
   for (const asset of assetsByImage.values()) {
     asset.rect = layout.emblems[asset.index];
-    blitScaled(asset.image, sourceAtlas, asset.rect, layout.paddingPixels);
     blitScaled(asset.image, bakedAtlas, asset.rect, layout.paddingPixels);
   }
 
-  const editableName = 's2g_vehicle_atlas_source.png';
-  const bakedName = 's2g_vehicle_atlas.png';
-  const parametersName = 's2g_vehicle_atlas.json';
   const runtimeName = 's2g_vehicle_diffuse.tga';
   const specularName = 's2g_vehicle_specular.tga';
   const normalName = 's2g_vehicle_normal_bc3.dds';
   const atlasRuntimeName = 's2g_vehicle_atlas_diffuse.tga';
   const atlasSpecularName = 's2g_vehicle_atlas_specular.tga';
   const atlasNormalName = 's2g_vehicle_atlas_normal_bc3.dds';
-  fs.writeFileSync(path.join(editableDirectory, editableName), encodePng(sourceAtlas));
-  fs.writeFileSync(path.join(editableDirectory, bakedName), encodePng(bakedAtlas));
   fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
   fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularPaint));
   fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalPaint));
@@ -335,18 +324,9 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
         ? null
         : 'disabled by default: projected Sprocket decal volumes can crash GEM/GoH on some vehicles'
     },
-    runtimeUvMode: 'source Sprocket UVs preserved for hull, turret, gun and accessories; atlas is used for decals/editing sidecar',
-    editing: 'Edit one logical zone in s2g_vehicle_atlas.png, then rebuild the runtime TGA without changing UVs.'
+    runtimeUvMode: 'source Sprocket UVs preserved for hull, turret, gun and accessories; atlas is exported only as runtime textures'
   };
-  fs.writeFileSync(
-    path.join(editableDirectory, parametersName),
-    `${JSON.stringify(atlasMetadata, null, 2)}\n`,
-    'utf8'
-  );
   references.push(
-    `textures/editable/${editableName}`,
-    `textures/editable/${bakedName}`,
-    `textures/editable/${parametersName}`,
     `textures/runtime/${runtimeName}`,
     `textures/runtime/${specularName}`,
     `textures/runtime/${normalName}`,
@@ -390,7 +370,6 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       fileName,
       materialName: decalMaterialName,
       atlasRect: asset.rect,
-      editableTexture: `textures/editable/${bakedName}`,
       runtimeTexture: `textures/runtime/${atlasRuntimeName}`
     });
   }
@@ -399,11 +378,6 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   if (exportRuntimeDecals && atlasMetadata.decals.skippedCount > 0) {
     atlasMetadata.decals.skippedReason = 'source decal texture unresolved or unsupported';
   }
-  fs.writeFileSync(
-    path.join(editableDirectory, parametersName),
-    `${JSON.stringify(atlasMetadata, null, 2)}\n`,
-    'utf8'
-  );
   return {
     references,
     vehicleDiffuse,
@@ -417,7 +391,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       specular: vehicleSpecular
     }),
     primaryPaint,
-    bakeMethod: 'source Sprocket UVs for runtime paint; editable atlas sidecar for decals/logical zones; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
+    bakeMethod: 'source Sprocket UVs for runtime paint; runtime-only decal atlas; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
     runtimeUvMode: 'preserve_sprocket_source_uv',
     paintSource,
     paintResolution,

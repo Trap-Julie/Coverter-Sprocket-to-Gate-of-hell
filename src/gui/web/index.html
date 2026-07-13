@@ -52,6 +52,7 @@
             </select>
           </label>
           <label class="wide">Dossier sous -vehicle<input id="vehicleFolder" type="text" placeholder="ex: s2g/france/tank_medium" spellcheck="false"></label>
+          <label class="wide">Mod local existant optionnel<input id="localModPath" type="text" placeholder="ex: E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\mods\mon_mod_local" spellcheck="false"></label>
         </div>
         <div class="actions">
           <button id="convertButton" class="button primary" type="button">Convertir le véhicule</button>
@@ -67,6 +68,13 @@
           <span id="auditStatus" class="audit-badge">Analyse…</span>
         </div>
         <p id="loadoutSummary" class="loadout-summary">Analyse du blueprint et des références Gates of Hell.</p>
+        <div class="editor-group">
+          <div class="editor-title"><h3>Son moteur</h3><span id="engineSoundHint" class="subtle"></span></div>
+          <p class="editor-help">Auto garde le comportement actuel. Tu peux forcer un son vanilla GoH adapté à un char léger, moyen ou lourd.</p>
+          <label class="wide">Profil moteur
+            <select id="engineSound"></select>
+          </label>
+        </div>
         <div class="editor-group">
           <div class="editor-title"><h3>Equipage visible</h3><span id="crewTotal" class="subtle"></span></div>
           <p class="editor-help">Coche seulement les membres visibles depuis l exterieur. Ceux non coches restent utilisables dans le vehicule, mais ne sont pas exposes aux tirs legers.</p>

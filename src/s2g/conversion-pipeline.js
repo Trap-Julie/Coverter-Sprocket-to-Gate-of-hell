@@ -49,6 +49,27 @@ function stripDevelopmentVisuals(modRoot) {
   return { removed: true, path: root };
 }
 
+function isPathInside(root, candidate) {
+  const relative = path.relative(path.resolve(root), path.resolve(candidate));
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function assertLocalModsOutput(gohInstall, modRoot) {
+  const modsDirectory = path.resolve(path.resolve(gohInstall), 'mods');
+  const target = path.resolve(modRoot);
+  if (!isPathInside(modsDirectory, target) || path.dirname(target).toLowerCase() !== modsDirectory.toLowerCase()) {
+    const error = new Error(`Local mod merge target must be a direct folder under Gates of Hell/mods: ${target}`);
+    error.code = 'GOH_LOCAL_MOD_TARGET_INVALID';
+    throw error;
+  }
+  if (target.toLowerCase().includes(`${path.sep}workshop${path.sep}`)) {
+    const error = new Error(`Workshop mods are not valid local merge targets: ${target}`);
+    error.code = 'GOH_WORKSHOP_MOD_TARGET_REJECTED';
+    throw error;
+  }
+  return target;
+}
+
 function assertManagedOutput(paths) {
   const modInfoPath = path.join(paths.root, 'mod.info');
   if (!fs.existsSync(modInfoPath)) return;
@@ -63,17 +84,22 @@ function assertManagedOutput(paths) {
   }
 }
 
-function initializeNativeMod(ir, gohInstall, modRoot) {
+function initializeNativeMod(ir, gohInstall, modRoot, options = {}) {
   const paths = conversionPaths(modRoot);
   const modName = requireModFolderName(paths.root);
-  assertManagedOutput(paths);
+  if (options.mergeLocalMod) assertLocalModsOutput(gohInstall, paths.root);
+  else assertManagedOutput(paths);
   fs.mkdirSync(paths.root, { recursive: true });
-  fs.writeFileSync(
-    path.join(paths.root, 'mod.info'),
-    modInfo(modName, ir.identity.name, installedTemplateVersions(path.resolve(gohInstall))),
-    'utf8'
-  );
-  return { ...paths, modName };
+  const modInfoPath = path.join(paths.root, 'mod.info');
+  const preservedModInfo = Boolean(options.mergeLocalMod && fs.existsSync(modInfoPath));
+  if (!preservedModInfo) {
+    fs.writeFileSync(
+      modInfoPath,
+      modInfo(modName, ir.identity.name, installedTemplateVersions(path.resolve(gohInstall))),
+      'utf8'
+    );
+  }
+  return { ...paths, modName, mergeLocalMod: Boolean(options.mergeLocalMod), preservedModInfo };
 }
 
 function gunMatchSummary(report) {
@@ -112,7 +138,7 @@ function renderConversionReport(manifest) {
   lines.push(`- Entite visuelle : \`${manifest.output.visualEntityId || '-'}\``);
   lines.push(`- Entite jouable : \`${manifest.output.playableEntityId || '-'}\``);
   lines.push(`- Dossier -vehicle : \`${manifest.output.playableVehicleFolder || manifest.options && manifest.options.vehicleFolder || 's2g/auto'}\``);
-  lines.push(`- Peinture editable : ${manifest.appearance.editablePaint ? 'oui' : 'non'}`);
+  lines.push(`- Textures runtime : ${manifest.appearance.runtimeTextures ? 'oui' : 'non'}`);
   lines.push(`- Emblemes : ${manifest.appearance.decalCount} instance(s), ${manifest.appearance.uniqueEmblemCount} image(s)`);
   if (manifest.appearance.skippedDecalCount) {
     lines.push(`- Emblemes ignores pour stabilite GEM : ${manifest.appearance.skippedDecalCount}`);
@@ -159,7 +185,9 @@ function convertVehicle(source, options = {}) {
   const matches = matchVehicleGuns(ir, reference.index, options.matchLimit || 5);
   operation.emit('weapon-matching', 'completed', 45, `${matches.weapons.length} canon(s) associe(s)`);
   operation.checkpoint('staging', 47, 'Initialisation du mod en staging');
-  const paths = initializeNativeMod(ir, options.gohInstall, modRoot);
+  const paths = initializeNativeMod(ir, options.gohInstall, modRoot, {
+    mergeLocalMod: options.mergeLocalMod
+  });
   const manifest = {
     schemaVersion: CONVERSION_SCHEMA_VERSION,
     converterVersion: CONVERTER_VERSION,
@@ -192,10 +220,11 @@ function convertVehicle(source, options = {}) {
       sprocketRunningGear: true,
       loadout: options.loadoutOverrides || null,
       vehicleType: options.vehicleType || null,
-      vehicleFolder: options.vehicleFolder || null
+      vehicleFolder: options.vehicleFolder || null,
+      mergeLocalMod: Boolean(options.mergeLocalMod)
     },
     stages: [],
-    appearance: { editablePaint: false, decalCount: 0, uniqueEmblemCount: 0 },
+    appearance: { editablePaint: false, runtimeTextures: false, decalCount: 0, uniqueEmblemCount: 0 },
     output: { modRoot: paths.root, visualEntityId: null, playableEntityId: null }
   };
   writeConversionState(paths, manifest);
@@ -208,14 +237,16 @@ function convertVehicle(source, options = {}) {
       targetHullHeightM: options.targetHullHeightM,
       includeSprocketRunningGear: true,
       sprocketInstall: options.sprocketInstall,
-      gohInstall: options.gohInstall
+      gohInstall: options.gohInstall,
+      loadoutOverrides: options.loadoutOverrides
     });
     const visualValidation = validateVehicleVisual(paths.root);
     manifest.stages.push({ name: 'visual', valid: visualValidation.valid, errors: visualValidation.errors });
     manifest.output.visualEntityId = visual.entityId;
     const textures = visual.manifest.sprocketTextures || {};
     manifest.appearance = {
-      editablePaint: (textures.references || []).some((entry) => entry.includes('/editable/')),
+      editablePaint: false,
+      runtimeTextures: Boolean(textures.vehicleDiffuse),
       decalCount: textures.decalCount || 0,
       uniqueEmblemCount: textures.uniqueEmblemCount || 0,
       sourceDecalCount: textures.sourceDecalCount || 0,
