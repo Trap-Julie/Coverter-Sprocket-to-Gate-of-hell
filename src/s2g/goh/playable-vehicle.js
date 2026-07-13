@@ -7,6 +7,7 @@ const { parseSdl, normalizeSdlNumbers, unsafeSdlNumbers } = require('./sdl-parse
 const { entitySlug } = require('./proxy-generator');
 const { PakArchive } = require('./pak-reader');
 const { writeStoredZip } = require('./zip-writer');
+const { parseEply, encodeEply } = require('./eply');
 const { matchVehicleGuns } = require('../balance/gun-matcher');
 const { secondaryWeaponProfileByKind } = require('../geometry/sprocket-accessories');
 const { generateCustomAmmunition } = require('./custom-ammunition');
@@ -233,6 +234,7 @@ function playablePaths(modRoot, vehicleName, classification, options = {}) {
     extPath: path.join(entityDirectory, `${entityId}.ext`),
     destroyedVariants,
     localizationPath: path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 's2g_playable.pot'),
+    damageReportPath: path.join(root, 'resource', 'set', 'damage_report.set'),
     interactionEntitySetPath: path.join(root, 'resource', 'set', 'interaction_entity', 'entity.set'),
     interactionGeneratedPath: path.join(root, 'resource', 'set', 'interaction_entity', 's2g', 'generated.inc'),
     manifestPath: path.join(root, 's2g-playable-manifest.json'),
@@ -277,7 +279,61 @@ function stagePlayableVisualAssets(paths, visual) {
     copyTree(sourcePath, targetPath);
     copied.push(entry.name);
   }
-  return { modelFileName, sourceDirectory, copied };
+  const destroyedModelFileNames = createDestroyedVisualModels(paths.entityDirectory, modelFileName);
+  return { modelFileName, destroyedModelFileNames, sourceDirectory, copied };
+}
+
+function createDestroyedVisualModels(entityDirectory, modelFileName) {
+  const modelPath = path.join(entityDirectory, modelFileName);
+  if (!fs.existsSync(modelPath)) return {};
+  const modelSource = fs.readFileSync(modelPath, 'utf8');
+  const variants = {};
+  for (const suffix of ['x', 'xx']) {
+    const materialName = `s2g_vehicle_${suffix}.mtl`;
+    if (!fs.existsSync(path.join(entityDirectory, materialName))) continue;
+    const replacements = new Map();
+    const variantModel = modelSource.replace(/"([^"]+\.ply)"/g, (match, fileName) => {
+      if (replacements.has(fileName)) return `"${replacements.get(fileName)}"`;
+      const sourcePath = path.join(entityDirectory, fileName);
+      if (!fs.existsSync(sourcePath)) return match;
+      let parsed;
+      try {
+        parsed = parseEply(fs.readFileSync(sourcePath));
+      } catch (_) {
+        return match;
+      }
+      const material = parsed.materials && parsed.materials[0] && parsed.materials[0].name;
+      if (material !== 's2g_vehicle.mtl') return match;
+      const mesh = {
+        material: materialName,
+        skin: parsed.skin,
+        vertices: parsed.vertices.map((vertex) => {
+          const result = {
+            position: [...vertex.position],
+            normal: [...vertex.normal],
+            uv: [...vertex.uv]
+          };
+          if (vertex.tangent) result.tangent = [...vertex.tangent];
+          if (parsed.skin) {
+            result.skinWeight = vertex.skinWeight;
+            result.boneIndices = [...vertex.boneIndices];
+          }
+          return result;
+        }),
+        indices: [...parsed.indices]
+      };
+      const parsedPath = path.parse(fileName);
+      const variantFileName = `${parsedPath.name}_${suffix}${parsedPath.ext}`;
+      fs.writeFileSync(path.join(entityDirectory, variantFileName), encodeEply(mesh));
+      replacements.set(fileName, variantFileName);
+      return `"${variantFileName}"`;
+    });
+    const parsedModel = path.parse(modelFileName);
+    const variantModelName = `${parsedModel.name}_${suffix}${parsedModel.ext}`;
+    fs.writeFileSync(path.join(entityDirectory, variantModelName), normalizeSdlNumbers(variantModel), 'utf8');
+    variants[suffix] = variantModelName;
+  }
+  return variants;
 }
 
 function resolvePlayableGun(ir, proxy = {}, referenceIndex = null) {
@@ -1157,9 +1213,58 @@ function engineSoundInteractionProfile(engineSound) {
   };
 }
 
+function trackVisualHideProfile(visual) {
+  void visual;
+  return {
+    enabled: false,
+    method: 'disabled: rollback of generated track hide/show runtime hooks for playability',
+    left: [],
+    right: []
+  };
+}
+
+function trackVisualBreakInteractionLines(trackVisual) {
+  if (!trackVisual || !trackVisual.enabled) return [];
+  const hideLines = (trackVisual.left || []).map((bone) => `\t\t\t{bone hide "${bone}"}`)
+    .concat((trackVisual.right || []).map((bone) => `\t\t\t{bone hide "${bone}"}`));
+  const showLines = (trackVisual.left || []).map((bone) => `\t\t\t{bone show "${bone}"}`)
+    .concat((trackVisual.right || []).map((bone) => `\t\t\t{bone show "${bone}"}`));
+  const hideLeft = (trackVisual.left || []).map((bone) => `\t\t\t{bone hide "${bone}"}`);
+  const hideRight = (trackVisual.right || []).map((bone) => `\t\t\t{bone hide "${bone}"}`);
+  const showLeft = (trackVisual.left || []).map((bone) => `\t\t\t{bone show "${bone}"}`);
+  const showRight = (trackVisual.right || []).map((bone) => `\t\t\t{bone show "${bone}"}`);
+  return [
+    '\t{on break overload',
+    '\t\t{if component "trackleft"',
+    ...hideLeft,
+    '\t\telse component "trackright"',
+    ...hideRight,
+    '\t\t}',
+    '\t}',
+    '\t{on repair overload',
+    '\t\t{if component "trackleft"',
+    ...showLeft,
+    '\t\telse component "trackright"',
+    ...showRight,
+    '\t\t}',
+    '\t}',
+    '\t{on "spawn_no_crew"',
+    ...showLines,
+    '\t}',
+    '\t{on spawn',
+    ...showLines,
+    '\t}'
+  ].filter((line, index, lines) => {
+    void lines;
+    if (!hideLines.length && line.includes('break')) return false;
+    return index >= 0;
+  });
+}
+
 function playableInteractionBlock(entityId, definition) {
   const engineSound = engineSoundInteractionProfile(definition && definition.engineSound);
   const flameProfiles = flameInteractionProfiles(definition && definition.secondaryWeapons);
+  const trackVisual = null;
   if (!engineSound && !flameProfiles.length) return '';
   const lines = [
     `; BEGIN S2G ${entityId}`,
@@ -1181,6 +1286,7 @@ function playableInteractionBlock(entityId, definition) {
       lines.push(`\t("${profile.macro}" args ${profile.place} ${profile.rangeM} ${profile.foresightIndex} ${profile.speed})`);
     }
   }
+  lines.push(...trackVisualBreakInteractionLines(trackVisual));
   lines.push('}');
   lines.push(`; END S2G ${entityId}`);
   return `${lines.join('\n')}\n`;
@@ -1254,7 +1360,8 @@ function writePlayableInteractionEntity(paths, definition, options = {}) {
     entitySetPath: path.relative(paths.root, paths.interactionEntitySetPath).replace(/\\/g, '/'),
     generatedPath: path.relative(paths.root, paths.interactionGeneratedPath).replace(/\\/g, '/'),
     engineSound,
-    flameWeapons: profiles
+    flameWeapons: profiles,
+    trackBreakVisual: null
   };
 }
 
@@ -1540,7 +1647,12 @@ function externalSpareArmorProfile(visual) {
   };
 }
 
-function playableExtension(ir, profile, visual = null) {
+function hasVisibleCrewPlacement(crewPlacement) {
+  return Boolean(crewPlacement && crewPlacement.enabled &&
+    Array.isArray(crewPlacement.visiblePlaces) && crewPlacement.visiblePlaces.length);
+}
+
+function playableExtension(ir, profile, visual = null, crewPlacement = null) {
   const hull = armorProfile(ir, 'hull');
   const turret = armorProfile(ir, 'turret');
   const mantlet = armorProfile(ir, 'gun_mount');
@@ -1553,7 +1665,8 @@ function playableExtension(ir, profile, visual = null) {
   const internals = internalDamageExtension(visual);
   const externalSpareArmor = externalSpareArmorExtension(visual);
   const externalSpareArmorInfo = externalSpareArmorProfile(visual);
-  if (optimizedVolumes.length) {
+  const preferExactForVisibleCrew = hasVisibleCrewPlacement(crewPlacement) && exactVolumes.length;
+  if (optimizedVolumes.length && !preferExactForVisibleCrew) {
     const profileByRole = { armor_hull: hull, armor_turret: turret, armor_mantlet: mantlet };
     return {
       text: `; Generated Sprocket armor bridge. One convex native volume per damage component for fast spawning.
@@ -1593,7 +1706,7 @@ ${optimizedVolumes.map((volume) => armorVolume(
   }
   if (exactVolumes.length) {
     return {
-      text: `; Generated Sprocket armor bridge. One closed convex collision prism per source plate face.
+      text: `; Generated Sprocket armor bridge. One closed convex collision prism per source plate face.${preferExactForVisibleCrew ? '\n; Exact mode selected because visible crew needs open gaps to remain shootable.' : ''}
 ("${profile.tier}")
 ("tracks" repair(30) thickness(20))
 ("gun" repair(30) thickness(25))
@@ -1607,7 +1720,9 @@ ${exactVolumes.map((volume) => exactArmorVolume(
     armorComponent(volume)
   )).join('\n')}`,
       armor: {
-        method: 'one closed convex collision prism per source plate face with exact mean thickness',
+        method: preferExactForVisibleCrew
+          ? 'one closed convex collision prism per source plate face because visible crew requires accurate open gaps'
+          : 'one closed convex collision prism per source plate face with exact mean thickness',
         hull,
         turret,
         mantlet,
@@ -1924,11 +2039,13 @@ function playableDefinition(ir, context) {
     context.profile,
     context.loadoutOverrides && context.loadoutOverrides.engineSound
   );
+  const trackVisual = trackVisualHideProfile(context.visual);
   return {
     modelVfs,
     crewCount,
     crew,
     crewPlacement,
+    trackVisual,
     secondaryWeapons,
     smokeLaunchers,
     cannons,
@@ -2046,12 +2163,92 @@ ${breech}${wreckArmor}}
 `;
 }
 
-function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases = []) {
+function readVanillaDamageReportSet(gohInstall) {
+  const archivePath = path.join(path.resolve(gohInstall), 'resource', 'gamelogic.pak');
+  if (!fs.existsSync(archivePath)) return '{damage_reports\n}\n';
+  const archive = new PakArchive(archivePath);
+  try {
+    const entry = 'set/damage_report.set';
+    if (!archive.has(entry)) return '{damage_reports\n}\n';
+    return archive.readText(entry);
+  } finally {
+    archive.close();
+  }
+}
+
+function damageReportEntry(target) {
+  return `\t{source ""
+\t\t{target "${target}"}
+\t\t{component "body"
+\t\t\t{injured "component/body_injured"}
+\t\t\t{broken "component/body_break"}
+\t\t\t{destroyed "component/body_broken"}
+\t\t}
+\t\t{component "engine"
+\t\t\t{injured "component/engine_injured"}
+\t\t\t{broken "component/engine_broken"}
+\t\t}
+\t\t{component "transmission"
+\t\t\t{injured "component/engine_injured"}
+\t\t\t{broken "component/engine_broken"}
+\t\t}
+\t\t{component "turret"
+\t\t\t{injured "component/turret_injured"}
+\t\t\t{broken "component/turret_broken"}
+\t\t}
+\t\t{component "mantlet" "gun" "barrel1" "breech"
+\t\t\t{injured "component/gun_injured"}
+\t\t\t{broken "component/gun_broken"}
+\t\t}
+\t\t{component "trackleft" "trackright"
+\t\t\t{broken "component/track_broken"}
+\t\t}
+\t\t{## default
+\t\t\t{injured "component/armor_injured"}
+\t\t\t{broken "component/armor_broken"}
+\t\t}
+\t}`;
+}
+
+function writeDamageReportSet(modRoot, gohInstall, targets) {
+  const uniqueTargets = [...new Set((targets || [])
+    .map((target) => String(target || '').trim())
+    .filter(Boolean))];
+  if (!uniqueTargets.length) return null;
+  let source = readVanillaDamageReportSet(gohInstall).trimEnd();
+  let insertAt = source.lastIndexOf('}');
+  if (insertAt < 0 || !source.includes('{damage_reports')) {
+    source = '{damage_reports\n}';
+    insertAt = source.lastIndexOf('}');
+  }
+  const existing = source;
+  const additions = uniqueTargets
+    .filter((target) => !existing.includes(`{target "${target}"}`))
+    .map(damageReportEntry);
+  const output = additions.length
+    ? `${source.slice(0, insertAt).trimEnd()}\n${additions.join('\n')}\n${source.slice(insertAt)}\n`
+    : `${source}\n`;
+  const outputPath = path.join(path.resolve(modRoot), 'resource', 'set', 'damage_report.set');
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  fs.writeFileSync(outputPath, normalizeSdlNumbers(output), 'utf8');
+  return {
+    file: path.relative(path.resolve(modRoot), outputPath).replace(/\\/g, '/'),
+    targets: uniqueTargets,
+    addedTargets: additions.length
+  };
+}
+
+function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases = [], targetClasses = []) {
   const sourceEntity = 'm4a2_75_early_rus';
   const archivePath = path.join(path.resolve(gohInstall), 'resource', 'interface', 'scene.pak');
   if (!fs.existsSync(archivePath)) throw new Error(`GoH interface scene archive is missing: ${archivePath}`);
   const sourcePrefix = `scene/vehicle_view/${sourceEntity}/`;
   const targetEntities = [...new Set([entityId, ...aliases].filter(Boolean))];
+  const damageReport = writeDamageReportSet(modRoot, gohInstall, [
+    'tank',
+    ...targetClasses,
+    ...targetEntities
+  ]);
   const archive = new PakArchive(archivePath);
   const files = [];
   const packedEntries = [];
@@ -2089,7 +2286,7 @@ function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases =
     path.resolve(modRoot),
     'resource',
     'interface',
-    's2g_vehicle_view.pak'
+    'scene.pak'
   );
   const packed = writeStoredZip(interfaceArchivePath, packedEntries);
   return {
@@ -2101,6 +2298,7 @@ function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases =
     archiveFile: path.relative(path.resolve(modRoot), interfaceArchivePath).replace(/\\/g, '/'),
     archiveEntries: packed.entries,
     componentIcons: ['body', 'engine', 'gun', 'trackleft', 'trackright', 'transmission', 'turret'],
+    damageReport,
     files
   };
 }
@@ -2383,6 +2581,31 @@ function validatePlayableVehicle(modRoot) {
         errors.push('Playable definition contains unsafe inline flame interaction macro; use interaction_entity instead.');
       }
     }
+    const trackBreakVisual = manifest.visual && manifest.visual.trackBreakVisual;
+    if (trackBreakVisual && trackBreakVisual.enabled) {
+      if (!manifest.interactionEntity || manifest.interactionEntity.enabled !== true) {
+        errors.push('Playable manifest lacks interaction_entity metadata for track break visuals.');
+      }
+      if (!fs.existsSync(paths.interactionGeneratedPath)) {
+        errors.push(`Missing generated track-break interaction profile: ${paths.interactionGeneratedPath}`);
+      } else {
+        const generatedInteraction = fs.readFileSync(paths.interactionGeneratedPath, 'utf8');
+        try { parseSdl(generatedInteraction); } catch (error) {
+          errors.push(`Invalid generated track-break interaction SDL ${paths.interactionGeneratedPath}: ${error.message}`);
+        }
+        const trackBreakBones = [
+          ...(trackBreakVisual.left || []),
+          ...(trackBreakVisual.right || [])
+        ];
+        for (const bone of trackBreakBones) {
+          for (const token of [`{bone hide "${bone}"}`, `{bone show "${bone}"}`]) {
+            if (!generatedInteraction.includes(token)) {
+              errors.push(`Generated track-break interaction lacks ${token}.`);
+            }
+          }
+        }
+      }
+    }
     const smoke = manifest.weapon && manifest.weapon.smokeLaunchers;
     if (smoke && smoke.enabled) {
       for (const token of [
@@ -2616,6 +2839,25 @@ function validatePlayableVehicle(modRoot) {
         }
       }
     }
+    if (!manifest.damageInterface.damageReport || !manifest.damageInterface.damageReport.file) {
+      errors.push('Damage interface lacks generated damage_report.set registration.');
+    } else {
+      const reportPath = path.join(root, ...manifest.damageInterface.damageReport.file.split('/'));
+      if (!fs.existsSync(reportPath)) {
+        errors.push(`Missing generated damage_report.set: ${reportPath}`);
+      } else {
+        const reportSource = fs.readFileSync(reportPath, 'utf8');
+        try { parseSdl(reportSource); } catch (error) {
+          errors.push(`Invalid generated damage_report.set: ${error.message}`);
+        }
+        const expectedTargets = manifest.damageInterface.damageReport.targets || [];
+        for (const target of expectedTargets) {
+          if (!reportSource.includes(`{target "${target}"}`)) {
+            errors.push(`Generated damage_report.set lacks target ${target}.`);
+          }
+        }
+      }
+    }
   }
   if (manifest.armor && Array.isArray(manifest.armor.volumes) && manifest.armor.volumes.length) {
     for (const volume of manifest.armor.volumes) {
@@ -2695,7 +2937,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   const interactionEntity = writePlayableInteractionEntity(paths, definition, {
     gohInstall: options.gohInstall
   });
-  const extension = playableExtension(ir, paths.profile, visual);
+  const extension = playableExtension(ir, paths.profile, visual, definition.crewPlacement);
   fs.mkdirSync(path.dirname(paths.localizationPath), { recursive: true });
   fs.writeFileSync(paths.defPath, normalizeSdlNumbers(definition.text), 'utf8');
   fs.writeFileSync(paths.extPath, normalizeSdlNumbers(extension.text), 'utf8');
@@ -2707,12 +2949,14 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     );
   }
   for (const variant of paths.destroyedVariants) {
+    const destroyedModelFileName = stagedVisual.destroyedModelFileNames &&
+      stagedVisual.destroyedModelFileNames[variant.suffix] || definition.modelVfs;
     fs.mkdirSync(variant.entityDirectory, { recursive: true });
     fs.writeFileSync(
       variant.defPath,
       normalizeSdlNumbers(destroyedVariantDefinition(
         paths.entityId,
-        `../../${paths.entityId}/${definition.modelVfs}`,
+        `../../${paths.entityId}/${destroyedModelFileName}`,
         variant.suffix,
         extension.armor.volumes
       )),
@@ -2733,7 +2977,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       paths.root,
       paths.entityId,
       options.gohInstall,
-      runtimeEntityAliases.filter((entityId) => entityId !== paths.entityId)
+      runtimeEntityAliases.filter((entityId) => entityId !== paths.entityId),
+      [paths.profile.target, paths.vehicleType, context.profile.target]
     )
     : null;
   const manifest = {
@@ -2763,7 +3008,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       physicalVolumes: visual.physicalVolumes.map((volume) => volume.name),
       damageModules: visual.damageModules,
       runningGearAnimation: visual.sprocketRunningGear && visual.sprocketRunningGear.animation,
-      runningGearSuspension: visual.sprocketRunningGear && visual.sprocketRunningGear.suspension
+      runningGearSuspension: visual.sprocketRunningGear && visual.sprocketRunningGear.suspension,
+      trackBreakVisual: definition.trackVisual
     },
     weapon: {
       gunId: proxy.matchedGunId,
@@ -2793,7 +3039,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     destroyedVariants: paths.destroyedVariants.map((variant) => ({
       suffix: variant.suffix,
       entityId: variant.entityId,
-      modelVfs: `../../${paths.entityId}/${definition.modelVfs}`
+      modelVfs: `../../${paths.entityId}/${stagedVisual.destroyedModelFileNames &&
+        stagedVisual.destroyedModelFileNames[variant.suffix] || definition.modelVfs}`
     })),
     damageInterface
   };

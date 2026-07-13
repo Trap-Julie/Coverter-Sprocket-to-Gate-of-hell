@@ -72,6 +72,8 @@ const {
   validateVehicleVisual,
   visualModel,
   crewSeatBoneFragment,
+  exhaustOutletsFromAccessories,
+  smokePointsFromExhaustOutlets,
   damageEffectsFragment,
   cannonMuzzleBoneFragment,
   weaponAnimationFragment,
@@ -138,6 +140,8 @@ const {
   spareTrackSegmentCount,
   transformPlacedPartModelMesh,
   dynamicPartTargetSize,
+  exhaustComponentProfile,
+  placedExhaustOutlet,
   secondaryWeaponPartProfile
 } = require('../src/s2g/geometry/sprocket-accessories');
 const {
@@ -184,6 +188,7 @@ const {
   engineSoundDefinition,
   secondaryWeaponProps,
   vehicleProps,
+  playableExtension,
   externalSpareArmorExtension,
   externalSpareArmorProfile,
   flameInteractionProfiles,
@@ -616,6 +621,12 @@ test('exports only runtime texture files for vehicle paint and part materials', 
     appearance: { paintJobs: [], decals: [] }
   }, directory);
   assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_diffuse.tga'));
+  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_atlas_x_diffuse.tga'));
+  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_atlas_xx_diffuse.tga'));
+  assert.ok(vehicle.material.includes('{diffuse "textures/runtime/s2g_vehicle_atlas_diffuse"}'));
+  assert.strictEqual(vehicle.runtimeUvMode, 'single_vehicle_atlas');
+  assert.strictEqual(vehicle.destroyedTextureVariants.x.materialName, 's2g_vehicle_x.mtl');
+  assert.ok(vehicle.destroyedTextureVariants.xx.material.includes('s2g_vehicle_atlas_xx_diffuse'));
   assert.ok(vehicle.references.every((entry) => !entry.includes('/editable/')));
   assert.strictEqual(fs.existsSync(path.join(directory, 'textures', 'editable')), false);
 
@@ -892,6 +903,7 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
       assetFileName: 'flamer.ply',
       foresightBone: 'f3',
       nativeForesightAlias: 'foresight4',
+      nativeForesightEmitterOffsetGem: 5,
       basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
       muzzlePositionLocalGem: [2, -0.4, -0.7],
       positionGem: [0, 0, 0]
@@ -900,6 +912,7 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.ok(flameVisualFragment.includes('{bone "f3"'));
   assert.ok(flameVisualFragment.includes('{bone "foresight4"'));
   assert.ok(flameVisualFragment.includes('2 -0.4 -0.7'));
+  assert.ok(flameVisualFragment.includes('7 -0.4 -0.7'));
   assert.ok(vehicleProps({ props: 'medium' }, null, undefined, flamer).includes('"flame"'));
   assert.ok(vehicleAmmoInventory([], flamer).includes('{item "ammo flame_thrower" 450}'));
   const flameInteractionProfilesList = flameInteractionProfiles(flamer);
@@ -943,11 +956,18 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.throws(() => normalizeEngineSoundOverride({ macro: 'missing_sound' }), /Unsupported engine sound macro/);
   const playableInteraction = playableInteractionBlock('s2g_test_vehicle', {
     engineSound,
-    secondaryWeapons: flamer
+    secondaryWeapons: flamer,
+    trackVisual: {
+      enabled: true,
+      left: ['trackl', 'trackl_1'],
+      right: ['trackr']
+    }
   });
   assert.ok(playableInteraction.includes('{"s2g_test_vehicle tank"'));
   assert.ok(playableInteraction.includes('("pz4_sound")'));
   assert.ok(playableInteraction.includes('{add_view "flamer_fire_tank" "flamer1" "foresight4"}'));
+  assert.ok(!playableInteraction.includes('{bone hide "trackl_1"}'));
+  assert.ok(!playableInteraction.includes('{bone show "trackr"}'));
   parseSdl(playableInteraction);
   const reassignedFlamer = applySecondaryWeaponOverrides({ weapons: [{
     sourceObjectVuid: 80, rigRole: 'body', sourcePartGuid: 'x', sourcePartName: 'port',
@@ -1200,6 +1220,45 @@ test('binds native GoH crew entities to generated Sprocket seat bones', () => {
   assert.ok(!userConfigured.text.includes('("crew_human_visible_anm" place(charger)'));
 });
 
+test('uses exact armor volumes when visible crew needs shootable openings', () => {
+  const ir = analyzeBlueprint(fixture);
+  const visual = {
+    physicalVolumes: [
+      {
+        name: 'body_s2g',
+        bone: 'body',
+        role: 'armor_hull',
+        shape: 'box',
+        optimization: 'component_bounds',
+        meanThicknessMm: 25,
+        faceCount: 12,
+        bounds: { min: [0, 0, 0], max: [1, 1, 1], size: [1, 1, 1] }
+      },
+      {
+        name: 'body_plate_1',
+        bone: 'body',
+        role: 'armor_hull',
+        shape: 'polyhedron',
+        thicknessMm: 18,
+        fileName: 'body_plate_1.vol',
+        faceCount: 1
+      }
+    ]
+  };
+  const hiddenCrew = playableExtension(ir, classificationProfile('medium_tank'), visual, {
+    enabled: true,
+    visiblePlaces: []
+  });
+  assert.ok(hiddenCrew.text.includes('{volume "body_s2g"'));
+  const visibleCrew = playableExtension(ir, classificationProfile('medium_tank'), visual, {
+    enabled: true,
+    visiblePlaces: ['gunner']
+  });
+  assert.ok(visibleCrew.armor.method.includes('visible crew'));
+  assert.ok(visibleCrew.text.includes('{volume "body_plate_1"'));
+  assert.ok(!visibleCrew.text.includes('{volume "body_s2g"'));
+});
+
 test('recognizes Sprocket hull, turret and roof machine-gun parts', () => {
   const profile = (guid, role) => secondaryWeaponPartProfile({ guid }, role);
   assert.deepStrictEqual(
@@ -1348,10 +1407,24 @@ test('copies a vanilla Sherman damage panel for every runtime entity alias', () 
     'scene/vehicle_view/m4a2_75_early_rus/body.tga',
     'fixture-sherman-icon'
   );
-  const result = generateShermanDamageInterface(mod, 'fixture_playable', goh, ['fixture_visual', 'fixture_playable_xx']);
+  const result = generateShermanDamageInterface(
+    mod,
+    'fixture_playable',
+    goh,
+    ['fixture_visual', 'fixture_playable_xx'],
+    ['tank_destroyer']
+  );
   assert.strictEqual(result.sourceEntity, 'm4a2_75_early_rus');
   assert.strictEqual(result.targetEntity, 'fixture_playable');
   assert.deepStrictEqual(result.targetEntities, ['fixture_playable', 'fixture_visual', 'fixture_playable_xx']);
+  assert.ok(result.damageReport.file.endsWith('resource/set/damage_report.set'));
+  assert.ok(result.damageReport.targets.includes('tank_destroyer'));
+  assert.ok(result.damageReport.targets.includes('fixture_playable'));
+  const damageReportSource = fs.readFileSync(path.join(mod, ...result.damageReport.file.split('/')), 'utf8');
+  assert.ok(damageReportSource.includes('{target "tank_destroyer"}'));
+  assert.ok(damageReportSource.includes('{target "fixture_playable"}'));
+  assert.ok(damageReportSource.includes('{component "trackleft" "trackright"'));
+  parseSdl(damageReportSource);
   assert.strictEqual(result.files.length, 3);
   for (const relativePath of result.files) {
     assert.ok(fs.existsSync(path.join(mod, ...relativePath.split('/'))));
@@ -1384,6 +1457,47 @@ test('derives native fire and smoke anchors from generated tank geometry', () =>
   assert.deepStrictEqual(result.points.FXfire4, [-10, 0, 35]);
   assert.ok(result.fragment.includes('{bone "FXfire3"'));
   assert.ok(result.fragment.includes('{bone "FXsmoke4"'));
+  const exhaustProfile = exhaustComponentProfile({
+    components: [{ type: 'exhaust', info: { outputPosition: [0.1, 0.2, 0.3], outputRotation: [0, 90, 0] } }]
+  });
+  assert.deepStrictEqual(exhaustProfile.outputPositionM, [0.1, 0.2, 0.3]);
+  const exhaustOutlet = placedExhaustOutlet({
+    objectVuid: 77,
+    parentVuid: -1,
+    transform: { positionM: [1, 2, 3], rotationRaw: [0, 0, 0], scale: [1, 1, 1] }
+  }, new Map([[77, {
+    objectVuid: 77,
+    parentVuid: -1,
+    transform: { positionM: [1, 2, 3], rotationRaw: [0, 0, 0], scale: [1, 1, 1] }
+  }]]), 'body', {}, 10, exhaustProfile);
+  assert.deepStrictEqual(exhaustOutlet.positionGem.map((value) => Number(value.toFixed(6))), [33, -11, 22]);
+  const exhaustDriven = damageEffectsFragment(
+    { statistics: { bounds: bounds([-50, -20, 0], [50, 20, 30]) } },
+    { parts: [
+      { id: 'hull', mesh: { statistics: { bounds: bounds([-50, -20, 0], [50, 20, 30]) } } }
+    ] },
+    { turretPivotGem: [-10, 0, 30], gunPivotGem: [0, 0, 20] },
+    { modules: [{ component: 'engine', positionGem: [30, 0, 15] }] },
+    5,
+    { profile: { instances: [{
+      objectVuid: 77,
+      role: 'body',
+      partGuid: 'exhaust-guid',
+      partName: 't34Exhaust',
+      exhaust: { positionGem: [33, -11, 22], forwardGem: [1, 0, 0], worldPositionM: [1.1, 2.2, 3.3] }
+    }] } }
+  );
+  assert.strictEqual(exhaustDriven.exhaustSource, 'Sprocket exhaust decoration outputPosition');
+  assert.deepStrictEqual(exhaustDriven.points.FXsmoke1, [33, -11, 27]);
+  assert.deepStrictEqual(exhaustOutletsFromAccessories({ profile: { instances: [{
+    objectVuid: 77,
+    role: 'body',
+    exhaust: { positionGem: [1, 2, 3], forwardGem: [0, 1, 0] }
+  }] } }, 4)[0].positionGem, [1, 2, 7]);
+  assert.deepStrictEqual(smokePointsFromExhaustOutlets([
+    { positionGem: [1, -1, 2], forwardGem: [1, 0, 0] },
+    { positionGem: [1, 1, 2], forwardGem: [1, 0, 0] }
+  ], {}).FXsmoke3, [1, -1, 2]);
 });
 
 test('parses GoH SDL named arguments', () => {
@@ -2283,7 +2397,14 @@ test('derives exact dynamic turret-ring and cannon-breech dimensions', () => {
   }, {
     components: [{ type: 'cannonBreech', info: { dimensions: [1.15, 0.5, 1.65] } }]
   }, 25);
-  assert.deepStrictEqual(breech.sizeGem, [16.5, 11.5, 5]);
+  assert.deepStrictEqual(breech.sizeGem.map((value) => Number(value.toFixed(6))), [10, 6.969697, 3.375]);
+  const longCasemateBreech = dynamicPartTargetSize({
+    dynamicGeometry: { cannonBreech: { breechLengthM: 0.792, caliberM: 0.075 } }
+  }, {
+    components: [{ type: 'cannonBreech', info: { dimensions: [1.15, 0.5, 1.65] } }]
+  }, 25);
+  assert.deepStrictEqual(longCasemateBreech.sizeGem.map((value) => Number(value.toFixed(6))), [19.8, 13.8, 6]);
+  assert.ok(longCasemateBreech.source.targetDimensionsM.vertical < 0.3);
 });
 
 test('places Sprocket accessory meshes through the vehicle scene transform', () => {

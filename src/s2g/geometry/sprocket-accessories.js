@@ -7,7 +7,12 @@ const { loadCatalog } = require('../sprocket/addressables-catalog');
 const { loadPartRegistry, requirePart, sprocketDataDirectory } = require('../sprocket/part-registry');
 const { extractAddressableMesh } = require('../sprocket/assetstudio-extractor');
 const { parseObjFile, normalize, ensureGemWinding } = require('./obj-mesh');
-const { applyWorldTransform, applyWorldTransformUnityEuler } = require('./coordinate-system');
+const {
+  applyWorldTransform,
+  applyWorldTransformUnityEuler,
+  eulerDegreesToUnityQuaternion,
+  rotateVectorByQuaternion
+} = require('./coordinate-system');
 const { sprocketToGem } = require('./gem-mesh');
 const { automaticWheelInstances } = require('../goh/vanilla-running-gear');
 const {
@@ -335,6 +340,45 @@ function placedPartAnchor(node, nodesById, role, rig, gemScale, unityEuler = fal
   };
 }
 
+function exhaustComponentProfile(part) {
+  const component = part && (part.components || []).find((entry) => entry.type === 'exhaust');
+  const info = component && component.info || {};
+  if (!Array.isArray(info.outputPosition) || info.outputPosition.length < 3) return null;
+  return {
+    outputPositionM: info.outputPosition.slice(0, 3).map(Number),
+    outputRotationDeg: Array.isArray(info.outputRotation)
+      ? info.outputRotation.slice(0, 3).map(Number)
+      : [0, 0, 0],
+    modelFileID: info.modelFileID || null
+  };
+}
+
+function placedExhaustOutlet(node, nodesById, role, rig, gemScale, exhaust, unityEuler = true) {
+  if (!exhaust) return null;
+  const worldTransform = unityEuler ? applyWorldTransformUnityEuler : applyWorldTransform;
+  const worldPosition = worldTransform(exhaust.outputPositionM, node.objectVuid, nodesById);
+  const localForward = normalize(rotateVectorByQuaternion(
+    [0, 0, 1],
+    eulerDegreesToUnityQuaternion(exhaust.outputRotationDeg)
+  ));
+  const worldForwardPoint = worldTransform(
+    exhaust.outputPositionM.map((value, axis) => value + localForward[axis] * 0.2),
+    node.objectVuid,
+    nodesById
+  );
+  const worldForward = normalize(subtract(worldForwardPoint, worldPosition));
+  const bodyPosition = sprocketToGem(worldPosition, gemScale);
+  const bodyForward = normalize([worldForward[2], -worldForward[0], worldForward[1]]);
+  const transformed = roleTransform(bodyPosition, bodyForward, role, rig);
+  return {
+    outputPositionM: exhaust.outputPositionM,
+    outputRotationDeg: exhaust.outputRotationDeg,
+    worldPositionM: worldPosition,
+    positionGem: transformed.position,
+    forwardGem: transformed.normal
+  };
+}
+
 function meshInWeaponBasis(mesh, anchor) {
   const forward = normalize(anchor.forwardGem);
   const referenceUp = Math.abs(forward[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
@@ -352,6 +396,12 @@ function meshInWeaponBasis(mesh, anchor) {
   };
   ensureGemWinding(result);
   return { mesh: result, axes };
+}
+
+function clampFinite(value, minimum, maximum) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return minimum;
+  return Math.max(minimum, Math.min(maximum, number));
 }
 
 function dynamicPartTargetSize(node, part, gemScale) {
@@ -374,19 +424,50 @@ function dynamicPartTargetSize(node, part, gemScale) {
   const dimensions = breechComponent && breechComponent.info && breechComponent.info.dimensions;
   if (breech && Number(breech.breechLengthM) > 0 && Array.isArray(dimensions) && dimensions.length === 3) {
     const length = Number(breech.breechLengthM);
+    const caliber = Number(breech.caliberM) > 0 ? Number(breech.caliberM) : 0.075;
+    const source = dimensions.map((value) => Math.abs(Number(value)) || 0);
+    const sourceForward = source[2] > 1e-6 ? source[2] : Math.max(...source, 1);
+    // Sprocket's cannonBreech dimensions are model proportions, while the
+    // authored breechLength is the actual breech length.  Scaling every axis
+    // directly by breechLength makes long casemate breeches grow vertically and
+    // laterally until they can clip nearby roof plates.  Keep the source
+    // proportions but anchor forward length to breechLength and bound the cross
+    // section by caliber-derived limits.
+    const forwardM = Math.max(length, caliber * 3);
+    const lateralRawM = forwardM * (source[0] || sourceForward) / sourceForward;
+    const verticalRawM = forwardM * (source[1] || sourceForward) / sourceForward;
+    const lateralM = clampFinite(
+      lateralRawM,
+      caliber * 2.5,
+      Math.max(caliber * 4, Math.min(forwardM * 0.85, caliber * 9))
+    );
+    const verticalM = clampFinite(
+      verticalRawM,
+      caliber * 1.8,
+      Math.max(caliber * 3, Math.min(forwardM * 0.65, caliber * 7))
+    );
     return {
       kind: 'cannon_breech',
       modelFileId: 'breechModel',
-      // Sprocket scales the canonical Unity breech by the authored breech
-      // length. GEM gun-local axes are forward(Z), lateral(X), vertical(Y).
+      // GEM gun-local axes are forward(Z), lateral(X), vertical(Y).
       sizeGem: [
-        Number(dimensions[2]) * length * gemScale,
-        Number(dimensions[0]) * length * gemScale,
-        Number(dimensions[1]) * length * gemScale
+        forwardM * gemScale,
+        lateralM * gemScale,
+        verticalM * gemScale
       ],
       source: {
         ...breech,
-        partDimensions: dimensions.map(Number)
+        partDimensions: source,
+        sourceForwardDimension: sourceForward,
+        targetDimensionsM: {
+          forward: forwardM,
+          lateral: lateralM,
+          vertical: verticalM
+        },
+        rawCrossSectionM: {
+          lateral: lateralRawM,
+          vertical: verticalRawM
+        }
       }
     };
   }
@@ -955,6 +1036,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     const binding = accessoryRigBinding(node, nodesById, options.rig, options.rigPlan);
     const role = binding.role;
     const fuelTank = (part.components || []).find((component) => component.type === 'fuelTank');
+    const exhaust = exhaustComponentProfile(part);
     const secondaryWeapon = secondaryWeaponPartProfile(part, role);
     const unityEuler = true;
     const targetMeshes = category === 'internal' ? internalMeshesByRole : meshesByRole;
@@ -972,6 +1054,9 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     );
     const dynamicAnchor = dynamicTarget
       ? placedPartAnchor(node, nodesById, role, binding.rig, gemScale, unityEuler)
+      : null;
+    const exhaustOutlet = exhaust
+      ? placedExhaustOutlet(node, nodesById, role, binding.rig, gemScale, exhaust, unityEuler)
       : null;
     for (const model of models) {
       try {
@@ -1056,7 +1141,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         mesh: local.mesh
       });
     }
-    if (convertedModels.length || fuelTank) (category === 'internal' ? internalInstances : instances).push({
+    if (convertedModels.length || fuelTank || exhaustOutlet) (category === 'internal' ? internalInstances : instances).push({
       objectVuid: node.objectVuid,
       parentVuid: node.parentVuid,
       partGuid: part.guid,
@@ -1073,6 +1158,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         surfaceNormalGem: surfaceAnchor.forwardGem
       },
       secondaryWeapon: secondaryWeapon ? { ...secondaryWeapon, ...weaponAnchor } : null,
+      exhaust: exhaustOutlet,
       fuelTank: fuelTank ? {
         shape: Number(fuelTank.info && fuelTank.info.shape),
         axis: Number(fuelTank.info && fuelTank.info.axis),
@@ -1235,6 +1321,8 @@ module.exports = {
   secondaryWeaponPartProfile,
   secondaryWeaponProfileByKind,
   placedPartAnchor,
+  exhaustComponentProfile,
+  placedExhaustOutlet,
   meshInWeaponBasis,
   dynamicPartTargetSize,
   makeMeshDoubleSided,

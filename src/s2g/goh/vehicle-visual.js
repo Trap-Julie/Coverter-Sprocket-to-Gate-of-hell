@@ -536,7 +536,58 @@ function crewSeatBoneFragment(vehicleIr, mesh, rig = null, rigPlan = null, hullL
   };
 }
 
-function damageEffectsFragment(mesh, riggedGeometry, rig, damageModules, hullLiftGem = 0) {
+function exhaustOutletsFromAccessories(sprocketAccessories, hullLiftGem = 0) {
+  const lift = Number(hullLiftGem) || 0;
+  const profile = sprocketAccessories && sprocketAccessories.profile || {};
+  const candidates = [
+    ...(Array.isArray(profile.instances) ? profile.instances : []),
+    ...(profile.internal && Array.isArray(profile.internal.instances) ? profile.internal.instances : [])
+  ];
+  const seen = new Set();
+  return candidates
+    .filter((instance) => instance && instance.role === 'body' && instance.exhaust &&
+      Array.isArray(instance.exhaust.positionGem))
+    .map((instance) => {
+      const key = Number(instance.objectVuid);
+      if (seen.has(key)) return null;
+      seen.add(key);
+      const position = instance.exhaust.positionGem.slice(0, 3).map(Number);
+      position[2] = Number(position[2]) + lift;
+      const forward = Array.isArray(instance.exhaust.forwardGem)
+        ? instance.exhaust.forwardGem.slice(0, 3).map(Number)
+        : [1, 0, 0];
+      return {
+        objectVuid: instance.objectVuid,
+        partGuid: instance.partGuid,
+        partName: instance.partName,
+        positionGem: position,
+        forwardGem: forward,
+        worldPositionM: instance.exhaust.worldPositionM || null
+      };
+    })
+    .filter(Boolean)
+    .sort((left, right) => {
+      const leftY = Number(left.positionGem[1]) || 0;
+      const rightY = Number(right.positionGem[1]) || 0;
+      if (Math.abs(leftY - rightY) > 1e-6) return leftY - rightY;
+      return Number(left.objectVuid) - Number(right.objectVuid);
+    });
+}
+
+function smokePointsFromExhaustOutlets(outlets, fallbackPoints) {
+  const names = ['FXsmoke1', 'FXsmoke2', 'FXsmoke3', 'FXsmoke4'];
+  if (!Array.isArray(outlets) || !outlets.length) {
+    return Object.fromEntries(names.map((name) => [name, fallbackPoints[name]]));
+  }
+  const points = {};
+  names.forEach((name, index) => {
+    const outlet = outlets[index % outlets.length];
+    points[name] = [...outlet.positionGem];
+  });
+  return points;
+}
+
+function damageEffectsFragment(mesh, riggedGeometry, rig, damageModules, hullLiftGem = 0, sprocketAccessories = null) {
   if (!riggedGeometry || !rig) return null;
   const lift = Number(hullLiftGem) || 0;
   const hull = riggedGeometry.parts.find((part) => part.id === 'hull');
@@ -568,16 +619,21 @@ function damageEffectsFragment(mesh, riggedGeometry, rig, damageModules, hullLif
   const trackXFront = Number(hullBounds.max[0]) - Number(hullBounds.size[0]) * 0.18;
   const trackXRear = Number(hullBounds.min[0]) + Number(hullBounds.size[0]) * 0.18;
   const trackY = Math.max(Math.abs(Number(mesh.statistics.bounds.min[1])), Math.abs(Number(mesh.statistics.bounds.max[1]))) + 2;
+  const fallbackSmokePoints = {
+    FXsmoke1: [exhaustX, -exhaustY, exhaustZ],
+    FXsmoke2: [exhaustX, exhaustY, exhaustZ],
+    FXsmoke3: [exhaustX - 4, -exhaustY, exhaustZ],
+    FXsmoke4: [exhaustX - 4, exhaustY, exhaustZ]
+  };
+  const exhaustOutlets = exhaustOutletsFromAccessories(sprocketAccessories, lift);
+  const smokePoints = smokePointsFromExhaustOutlets(exhaustOutlets, fallbackSmokePoints);
   const points = {
     FXfire1: enginePoint,
     FXfire3: [turretCenter[0], turretCenter[1] - turretHalfWidth * 0.42, turretTop],
     FXfire3_2: [turretCenter[0], turretCenter[1] + turretHalfWidth * 0.42, turretTop],
     FXfire4: ring,
     FXfire5: [hullCenter[0], hullCenter[1], Number(hullBounds.min[2]) + Number(hullBounds.size[2]) * 0.7 + lift],
-    FXsmoke1: [exhaustX, -exhaustY, exhaustZ],
-    FXsmoke2: [exhaustX, exhaustY, exhaustZ],
-    FXsmoke3: [exhaustX - 4, -exhaustY, exhaustZ],
-    FXsmoke4: [exhaustX - 4, exhaustY, exhaustZ],
+    ...smokePoints,
     FXtraceL1: [trackXFront, -trackY, lift],
     FXtraceL2: [trackXRear, -trackY, lift],
     FXtraceR1: [trackXFront, trackY, lift],
@@ -585,7 +641,11 @@ function damageEffectsFragment(mesh, riggedGeometry, rig, damageModules, hullLif
     FXtraceM1: [trackXRear, 0, lift]
   };
   return {
-    method: 'native tank fire, exhaust and track-effect anchors derived from Sprocket bounds and modules',
+    method: exhaustOutlets.length
+      ? 'native tank fire and track-effect anchors derived from Sprocket bounds; exhaust smoke anchored to Sprocket exhaust part outputPosition'
+      : 'native tank fire, exhaust and track-effect anchors derived from Sprocket bounds and modules',
+    exhaustSource: exhaustOutlets.length ? 'Sprocket exhaust decoration outputPosition' : 'bounds fallback',
+    exhaustOutlets,
     points,
     fragment: Object.entries(points)
       .map(([name, position]) => `{bone "${name}" {Position ${position.join(' ')}}}`)
@@ -764,6 +824,7 @@ function applyNativeWeaponVisualAliases(sprocketAccessories, loadoutOverrides) {
     const alias = aliases.get(Number(instance.objectVuid));
     if (!alias) continue;
     instance.secondaryWeapon.nativeForesightAlias = alias;
+    instance.secondaryWeapon.nativeForesightEmitterOffsetGem = 5;
   }
   return sprocketAccessories;
 }
@@ -790,6 +851,21 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
           Math.hypot(...muzzleLocal) > 1e-6
         ? muzzleLocal
         : [0.1, 0, 0];
+      const isFlameWeapon = String(weapon.gohSetCategory || '').toLowerCase() === 'flame';
+      const nativeEmitterOffsetGem = Math.max(0, Number(weapon.nativeForesightEmitterOffsetGem) || 0);
+      // GoH flame FX starts with a wide particle volume. If the emitter is
+      // exactly on the exported MG/flame decoration muzzle, the flame visually
+      // intersects the decoration. Move only flamethrower emitters slightly
+      // forward in the weapon-local muzzle axis; normal MG/cannon sights keep
+      // their exact Sprocket muzzle.
+      const emitterLocalForBone = (name) => {
+        const offset = name === weapon.nativeForesightAlias
+          ? nativeEmitterOffsetGem
+          : isFlameWeapon ? 5 : 0;
+        return offset > 0
+          ? [safeMuzzleLocal[0] + offset, safeMuzzleLocal[1], safeMuzzleLocal[2]]
+          : safeMuzzleLocal;
+      };
       const position = weapon.positionGem.map((value, axis) =>
         Number(value) + Number(positionOffset[axis] || 0)
       );
@@ -803,7 +879,7 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
         '        1 0 0',
         '        0 0 -1',
         '        0 1 0',
-        `        ${safeMuzzleLocal.join(' ')}`,
+        `        ${emitterLocalForBone(name).join(' ')}`,
         '      }',
         '    }'
       ].join('\n'));
@@ -1237,55 +1313,80 @@ function meshUvBounds(mesh) {
 
 function applyVehicleAtlasUv(paths, atlas, mesh, riggedGeometry, sprocketWeapons, sprocketAccessories) {
   if (!atlas || !atlas.layout || !atlas.layout.zones) return null;
+  const mapped = [];
   const preserved = [];
-  const preserveMesh = (target, zone, fileName) => {
-    const bounds = meshUvBounds(target);
-    preserved.push({
+  const mapMesh = (target, zone, fileName) => {
+    const before = meshUvBounds(target);
+    const rect = atlas.layout.zones[zone] || atlas.layout.zones.hull;
+    remapMeshUvToAtlas(target, rect, atlas.size, atlas.layout.paddingPixels);
+    addMeshTangents(target);
+    mapped.push({
       fileName,
       zone,
-      uvBounds: bounds,
+      atlasRect: rect,
+      beforeUvBounds: before,
+      afterUvBounds: meshUvBounds(target),
       vertexCount: target.vertices.length,
       triangleCount: target.indices.length / 3
     });
   };
   if (riggedGeometry) {
-    for (const part of riggedGeometry.parts) preserveMesh(part.mesh, atlasZoneForRigPart(part), part.fileName);
+    for (const part of riggedGeometry.parts) mapMesh(part.mesh, atlasZoneForRigPart(part), part.fileName);
   } else {
-    preserveMesh(mesh, 'hull', 'body.ply');
+    mapMesh(mesh, 'hull', 'body.ply');
   }
-  const preserveWritten = (fileName, zone) => {
+  const mapWritten = (fileName, zone) => {
     if (!fileName || !fileName.endsWith('.ply')) return;
     const filePath = path.join(paths.entityDirectory, fileName);
     if (!fs.existsSync(filePath)) return;
     const parsed = parseEply(fs.readFileSync(filePath));
-    preserved.push({
+    const material = parsed.materials && parsed.materials[0] && parsed.materials[0].name;
+    if (material && material !== 's2g_vehicle.mtl') {
+      preserved.push({
+        fileName,
+        zone,
+        reason: `material ${material} keeps its own texture`,
+        uvBounds: meshUvBounds(parsedEplyMesh(parsed)),
+        vertexCount: parsed.vertexCount,
+        triangleCount: parsed.indexCount / 3
+      });
+      return;
+    }
+    const beforeMesh = parsedEplyMesh(parsed);
+    const rect = atlas.layout.zones[zone] || atlas.layout.zones.accessories;
+    remapMeshUvToAtlas(beforeMesh, rect, atlas.size, atlas.layout.paddingPixels);
+    addMeshTangents(beforeMesh);
+    fs.writeFileSync(filePath, encodeEply(beforeMesh));
+    mapped.push({
       fileName,
       zone,
-      uvBounds: meshUvBounds(parsedEplyMesh(parsed)),
+      atlasRect: rect,
+      beforeUvBounds: meshUvBounds(parsedEplyMesh(parsed)),
+      afterUvBounds: meshUvBounds(beforeMesh),
       vertexCount: parsed.vertexCount,
       triangleCount: parsed.indexCount / 3
     });
   };
-  for (const fileName of sprocketWeapons && sprocketWeapons.references || []) preserveWritten(fileName, 'gun');
+  for (const fileName of sprocketWeapons && sprocketWeapons.references || []) mapWritten(fileName, 'gun');
   for (const asset of Object.values(sprocketAccessories && sprocketAccessories.assets || {})) {
-    for (const fileName of assetFileNames(asset)) preserveWritten(fileName, 'accessories');
+    for (const fileName of assetFileNames(asset)) mapWritten(fileName, 'accessories');
   }
   for (const asset of Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {})) {
-    for (const fileName of assetFileNames(asset)) preserveWritten(fileName, 'fixed');
+    for (const fileName of assetFileNames(asset)) mapWritten(fileName, 'fixed');
   }
   const knownAccessoryFiles = new Set([
     ...Object.values(sprocketAccessories && sprocketAccessories.assets || {}).flatMap(assetFileNames),
     ...Object.values(sprocketAccessories && sprocketAccessories.internalAssets || {}).flatMap(assetFileNames)
   ]);
   for (const fileName of sprocketAccessories && sprocketAccessories.references || []) {
-    if (fileName.endsWith('.ply') && !knownAccessoryFiles.has(fileName)) preserveWritten(fileName, 'accessories');
+    if (fileName.endsWith('.ply') && !knownAccessoryFiles.has(fileName)) mapWritten(fileName, 'accessories');
   }
   return {
-    method: 'Sprocket source UVs preserved for runtime vehicle paint; runtime-only atlas kept for decals',
-    runtimeUvMode: 'preserve_sprocket_source_uv',
+    method: 'vehicle-painted geometry UVs remapped into one editable runtime atlas; own-texture decorations preserved',
+    runtimeUvMode: 'single_vehicle_atlas',
     atlasSize: atlas.size,
     paddingPixels: atlas.layout.paddingPixels,
-    mapped: [],
+    mapped,
     preserved
   };
 }
@@ -1414,8 +1515,13 @@ function validateVehicleVisual(modRoot) {
     }
   }
   if (manifest.sprocketTextures) {
-    if (manifest.sprocketTextures.vehicleDiffuse &&
-      !fs.readFileSync(paths.materialPath, 'utf8').includes(manifest.sprocketTextures.vehicleDiffuse)) {
+    const vehicleMaterialSource = fs.existsSync(paths.materialPath)
+      ? fs.readFileSync(paths.materialPath, 'utf8')
+      : '';
+    const expectedPaintTexture = manifest.sprocketTextures.runtimeUvMode === 'single_vehicle_atlas'
+      ? manifest.sprocketTextures.atlasDiffuse || manifest.sprocketTextures.vehicleDiffuse
+      : manifest.sprocketTextures.vehicleDiffuse;
+    if (expectedPaintTexture && !vehicleMaterialSource.includes(expectedPaintTexture)) {
       errors.push('Vehicle material does not reference the exported Sprocket paint texture.');
     }
     for (const decal of manifest.sprocketTextures.instances || []) {
@@ -1673,7 +1779,12 @@ function validateVehicleVisual(modRoot) {
       if (!fs.existsSync(filePath)) continue;
       try {
         const parsed = parseEply(fs.readFileSync(filePath));
-        const rect = mapping.rect;
+        const rect = mapping.atlasRect || mapping.rect;
+        if (!rect || !Number.isFinite(Number(rect.x)) || !Number.isFinite(Number(rect.y)) ||
+          !Number.isFinite(Number(rect.width)) || !Number.isFinite(Number(rect.height))) {
+          errors.push(`Atlas UV mapping lacks a valid rectangle for ${mapping.fileName}.`);
+          continue;
+        }
         const epsilon = 1e-5;
         if (parsed.vertices.some((vertex) => !Array.isArray(vertex.uv) || vertex.uv.some((value) => !Number.isFinite(value)))) {
           errors.push(`Atlas UV contains non-finite coordinates in ${mapping.fileName}.`);
@@ -1886,7 +1997,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       riggedGeometry,
       primaryRig,
       damageModules,
-      runningGear ? runningGear.hullLiftGem : 0
+      runningGear ? runningGear.hullLiftGem : 0,
+      sprocketAccessories
     )
     : null;
   const additionalBones = [
@@ -1931,6 +2043,14 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     fs.writeFileSync(paths.plyPath, encodeEply(mesh));
   }
   fs.writeFileSync(paths.materialPath, sprocketTextures && sprocketTextures.material || visualMaterial(), 'utf8');
+  if (sprocketTextures && sprocketTextures.destroyedTextureVariants) {
+    for (const variant of Object.values(sprocketTextures.destroyedTextureVariants)) {
+      fs.writeFileSync(path.join(paths.entityDirectory, variant.materialName), variant.material, 'utf8');
+      if (!sprocketTextures.references.includes(variant.materialName)) {
+        sprocketTextures.references.push(variant.materialName);
+      }
+    }
+  }
   const manifest = {
     schemaVersion: '0.22.0',
     generatedAt: new Date().toISOString(),
@@ -2088,6 +2208,8 @@ module.exports = {
   cannonMuzzleBoneFragment,
   weaponAnimationFragment,
   crewSeatBoneFragment,
+  exhaustOutletsFromAccessories,
+  smokePointsFromExhaustOutlets,
   damageEffectsFragment,
   secondaryWeaponForesightFragment,
   smokeLauncherBoneFragment,

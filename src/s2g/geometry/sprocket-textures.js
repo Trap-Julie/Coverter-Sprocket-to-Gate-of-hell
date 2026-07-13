@@ -146,6 +146,24 @@ function blitScaled(source, target, rect, paddingPixels = 0) {
   }
 }
 
+function damagedTextureVariant(source, severity = 0.45) {
+  const rgba = Buffer.from(source.rgba);
+  const amount = Math.max(0, Math.min(1, Number(severity)));
+  for (let y = 0; y < source.height; y += 1) {
+    for (let x = 0; x < source.width; x += 1) {
+      const offset = (y * source.width + x) * 4;
+      const grain = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+      const soot = ((grain % 997) / 996) * amount;
+      const burn = Math.min(0.85, amount * 0.65 + soot * 0.35);
+      const gray = rgba[offset] * 0.28 + rgba[offset + 1] * 0.45 + rgba[offset + 2] * 0.27;
+      rgba[offset] = Math.max(0, Math.min(255, Math.round(rgba[offset] * (1 - burn) + gray * burn * 0.55)));
+      rgba[offset + 1] = Math.max(0, Math.min(255, Math.round(rgba[offset + 1] * (1 - burn) + gray * burn * 0.50)));
+      rgba[offset + 2] = Math.max(0, Math.min(255, Math.round(rgba[offset + 2] * (1 - burn) + gray * burn * 0.42)));
+    }
+  }
+  return { width: source.width, height: source.height, rgba };
+}
+
 function normalizedAtlasUv(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return 0;
@@ -294,12 +312,20 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const atlasRuntimeName = 's2g_vehicle_atlas_diffuse.tga';
   const atlasSpecularName = 's2g_vehicle_atlas_specular.tga';
   const atlasNormalName = 's2g_vehicle_atlas_normal_bc3.dds';
+  const atlasXRuntimeName = 's2g_vehicle_atlas_x_diffuse.tga';
+  const atlasXXRuntimeName = 's2g_vehicle_atlas_xx_diffuse.tga';
+  const atlasXSpecularName = 's2g_vehicle_atlas_x_specular.tga';
+  const atlasXXSpecularName = 's2g_vehicle_atlas_xx_specular.tga';
   fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
   fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularPaint));
   fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalPaint));
   fs.writeFileSync(path.join(runtimeDirectory, atlasRuntimeName), encodeTga(bakedAtlas));
   fs.writeFileSync(path.join(runtimeDirectory, atlasSpecularName), encodeTga(specularAtlas));
   fs.writeFileSync(path.join(runtimeDirectory, atlasNormalName), encodeDdsBc3(normalAtlas));
+  fs.writeFileSync(path.join(runtimeDirectory, atlasXRuntimeName), encodeTga(damagedTextureVariant(bakedAtlas, 0.45)));
+  fs.writeFileSync(path.join(runtimeDirectory, atlasXXRuntimeName), encodeTga(damagedTextureVariant(bakedAtlas, 0.72)));
+  fs.writeFileSync(path.join(runtimeDirectory, atlasXSpecularName), encodeTga(damagedTextureVariant(specularAtlas, 0.65)));
+  fs.writeFileSync(path.join(runtimeDirectory, atlasXXSpecularName), encodeTga(damagedTextureVariant(specularAtlas, 0.9)));
   const atlasMetadata = {
     schemaVersion: '1.0.0',
     size: atlasSize,
@@ -324,7 +350,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
         ? null
         : 'disabled by default: projected Sprocket decal volumes can crash GEM/GoH on some vehicles'
     },
-    runtimeUvMode: 'source Sprocket UVs preserved for hull, turret, gun and accessories; atlas is exported only as runtime textures'
+    runtimeUvMode: 'single editable vehicle atlas for hull, turret, gun and vehicle-painted accessories'
   };
   references.push(
     `textures/runtime/${runtimeName}`,
@@ -333,6 +359,10 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     `textures/runtime/${atlasRuntimeName}`,
     `textures/runtime/${atlasSpecularName}`,
     `textures/runtime/${atlasNormalName}`
+    , `textures/runtime/${atlasXRuntimeName}`,
+    `textures/runtime/${atlasXSpecularName}`,
+    `textures/runtime/${atlasXXRuntimeName}`,
+    `textures/runtime/${atlasXXSpecularName}`
   );
   const vehicleDiffuse = 'textures/runtime/s2g_vehicle_diffuse';
   const vehicleSpecular = 'textures/runtime/s2g_vehicle_specular';
@@ -340,6 +370,10 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const atlasDiffuse = 'textures/runtime/s2g_vehicle_atlas_diffuse';
   const atlasSpecular = 'textures/runtime/s2g_vehicle_atlas_specular';
   const atlasNormal = 'textures/runtime/s2g_vehicle_atlas_normal_bc3';
+  const atlasXDiffuse = 'textures/runtime/s2g_vehicle_atlas_x_diffuse';
+  const atlasXSpecular = 'textures/runtime/s2g_vehicle_atlas_x_specular';
+  const atlasXXDiffuse = 'textures/runtime/s2g_vehicle_atlas_xx_diffuse';
+  const atlasXXSpecular = 'textures/runtime/s2g_vehicle_atlas_xx_specular';
   const decalMaterialName = 's2g_vehicle_decal.mtl';
   if (assetsByImage.size) {
     fs.writeFileSync(
@@ -386,13 +420,29 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     atlasDiffuse,
     atlasSpecular,
     atlasNormal,
-    material: textureMaterial(vehicleDiffuse, 'test', {
-      bump: vehicleNormal,
-      specular: vehicleSpecular
+    destroyedTextureVariants: {
+      x: {
+        materialName: 's2g_vehicle_x.mtl',
+        diffuse: atlasXDiffuse,
+        specular: atlasXSpecular,
+        normal: atlasNormal,
+        material: textureMaterial(atlasXDiffuse, 'test', { bump: atlasNormal, specular: atlasXSpecular })
+      },
+      xx: {
+        materialName: 's2g_vehicle_xx.mtl',
+        diffuse: atlasXXDiffuse,
+        specular: atlasXXSpecular,
+        normal: atlasNormal,
+        material: textureMaterial(atlasXXDiffuse, 'test', { bump: atlasNormal, specular: atlasXXSpecular })
+      }
+    },
+    material: textureMaterial(atlasDiffuse, 'test', {
+      bump: atlasNormal,
+      specular: atlasSpecular
     }),
     primaryPaint,
-    bakeMethod: 'source Sprocket UVs for runtime paint; runtime-only decal atlas; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
-    runtimeUvMode: 'preserve_sprocket_source_uv',
+    bakeMethod: 'single runtime atlas for vehicle-painted geometry; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
+    runtimeUvMode: 'single_vehicle_atlas',
     paintSource,
     paintResolution,
     atlas: atlasMetadata,
