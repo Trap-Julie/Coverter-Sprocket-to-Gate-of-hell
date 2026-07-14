@@ -245,7 +245,8 @@ function decalMesh(ir, decal, rig, gemScale, material, atlas = null) {
 function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const appearance = ir.appearance || { paintJobs: [], decals: [] };
   const sourceDecals = Array.isArray(appearance.decals) ? appearance.decals : [];
-  const exportRuntimeDecals = options.includeDecals === true;
+  const enableAtlas = options.enableAtlas === true;
+  const exportRuntimeDecals = enableAtlas && options.includeDecals === true;
   const runtimeDecals = exportRuntimeDecals ? sourceDecals : [];
   const runtimeDirectory = path.join(entityDirectory, 'textures', 'runtime');
   fs.mkdirSync(runtimeDirectory, { recursive: true });
@@ -289,99 +290,87 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const normalPaint = normalSource && path.extname(normalSource).toLowerCase() === '.png'
     ? decodePng(fs.readFileSync(normalSource))
     : solidImage(128, 128, 255, 255, 4);
-  const atlasSize = Math.max(1024, Math.min(4096, 2 ** Math.ceil(Math.log2(
-    Math.max(sourcePaint.width, sourcePaint.height) * 2
-  ))));
-  const layout = vehicleAtlasLayout(assetsByImage.size);
-  const bakedAtlas = atlasImage(atlasSize);
-  const specularAtlas = atlasImage(atlasSize, [20, 20, 20, 255]);
-  const normalAtlas = atlasImage(atlasSize, [128, 128, 255, 255]);
-  for (const rect of Object.values(layout.zones)) {
-    blitScaled(bakedPaint, bakedAtlas, rect, layout.paddingPixels);
-    blitScaled(specularPaint, specularAtlas, rect, layout.paddingPixels);
-    blitScaled(normalPaint, normalAtlas, rect, layout.paddingPixels);
-  }
-  for (const asset of assetsByImage.values()) {
-    asset.rect = layout.emblems[asset.index];
-    blitScaled(asset.image, bakedAtlas, asset.rect, layout.paddingPixels);
-  }
-
   const runtimeName = 's2g_vehicle_diffuse.tga';
   const specularName = 's2g_vehicle_specular.tga';
   const normalName = 's2g_vehicle_normal_bc3.dds';
-  const atlasRuntimeName = 's2g_vehicle_atlas_diffuse.tga';
-  const atlasSpecularName = 's2g_vehicle_atlas_specular.tga';
-  const atlasNormalName = 's2g_vehicle_atlas_normal_bc3.dds';
-  const atlasXRuntimeName = 's2g_vehicle_atlas_x_diffuse.tga';
-  const atlasXXRuntimeName = 's2g_vehicle_atlas_xx_diffuse.tga';
-  const atlasXSpecularName = 's2g_vehicle_atlas_x_specular.tga';
-  const atlasXXSpecularName = 's2g_vehicle_atlas_xx_specular.tga';
+  const xRuntimeName = 's2g_vehicle_x_diffuse.tga';
+  const xxRuntimeName = 's2g_vehicle_xx_diffuse.tga';
+  const xSpecularName = 's2g_vehicle_x_specular.tga';
+  const xxSpecularName = 's2g_vehicle_xx_specular.tga';
   fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
   fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularPaint));
   fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalPaint));
-  fs.writeFileSync(path.join(runtimeDirectory, atlasRuntimeName), encodeTga(bakedAtlas));
-  fs.writeFileSync(path.join(runtimeDirectory, atlasSpecularName), encodeTga(specularAtlas));
-  fs.writeFileSync(path.join(runtimeDirectory, atlasNormalName), encodeDdsBc3(normalAtlas));
-  fs.writeFileSync(path.join(runtimeDirectory, atlasXRuntimeName), encodeTga(damagedTextureVariant(bakedAtlas, 0.45)));
-  fs.writeFileSync(path.join(runtimeDirectory, atlasXXRuntimeName), encodeTga(damagedTextureVariant(bakedAtlas, 0.72)));
-  fs.writeFileSync(path.join(runtimeDirectory, atlasXSpecularName), encodeTga(damagedTextureVariant(specularAtlas, 0.65)));
-  fs.writeFileSync(path.join(runtimeDirectory, atlasXXSpecularName), encodeTga(damagedTextureVariant(specularAtlas, 0.9)));
-  const atlasMetadata = {
+  fs.writeFileSync(path.join(runtimeDirectory, xRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.45)));
+  fs.writeFileSync(path.join(runtimeDirectory, xxRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.72)));
+  fs.writeFileSync(path.join(runtimeDirectory, xSpecularName), encodeTga(damagedTextureVariant(specularPaint, 0.65)));
+  fs.writeFileSync(path.join(runtimeDirectory, xxSpecularName), encodeTga(damagedTextureVariant(specularPaint, 0.9)));
+  const textureMetadata = {
     schemaVersion: '1.0.0',
-    size: atlasSize,
-    layout,
     paint: primaryPaint,
     sources: {
       diffuse: paintSource || null,
       arm: armSource || null,
       normal: normalSource || null
     },
-    emblems: [...assetsByImage.values()].map((asset) => ({
+    emblems: enableAtlas ? [...assetsByImage.values()].map((asset) => ({
       imageUrl: asset.imageUrl,
       source: asset.source,
       rect: asset.rect
-    })),
+    })) : [],
     decals: {
       runtimeExportEnabled: exportRuntimeDecals,
       sourceCount: sourceDecals.length,
       exportedCount: 0,
-      skippedCount: exportRuntimeDecals ? 0 : sourceDecals.length,
+      skippedCount: sourceDecals.length,
       skippedReason: exportRuntimeDecals
         ? null
-        : 'disabled by default: projected Sprocket decal volumes can crash GEM/GoH on some vehicles'
+        : enableAtlas
+          ? 'disabled by default: projected Sprocket decal volumes can crash GEM/GoH on some vehicles'
+          : 'disabled because automatic vehicle atlas is disabled; atlas export is manual/opt-in'
     },
-    runtimeUvMode: 'single editable vehicle atlas for hull, turret, gun and vehicle-painted accessories'
+    runtimeUvMode: 'native Sprocket UVs using one normal BC3 vehicle texture, no automatic atlas'
   };
   references.push(
     `textures/runtime/${runtimeName}`,
     `textures/runtime/${specularName}`,
     `textures/runtime/${normalName}`,
-    `textures/runtime/${atlasRuntimeName}`,
-    `textures/runtime/${atlasSpecularName}`,
-    `textures/runtime/${atlasNormalName}`
-    , `textures/runtime/${atlasXRuntimeName}`,
-    `textures/runtime/${atlasXSpecularName}`,
-    `textures/runtime/${atlasXXRuntimeName}`,
-    `textures/runtime/${atlasXXSpecularName}`
+    `textures/runtime/${xRuntimeName}`,
+    `textures/runtime/${xSpecularName}`,
+    `textures/runtime/${xxRuntimeName}`,
+    `textures/runtime/${xxSpecularName}`
   );
   const vehicleDiffuse = 'textures/runtime/s2g_vehicle_diffuse';
   const vehicleSpecular = 'textures/runtime/s2g_vehicle_specular';
   const vehicleNormal = 'textures/runtime/s2g_vehicle_normal_bc3';
-  const atlasDiffuse = 'textures/runtime/s2g_vehicle_atlas_diffuse';
-  const atlasSpecular = 'textures/runtime/s2g_vehicle_atlas_specular';
-  const atlasNormal = 'textures/runtime/s2g_vehicle_atlas_normal_bc3';
-  const atlasXDiffuse = 'textures/runtime/s2g_vehicle_atlas_x_diffuse';
-  const atlasXSpecular = 'textures/runtime/s2g_vehicle_atlas_x_specular';
-  const atlasXXDiffuse = 'textures/runtime/s2g_vehicle_atlas_xx_diffuse';
-  const atlasXXSpecular = 'textures/runtime/s2g_vehicle_atlas_xx_specular';
+  const xDiffuse = 'textures/runtime/s2g_vehicle_x_diffuse';
+  const xSpecular = 'textures/runtime/s2g_vehicle_x_specular';
+  const xxDiffuse = 'textures/runtime/s2g_vehicle_xx_diffuse';
+  const xxSpecular = 'textures/runtime/s2g_vehicle_xx_specular';
   const decalMaterialName = 's2g_vehicle_decal.mtl';
-  if (assetsByImage.size) {
+  if (enableAtlas && assetsByImage.size) {
+    const atlasSize = Math.max(1024, Math.min(4096, 2 ** Math.ceil(Math.log2(
+      Math.max(sourcePaint.width, sourcePaint.height) * 2
+    ))));
+    const layout = vehicleAtlasLayout(assetsByImage.size);
+    const bakedAtlas = atlasImage(atlasSize);
+    for (const rect of Object.values(layout.zones)) blitScaled(bakedPaint, bakedAtlas, rect, layout.paddingPixels);
+    for (const asset of assetsByImage.values()) {
+      asset.rect = layout.emblems[asset.index];
+      blitScaled(asset.image, bakedAtlas, asset.rect, layout.paddingPixels);
+    }
+    const atlasRuntimeName = 's2g_vehicle_atlas_diffuse.tga';
+    fs.writeFileSync(path.join(runtimeDirectory, atlasRuntimeName), encodeTga(bakedAtlas));
     fs.writeFileSync(
       path.join(entityDirectory, decalMaterialName),
-      textureMaterial(atlasDiffuse, 'blend'),
+      textureMaterial('textures/runtime/s2g_vehicle_atlas_diffuse', 'blend'),
       'utf8'
     );
-    references.push(decalMaterialName);
+    references.push(`textures/runtime/${atlasRuntimeName}`, decalMaterialName);
+    textureMetadata.atlas = {
+      size: atlasSize,
+      layout,
+      runtimeTexture: `textures/runtime/${atlasRuntimeName}`
+    };
   }
 
   const instances = [];
@@ -390,10 +379,11 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     if (!source || path.extname(source).toLowerCase() !== '.png') continue;
     const asset = assetsByImage.get(path.resolve(source).toLowerCase());
     const fileName = `s2g_decal_${String(index + 1).padStart(3, '0')}.ply`;
+    const atlas = textureMetadata.atlas;
     const built = decalMesh(ir, decal, options.rig, options.gemScale, decalMaterialName, {
       rect: asset.rect,
-      size: atlasSize,
-      paddingPixels: layout.paddingPixels
+      size: atlas.size,
+      paddingPixels: atlas.layout.paddingPixels
     });
     fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(built.mesh));
     references.push(fileName);
@@ -404,52 +394,53 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       fileName,
       materialName: decalMaterialName,
       atlasRect: asset.rect,
-      runtimeTexture: `textures/runtime/${atlasRuntimeName}`
+      runtimeTexture: atlas.runtimeTexture
     });
   }
-  atlasMetadata.decals.exportedCount = instances.length;
-  atlasMetadata.decals.skippedCount = Math.max(0, sourceDecals.length - instances.length);
-  if (exportRuntimeDecals && atlasMetadata.decals.skippedCount > 0) {
-    atlasMetadata.decals.skippedReason = 'source decal texture unresolved or unsupported';
+  textureMetadata.decals.exportedCount = instances.length;
+  textureMetadata.decals.skippedCount = Math.max(0, sourceDecals.length - instances.length);
+  if (exportRuntimeDecals && textureMetadata.decals.skippedCount > 0) {
+    textureMetadata.decals.skippedReason = 'source decal texture unresolved or unsupported';
   }
   return {
     references,
     vehicleDiffuse,
     vehicleSpecular,
     vehicleNormal,
-    atlasDiffuse,
-    atlasSpecular,
-    atlasNormal,
+    atlasDiffuse: null,
+    atlasSpecular: null,
+    atlasNormal: null,
     destroyedTextureVariants: {
       x: {
         materialName: 's2g_vehicle_x.mtl',
-        diffuse: atlasXDiffuse,
-        specular: atlasXSpecular,
-        normal: atlasNormal,
-        material: textureMaterial(atlasXDiffuse, 'test', { bump: atlasNormal, specular: atlasXSpecular })
+        diffuse: xDiffuse,
+        specular: xSpecular,
+        normal: vehicleNormal,
+        material: textureMaterial(xDiffuse, 'test', { bump: vehicleNormal, specular: xSpecular })
       },
       xx: {
         materialName: 's2g_vehicle_xx.mtl',
-        diffuse: atlasXXDiffuse,
-        specular: atlasXXSpecular,
-        normal: atlasNormal,
-        material: textureMaterial(atlasXXDiffuse, 'test', { bump: atlasNormal, specular: atlasXXSpecular })
+        diffuse: xxDiffuse,
+        specular: xxSpecular,
+        normal: vehicleNormal,
+        material: textureMaterial(xxDiffuse, 'test', { bump: vehicleNormal, specular: xxSpecular })
       }
     },
-    material: textureMaterial(atlasDiffuse, 'test', {
-      bump: atlasNormal,
-      specular: atlasSpecular
+    material: textureMaterial(vehicleDiffuse, 'test', {
+      bump: vehicleNormal,
+      specular: vehicleSpecular
     }),
     primaryPaint,
-    bakeMethod: 'single runtime atlas for vehicle-painted geometry; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic and normal maps',
-    runtimeUvMode: 'single_vehicle_atlas',
+    bakeMethod: 'normal runtime vehicle texture; native Sprocket UVs; BC3/DXT5 normal map; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic',
+    runtimeUvMode: 'native_vehicle_uv_bc3_normal',
     paintSource,
     paintResolution,
-    atlas: atlasMetadata,
+    atlas: null,
+    textureMetadata,
     uniqueEmblemCount: assetsByImage.size,
     decalCount: instances.length,
     sourceDecalCount: sourceDecals.length,
-    skippedDecalCount: atlasMetadata.decals.skippedCount,
+    skippedDecalCount: textureMetadata.decals.skippedCount,
     decalsEnabled: exportRuntimeDecals,
     decalRuntimeMode: exportRuntimeDecals ? 'runtime_ply_enabled' : 'runtime_ply_disabled_safe_mode',
     unresolved: [...new Set(unresolved.filter(Boolean))],

@@ -802,6 +802,8 @@ function crossProduct(left, right) {
   ];
 }
 
+const FLAME_FORESIGHT_FORWARD_OFFSET_GEM = 12;
+
 function nativeFlameForesightAliases(loadoutOverrides) {
   const aliases = new Map();
   const machineGuns = loadoutOverrides && Array.isArray(loadoutOverrides.machineGuns)
@@ -824,7 +826,7 @@ function applyNativeWeaponVisualAliases(sprocketAccessories, loadoutOverrides) {
     const alias = aliases.get(Number(instance.objectVuid));
     if (!alias) continue;
     instance.secondaryWeapon.nativeForesightAlias = alias;
-    instance.secondaryWeapon.nativeForesightEmitterOffsetGem = 5;
+    instance.secondaryWeapon.nativeForesightEmitterOffsetGem = FLAME_FORESIGHT_FORWARD_OFFSET_GEM;
   }
   return sprocketAccessories;
 }
@@ -855,13 +857,13 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
       const nativeEmitterOffsetGem = Math.max(0, Number(weapon.nativeForesightEmitterOffsetGem) || 0);
       // GoH flame FX starts with a wide particle volume. If the emitter is
       // exactly on the exported MG/flame decoration muzzle, the flame visually
-      // intersects the decoration. Move only flamethrower emitters slightly
-      // forward in the weapon-local muzzle axis; normal MG/cannon sights keep
-      // their exact Sprocket muzzle.
+      // intersects the decoration and can be blocked by the vehicle collision.
+      // Move only flamethrower emitters clearly forward in the weapon-local
+      // muzzle axis; normal MG/cannon sights keep their exact Sprocket muzzle.
       const emitterLocalForBone = (name) => {
         const offset = name === weapon.nativeForesightAlias
           ? nativeEmitterOffsetGem
-          : isFlameWeapon ? 5 : 0;
+          : isFlameWeapon ? FLAME_FORESIGHT_FORWARD_OFFSET_GEM : 0;
         return offset > 0
           ? [safeMuzzleLocal[0] + offset, safeMuzzleLocal[1], safeMuzzleLocal[2]]
           : safeMuzzleLocal;
@@ -1852,7 +1854,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     vehicleIr.identity.name,
     targetHullHeightM,
     includeProceduralParts,
-    includeSprocketRunningGear ? 'sprocketnative24' : vanillaRunningGearProfile,
+    includeSprocketRunningGear ? 'sprocketnative27' : vanillaRunningGearProfile,
     explicitScale
   );
   const paths = visualPaths(modRoot, entityId);
@@ -1946,7 +1948,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       rig: primaryRig,
       sprocketInstall: options.sprocketInstall,
       cacheDirectory: options.sprocketCacheDirectory,
-      includeDecals: options.includeSprocketDecals === true || options.includeDecals === true
+      includeDecals: options.includeSprocketDecals === true || options.includeDecals === true,
+      enableAtlas: options.enableAtlas === true || options.enableVehicleAtlas === true
     })
     : null;
   const vehicleAtlasUv = sprocketTextures && sprocketTextures.atlas

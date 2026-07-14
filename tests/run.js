@@ -138,6 +138,7 @@ const {
   accessoryUsesNativeDecorationTexture,
   spareArmorKind,
   spareTrackSegmentCount,
+  spareTrackSegmentPitchM,
   transformPlacedPartModelMesh,
   dynamicPartTargetSize,
   exhaustComponentProfile,
@@ -621,12 +622,16 @@ test('exports only runtime texture files for vehicle paint and part materials', 
     appearance: { paintJobs: [], decals: [] }
   }, directory);
   assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_diffuse.tga'));
-  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_atlas_x_diffuse.tga'));
-  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_atlas_xx_diffuse.tga'));
-  assert.ok(vehicle.material.includes('{diffuse "textures/runtime/s2g_vehicle_atlas_diffuse"}'));
-  assert.strictEqual(vehicle.runtimeUvMode, 'single_vehicle_atlas');
+  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_normal_bc3.dds'));
+  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_x_diffuse.tga'));
+  assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_xx_diffuse.tga'));
+  assert.ok(vehicle.material.includes('{diffuse "textures/runtime/s2g_vehicle_diffuse"}'));
+  assert.ok(vehicle.material.includes('{bump "textures/runtime/s2g_vehicle_normal_bc3"}'));
+  assert.strictEqual(vehicle.runtimeUvMode, 'native_vehicle_uv_bc3_normal');
+  assert.strictEqual(vehicle.atlas, null);
+  assert.ok(vehicle.references.every((entry) => !entry.includes('s2g_vehicle_atlas')));
   assert.strictEqual(vehicle.destroyedTextureVariants.x.materialName, 's2g_vehicle_x.mtl');
-  assert.ok(vehicle.destroyedTextureVariants.xx.material.includes('s2g_vehicle_atlas_xx_diffuse'));
+  assert.ok(vehicle.destroyedTextureVariants.xx.material.includes('s2g_vehicle_xx_diffuse'));
   assert.ok(vehicle.references.every((entry) => !entry.includes('/editable/')));
   assert.strictEqual(fs.existsSync(path.join(directory, 'textures', 'editable')), false);
 
@@ -903,7 +908,7 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
       assetFileName: 'flamer.ply',
       foresightBone: 'f3',
       nativeForesightAlias: 'foresight4',
-      nativeForesightEmitterOffsetGem: 5,
+      nativeForesightEmitterOffsetGem: 12,
       basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
       muzzlePositionLocalGem: [2, -0.4, -0.7],
       positionGem: [0, 0, 0]
@@ -912,7 +917,7 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.ok(flameVisualFragment.includes('{bone "f3"'));
   assert.ok(flameVisualFragment.includes('{bone "foresight4"'));
   assert.ok(flameVisualFragment.includes('2 -0.4 -0.7'));
-  assert.ok(flameVisualFragment.includes('7 -0.4 -0.7'));
+  assert.ok(flameVisualFragment.includes('14 -0.4 -0.7'));
   assert.ok(vehicleProps({ props: 'medium' }, null, undefined, flamer).includes('"flame"'));
   assert.ok(vehicleAmmoInventory([], flamer).includes('{item "ammo flame_thrower" 450}'));
   const flameInteractionProfilesList = flameInteractionProfiles(flamer);
@@ -1568,6 +1573,32 @@ test('merges into an existing local GoH mod without replacing its mod.info', () 
   fs.mkdirSync(modRoot, { recursive: true });
   const originalInfo = '{mod {name "Existing Local Mod"}}';
   fs.writeFileSync(path.join(modRoot, 'mod.info'), originalInfo, 'utf8');
+  const staleRootVisual = path.join(
+    modRoot,
+    'resource',
+    'entity',
+    '-vehicle',
+    's2g',
+    'tank_medium',
+    's2g_stale_visual',
+    'textures',
+    'editable'
+  );
+  const staleCustomPlayable = path.join(
+    modRoot,
+    'resource',
+    'entity',
+    '-vehicle',
+    'custom_faction',
+    'tank_light',
+    's2g_stale_playable'
+  );
+  fs.mkdirSync(staleRootVisual, { recursive: true });
+  fs.mkdirSync(staleCustomPlayable, { recursive: true });
+  fs.mkdirSync(path.join(modRoot, 'resource', 'interface'), { recursive: true });
+  fs.writeFileSync(path.join(staleRootVisual, 's2g_vehicle_atlas.json'), '{}', 'utf8');
+  fs.writeFileSync(path.join(staleCustomPlayable, 'old.def'), '{}', 'utf8');
+  fs.writeFileSync(path.join(modRoot, 'resource', 'interface', 's2g_vehicle_view.pak'), 'old', 'utf8');
   const initialized = initializeNativeMod(analyzeBlueprint(fixture), gohRoot, modRoot, {
     mergeLocalMod: true
   });
@@ -1575,6 +1606,11 @@ test('merges into an existing local GoH mod without replacing its mod.info', () 
   assert.strictEqual(initialized.mergeLocalMod, true);
   assert.strictEqual(initialized.preservedModInfo, true);
   assert.strictEqual(fs.readFileSync(path.join(modRoot, 'mod.info'), 'utf8'), originalInfo);
+  assert.strictEqual(fs.existsSync(path.join(modRoot, 'resource', 'entity', '-vehicle', 's2g')), false);
+  assert.strictEqual(fs.existsSync(staleCustomPlayable), false);
+  assert.strictEqual(fs.existsSync(path.join(modRoot, 'resource', 'interface', 's2g_vehicle_view.pak')), false);
+  assert.ok(initialized.cleaned.includes('resource/entity/-vehicle/s2g'));
+  assert.ok(initialized.cleaned.some((entry) => entry.includes('s2g_stale_playable')));
   assert.throws(() => initializeNativeMod(analyzeBlueprint(fixture), gohRoot, path.join(gohRoot, 'workshop', 'bad'), {
     mergeLocalMod: true
   }), (error) => error.code === 'GOH_LOCAL_MOD_TARGET_INVALID');
@@ -2036,6 +2072,210 @@ test('keeps HVSS paired wheels away from sprocket and idler extremes', () => {
   );
 });
 
+test('keeps paired return rollers inside the track width instead of spreading wheel arrays sideways', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 4.116, rollersEnabled: true }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.72450006, 0, 0] } },
+          { transform: { positionM: [0.72450006, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [{
+          kind: 'roller',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.36, -1.50900006] },
+          diameterM: 0.25,
+          widthM: 0.1,
+          spacingOnAxleM: 0.1,
+          perAxle: 2,
+          array: {
+            spacingMode: 0,
+            count: 3,
+            perGroup: 2,
+            spacingM: 1.085,
+            groupSpacingM: 0.05,
+            lengthM: 4.116,
+            xOffsetM: 0.549
+          }
+        }],
+        roadwheels: []
+      }
+    }
+  });
+  const leftRollers = wheels.filter((wheel) => wheel.kind === 'roller' && wheel.side === 'left');
+  const lateral = [...new Set(leftRollers.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort((a, b) => a - b);
+  const longitudinal = [...new Set(leftRollers.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
+  assert.strictEqual(leftRollers.length, 12);
+  assert.deepStrictEqual(lateral, [-0.8245, -0.6245]);
+  assert.deepStrictEqual(longitudinal, [-2.0515, -0.9665, -0.5425, 0.5425, 0.9665, 2.0515]);
+});
+
+test('infers paired longitudinal VVSS bogie wheels when Sprocket stores perGroup as zero', () => {
+  const roadwheel = {
+    kind: 'roadwheel',
+    suspensionKind: 'vvss',
+    mountScale: 1,
+    mountAssemblyLengthM: 1,
+    transform: { positionM: [0, 0.1, -1.59700012] },
+    diameterM: 0.55,
+    widthM: 0.14,
+    spacingOnAxleM: 0.05,
+    perAxle: 2,
+    array: {
+      spacingMode: 0,
+      count: 2,
+      syncLengthEnabled: true,
+      perGroup: 0,
+      spacingM: 0.1,
+      lengthM: 4.116,
+      xOffsetM: 0.461
+    }
+  };
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 4.116, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.72450006, 0, 0] } },
+          { transform: { positionM: [0.72450006, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [roadwheel]
+      }
+    }
+  });
+  const left = wheels.filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
+  const longitudinal = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
+  const lateral = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort((a, b) => a - b);
+  assert.strictEqual(left.length, 8);
+  assert.deepStrictEqual(longitudinal, [-1.922, -1.272, 1.272, 1.922]);
+  assert.deepStrictEqual(lateral, [-0.8195, -0.6295]);
+  assert.strictEqual(left[0].array.sourcePerGroup, 0);
+  assert.strictEqual(left[0].array.perGroup, 2);
+  const groups = groupRoadwheelsForSuspension(wheels);
+  assert.deepStrictEqual(groups.left.map((group) => group.length), [4, 4]);
+  assert.deepStrictEqual(
+    groups.left.map((group) => Number(group[0].sourcePosition[2].toFixed(6))),
+    [-1.922, 1.272]
+  );
+});
+
+test('uses Sprocket wheel-array height for generated roadwheel positions', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.5, -1] },
+          diameterM: 0.4,
+          widthM: 0.1,
+          spacingOnAxleM: 0.05,
+          perAxle: 1,
+          mountScale: 1,
+          array: {
+            spacingMode: 0,
+            count: 1,
+            perGroup: 1,
+            spacingM: 0,
+            lengthM: 3,
+            xOffsetM: 0,
+            yOffsetM: 0.025
+          }
+        }]
+      }
+    }
+  });
+  const left = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
+  assert.strictEqual(Number(left.sourcePosition[1].toFixed(6)), 0.025);
+});
+
+test('keeps fixed sprocket and idler heights from their Sprocket transforms', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [{
+          kind: 'sprocket',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.23, -1.4] },
+          diameterM: 0.5,
+          widthM: 0.2
+        }],
+        idlers: [{
+          kind: 'idler',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.18, 1.4] },
+          diameterM: 0.45,
+          widthM: 0.2
+        }],
+        rollers: [],
+        roadwheels: []
+      }
+    }
+  });
+  const leftSprocket = wheels.find((wheel) => wheel.kind === 'sprocket' && wheel.side === 'left');
+  const leftIdler = wheels.find((wheel) => wheel.kind === 'idler' && wheel.side === 'left');
+  assert.strictEqual(Number(leftSprocket.sourcePosition[1].toFixed(6)), 0.23);
+  assert.strictEqual(Number(leftIdler.sourcePosition[1].toFixed(6)), 0.18);
+});
+
+test('applies Sprocket wheel offset laterally away from the hull', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.1, -1] },
+          diameterM: 0.4,
+          widthM: 0.1,
+          spacingOnAxleM: 0,
+          wheelOffsetM: 0.05,
+          perAxle: 1,
+          array: {
+            spacingMode: 0,
+            count: 1,
+            perGroup: 1,
+            spacingM: 0,
+            lengthM: 3,
+            xOffsetM: 0
+          }
+        }]
+      }
+    }
+  });
+  const left = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
+  const right = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'right');
+  assert.strictEqual(Number(left.sourcePosition[0].toFixed(6)), -0.55);
+  assert.strictEqual(Number(right.sourcePosition[0].toFixed(6)), 0.55);
+});
+
 test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
   const wheels = automaticWheelInstances({
     mobility: {
@@ -2076,6 +2316,56 @@ test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
     [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))],
     [-0.755, -0.62, -0.235, -0.1, 0.285, 0.42, 0.805, 0.94]
   );
+});
+
+test('separates torsion-bar interleaved wheel-array layers laterally', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3.2, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.6, 0, 0] } },
+          { transform: { positionM: [0.6, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'torsion_bar',
+          transform: { positionM: [0, 0.025, -1.2] },
+          diameterM: 0.38,
+          widthM: 0.09,
+          spacingOnAxleM: 0.05,
+          perAxle: 1,
+          mountScale: 0.6,
+          array: {
+            spacingMode: 1,
+            count: 3,
+            perGroup: 2,
+            spacingM: 0.135,
+            interleaveOverlapFraction: 0.5,
+            xOriginM: -1.2,
+            xOffsetM: 0,
+            lengthM: 2.4
+          }
+        }]
+      }
+    }
+  }).filter((wheel) => wheel.side === 'left');
+  const lateral = [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort((a, b) => a - b);
+  const longitudinalPairs = new Map();
+  for (const wheel of wheels) {
+    const key = wheel.groupIndex;
+    if (!longitudinalPairs.has(key)) longitudinalPairs.set(key, []);
+    longitudinalPairs.get(key).push(Number(wheel.sourcePosition[2].toFixed(6)));
+  }
+  assert.deepStrictEqual(lateral, [-0.67, -0.53]);
+  assert.deepStrictEqual([...longitudinalPairs.values()].map((pair) => pair.sort((a, b) => a - b)), [
+    [-1.2675, -1.1325],
+    [-0.0675, 0.0675],
+    [1.1325, 1.2675]
+  ]);
 });
 
 test('preserves Sprocket wheel dimensions and part GUIDs', () => {
@@ -2385,6 +2675,24 @@ test('preserves Sprocket spare-track segment counts for generated armor', () => 
   const node = ir.scene.nodes.find((entry) => entry.objectVuid === 9300);
   assert.strictEqual(node.componentData.spareBeltSegmentArray.blueprint.count, 4);
   assert.strictEqual(spareTrackSegmentCount(node), 4);
+});
+
+test('uses Sprocket track pitch, not mesh depth, to pack spare-track armor segments', () => {
+  assert.strictEqual(spareTrackSegmentPitchM({
+    pitchM: 0.17,
+    depthM: 0.3
+  }, {
+    length: 300
+  }), 0.17);
+  assert.strictEqual(spareTrackSegmentPitchM({
+    pitchM: null,
+    depthM: 0.145
+  }, {
+    length: 300
+  }), 0.145);
+  assert.strictEqual(spareTrackSegmentPitchM(null, {
+    length: 250
+  }), 0.25);
 });
 
 test('derives exact dynamic turret-ring and cannon-breech dimensions', () => {

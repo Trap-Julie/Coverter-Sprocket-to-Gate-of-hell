@@ -84,6 +84,54 @@ function assertManagedOutput(paths) {
   }
 }
 
+function removeIfExists(targetPath) {
+  if (!fs.existsSync(targetPath)) return false;
+  fs.rmSync(targetPath, { recursive: true, force: true });
+  return true;
+}
+
+function removeGeneratedEntityDirectories(entityRoot) {
+  if (!fs.existsSync(entityRoot)) return [];
+  const removed = [];
+  const visit = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const fullPath = path.join(directory, entry.name);
+      if (entry.name === 's2g' || /^s2g_/i.test(entry.name)) {
+        fs.rmSync(fullPath, { recursive: true, force: true });
+        removed.push(fullPath);
+        continue;
+      }
+      visit(fullPath);
+      if (entry.name === 'x' && fs.existsSync(fullPath) && fs.readdirSync(fullPath).length === 0) {
+        fs.rmSync(fullPath, { recursive: true, force: true });
+        removed.push(fullPath);
+      }
+    }
+  };
+  visit(entityRoot);
+  return removed;
+}
+
+function clearManagedGeneratedOutput(modRoot) {
+  const root = path.resolve(modRoot);
+  const removed = [];
+  for (const removedPath of removeGeneratedEntityDirectories(path.join(root, 'resource', 'entity', '-vehicle'))) {
+    removed.push(path.relative(root, removedPath).replace(/\\/g, '/'));
+  }
+  for (const target of [
+    path.join(root, 'resource', 'entity', '-vehicle.pak'),
+    path.join(root, 'resource', 'interface', 'scene.pak'),
+    path.join(root, 'resource', 'interface', 's2g_vehicle_view.pak'),
+    path.join(root, 'resource', 'set', 'damage_report.set'),
+    path.join(root, 'resource', 'set', 'interaction_entity', 's2g'),
+    path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 's2g_playable.pot')
+  ]) {
+    if (removeIfExists(target)) removed.push(path.relative(root, target).replace(/\\/g, '/'));
+  }
+  return removed;
+}
+
 function initializeNativeMod(ir, gohInstall, modRoot, options = {}) {
   const paths = conversionPaths(modRoot);
   const modName = requireModFolderName(paths.root);
@@ -99,7 +147,8 @@ function initializeNativeMod(ir, gohInstall, modRoot, options = {}) {
       'utf8'
     );
   }
-  return { ...paths, modName, mergeLocalMod: Boolean(options.mergeLocalMod), preservedModInfo };
+  const cleaned = clearManagedGeneratedOutput(paths.root);
+  return { ...paths, modName, mergeLocalMod: Boolean(options.mergeLocalMod), preservedModInfo, cleaned };
 }
 
 function gunMatchSummary(report) {

@@ -256,6 +256,16 @@ function stagePlayableVisualAssets(paths, visual) {
   const modelFileName = `${visual.entityId}.mdl`;
   const sourceModel = path.join(sourceDirectory, modelFileName);
   if (!fs.existsSync(sourceModel)) {
+    const installedModel = path.join(paths.entityDirectory, modelFileName);
+    if (fs.existsSync(installedModel)) {
+      const destroyedModelFileNames = createDestroyedVisualModels(paths.entityDirectory, modelFileName);
+      return {
+        modelFileName,
+        destroyedModelFileNames,
+        sourceDirectory: paths.entityDirectory,
+        copied: []
+      };
+    }
     throw new Error(`Playable generation requires the visual model ${sourceModel}.`);
   }
   fs.rmSync(paths.entityDirectory, { recursive: true, force: true });

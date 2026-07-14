@@ -701,6 +701,16 @@ function spareTrackSegmentCount(node) {
   return null;
 }
 
+function spareTrackSegmentPitchM(belt, partInfo) {
+  const pitchM = Number(belt && belt.pitchM);
+  if (Number.isFinite(pitchM) && pitchM > 0) return pitchM;
+  const depthM = Number(belt && belt.depthM);
+  if (Number.isFinite(depthM) && depthM > 0) return depthM;
+  const partLengthM = Number(partInfo && partInfo.length) / 1000;
+  if (Number.isFinite(partLengthM) && partLengthM > 0) return partLengthM;
+  return 0.1;
+}
+
 function localSpareTrackMesh(source, belt, partInfo, node, material) {
   const scales = {
     width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
@@ -718,11 +728,7 @@ function localSpareTrackMesh(source, belt, partInfo, node, material) {
   const count = exactCount === null
     ? Math.max(3, Math.min(10, requestedCount))
     : exactCount;
-  const pitchM = Math.max(
-    Number(belt.pitchM) || 0,
-    Number(belt.depthM) || 0,
-    Number(partInfo.length) / 1000 || 0.1
-  );
+  const pitchM = spareTrackSegmentPitchM(belt, partInfo);
   const vertices = [];
   const indices = [];
   for (let linkIndex = 0; linkIndex < count; linkIndex += 1) {
@@ -1334,6 +1340,7 @@ module.exports = {
   spareArmorKind,
   isSpareArmorPart,
   spareTrackSegmentCount,
+  spareTrackSegmentPitchM,
   transformPlacedUnityLocalMesh,
   transformPlacedPartModelMesh,
   buildSprocketAccessoryAssets

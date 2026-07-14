@@ -144,6 +144,9 @@ function roadwheelLongitudinalAxleStepM(definition) {
   if (suspensionKind === 'torsion_bar' && [0, 1, 2].includes(spacingMode) && spacingM > 0) {
     return spacingM;
   }
+  if (suspensionKind === 'vvss' && spacingMode === 0 && diameterM > 0) {
+    return diameterM + spacingM;
+  }
   const compactPairedStepM = compactPairedRoadwheelAxleStepM(definition);
   if (compactPairedStepM) return compactPairedStepM;
   if (mountScale > 0 && mountAssemblyLengthM > 0) {
@@ -156,6 +159,92 @@ function roadwheelLateralAxleStepM(definition) {
   const widthM = Math.max(0.02, Number(definition && definition.widthM) || 0.02);
   const spacingOnAxleM = Math.max(0, Number(definition && definition.spacingOnAxleM) || 0);
   return widthM + spacingOnAxleM;
+}
+
+function rollerLongitudinalAxleStepM(definition) {
+  const spacingM = Math.max(0, Number(definition && definition.array && definition.array.spacingM) || 0);
+  if (spacingM > 0) return spacingM;
+  const diameterM = Math.max(0, Number(definition && definition.diameterM) || 0);
+  return diameterM;
+}
+
+function effectiveWheelArrayPerGroup(definition, kind) {
+  const raw = Math.round(Number(definition && definition.array && definition.array.perGroup) || 0);
+  if (raw > 0) return raw;
+  const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
+  const perAxle = Math.max(1, Math.round(Number(definition && definition.perAxle) || 1));
+  const count = Math.max(1, Math.round(Number(definition && definition.array && definition.array.count) || 1));
+  if (kind === 'roadwheel' && suspensionKind === 'vvss' && perAxle > 1 && count > 1) return 2;
+  return 1;
+}
+
+function isSyncedVvssUngroupedArray(definition, kind) {
+  const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
+  const array = definition && definition.array || null;
+  const rawPerGroup = Math.round(Number(array && array.perGroup) || 0);
+  const count = Math.max(1, Math.round(Number(array && array.count) || 1));
+  return kind === 'roadwheel' &&
+    suspensionKind === 'vvss' &&
+    array &&
+    array.syncLengthEnabled === true &&
+    rawPerGroup <= 0 &&
+    count > 1;
+}
+
+function syncedArrayStartEnd(definition, contactLengthM) {
+  const array = definition && definition.array || {};
+  const start = Number(definition && definition.transform && definition.transform.positionM[2]);
+  const offset = Number(array.xOffsetM);
+  const length = Number(array.lengthM) || Number(contactLengthM);
+  const end = Number.isFinite(offset) && Number.isFinite(length)
+    ? (length / 2) - offset
+    : -start;
+  return { start, end };
+}
+
+function syncedVvssUngroupedSlotStepM(definition, contactLengthM, perGroup) {
+  const axleStepM = roadwheelLongitudinalAxleStepM(definition);
+  if (Number.isFinite(axleStepM) && axleStepM > 0) return axleStepM;
+  const array = definition && definition.array || {};
+  const count = Math.max(1, Math.round(Number(array.count) || 1));
+  const totalSlots = count * Math.max(1, Number(perGroup) || 1);
+  const { start, end } = syncedArrayStartEnd(definition, contactLengthM);
+  if (totalSlots <= 1 || !Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.abs(end - start) / (totalSlots - 1);
+}
+
+function syncedVvssUngroupedCenters(definition, contactLengthM, perGroup) {
+  const array = definition && definition.array || {};
+  const count = Math.max(1, Math.round(Number(array.count) || 1));
+  const { start, end } = syncedArrayStartEnd(definition, contactLengthM);
+  if (![start, end].every(Number.isFinite)) return null;
+  const direction = Math.sign(end - start) || 1;
+  const slotStep = syncedVvssUngroupedSlotStepM(definition, contactLengthM, perGroup);
+  const groupSpan = Math.max(0, Math.max(1, Number(perGroup) || 1) - 1) * slotStep;
+  if (!Number.isFinite(groupSpan)) return null;
+  const firstCenter = start + direction * (groupSpan / 2);
+  if (count <= 1) return [firstCenter];
+  const lastCenter = end - direction * (groupSpan / 2);
+  const groupStep = (lastCenter - firstCenter) / (count - 1);
+  return Array.from({ length: count }, (_unused, group) =>
+    firstCenter + group * groupStep
+  );
+}
+
+function torsionInterleavedLateralLayerStepM(definition) {
+  const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
+  const spacingMode = Number(definition && definition.array && definition.array.spacingMode);
+  const perGroup = effectiveWheelArrayPerGroup(definition, 'roadwheel');
+  if (suspensionKind !== 'torsion_bar' || spacingMode !== 1 || perGroup <= 1) return 0;
+  return roadwheelLateralAxleStepM(definition);
+}
+
+function wheelArrayHeightM(definition) {
+  if (definition && definition.array && definition.array.yOffsetM !== null && definition.array.yOffsetM !== undefined) {
+    const arrayHeight = Number(definition.array.yOffsetM);
+    if (Number.isFinite(arrayHeight)) return arrayHeight;
+  }
+  return Number(definition && definition.transform && definition.transform.positionM[1]);
 }
 
 function automaticWheelInstances(ir) {
@@ -175,31 +264,46 @@ function automaticWheelInstances(ir) {
     const sideSign = sideX < 0 ? -1 : 1;
     for (const [kind, definition] of definitions) {
       if (!definition) continue;
-      const width = sideX + sideSign * Math.abs(Number(definition.transform.positionM[0]) || 0);
-      const height = Number(definition.transform.positionM[1]);
+      const wheelOffsetM = Math.max(0, Number(definition.wheelOffsetM) || 0);
+      const width = sideX + sideSign * (
+        Math.abs(Number(definition.transform.positionM[0]) || 0) + wheelOffsetM
+      );
+      const height = wheelArrayHeightM(definition);
+      const perGroup = definition.array
+        ? effectiveWheelArrayPerGroup(definition, kind)
+        : 1;
+      const syncedVvssUngrouped = isSyncedVvssUngroupedArray(definition, kind);
       const lengths = definition.array
         ? expandedArrayPositions(definition, track.contactLengthM)
         : [Number(definition.transform.positionM[2])];
-      const perGroup = definition.array
-        ? Math.max(1, Math.round(Number(definition.array.perGroup) || 1))
-        : 1;
-      const perAxle = kind === 'roadwheel'
+      const perAxle = kind === 'roadwheel' || kind === 'roller'
         ? Math.max(1, Math.round(Number(definition.perAxle) || 1))
         : 1;
       const groupSpacing = definition.array ? Number(definition.array.spacingM) || 0 : 0;
-      const pairedWheelStepM = kind === 'roadwheel' && perGroup > 1
-        ? roadwheelLongitudinalAxleStepM(definition)
-        : groupSpacing;
-      const pairedAxleStepM = kind === 'roadwheel' && perAxle > 1
+      let pairedWheelStepM = groupSpacing;
+      if (perGroup > 1) {
+        if (syncedVvssUngrouped) pairedWheelStepM = syncedVvssUngroupedSlotStepM(definition, track.contactLengthM, perGroup);
+        else if (kind === 'roadwheel') pairedWheelStepM = roadwheelLongitudinalAxleStepM(definition);
+        else if (kind === 'roller') pairedWheelStepM = rollerLongitudinalAxleStepM(definition);
+      }
+      const interleavedLayerStepM = kind === 'roadwheel'
+        ? torsionInterleavedLateralLayerStepM(definition)
+        : 0;
+      const pairedAxleStepM = (kind === 'roadwheel' || kind === 'roller') && perAxle > 1
         ? roadwheelLateralAxleStepM(definition)
         : 0;
       lengths.forEach((length, groupIndex) => {
         for (let axleIndex = 0; axleIndex < perGroup; axleIndex += 1) {
           const groupOffset = (axleIndex - (perGroup - 1) / 2) * pairedWheelStepM;
+          const interleavedLayerOffset = (axleIndex - (perGroup - 1) / 2) * interleavedLayerStepM;
           for (let wheelIndex = 0; wheelIndex < perAxle; wheelIndex += 1) {
             const axlePairOffset = (wheelIndex - (perAxle - 1) / 2) * pairedAxleStepM;
-            const lateralOffset = kind === 'roadwheel' ? axlePairOffset : groupOffset;
-            const longitudinalOffset = kind === 'roadwheel' ? groupOffset : 0;
+            const lateralOffset = kind === 'roadwheel'
+              ? axlePairOffset + interleavedLayerOffset
+              : kind === 'roller'
+                ? axlePairOffset
+                : groupOffset;
+            const longitudinalOffset = kind === 'roadwheel' || kind === 'roller' ? groupOffset : 0;
             result.push({
               kind,
               objectVuid: definition.objectVuid,
@@ -220,7 +324,11 @@ function automaticWheelInstances(ir) {
               diameterM: Number(definition.diameterM),
               widthM: Number(definition.widthM),
               spacingOnAxleM: Number(definition.spacingOnAxleM || 0),
-              array: definition.array ? { ...definition.array } : null
+              array: definition.array ? {
+                ...definition.array,
+                sourcePerGroup: Number(definition.array.perGroup),
+                perGroup
+              } : null
             });
           }
         }
