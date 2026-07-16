@@ -57,7 +57,12 @@ const {
   volumeConnectedComponents,
   sideFromNormal
 } = require('../src/s2g/goh/volume');
-const { buildFacePrism, mergePlateMeshes, meshBounds } = require('../src/s2g/geometry/sprocket-armor-volumes');
+const {
+  buildFacePrism,
+  mergePlateMeshes,
+  meshBounds,
+  buildSprocketArmorVolumes
+} = require('../src/s2g/geometry/sprocket-armor-volumes');
 const { generateMeshSpike, validateMeshSpike } = require('../src/s2g/goh/mesh-spike');
 const { sprocketToGem, buildGemVehicleMesh } = require('../src/s2g/geometry/gem-mesh');
 const { decodeLz4Block } = require('../src/s2g/sprocket/unityfs');
@@ -72,6 +77,7 @@ const {
   validateVehicleVisual,
   visualModel,
   crewSeatBoneFragment,
+  fightingCompartmentCollisionProfile,
   exhaustOutletsFromAccessories,
   smokePointsFromExhaustOutlets,
   damageEffectsFragment,
@@ -167,6 +173,8 @@ const {
   classificationProfile,
   vehicleFolderSegments,
   playablePaths,
+  findSprocketProfileIcon,
+  stagePlayableUnitIcons,
   generatePlayableVehicle,
   validatePlayableVehicle,
   generateShermanDamageInterface,
@@ -237,6 +245,58 @@ test('caps long playable entity ids below the GEM 128-byte VFS boundary', () => 
   assert.strictEqual(falchion, playableEntityId('[Foxhole] Colonial Medium - Falchion '));
   assert.notStrictEqual(falchion, reco);
   assert.strictEqual(playableEntityId('Nova-3'), 's2g_nova_3_native_playable');
+});
+
+test('stages Sprocket faction profile PNGs as Gate of Hell unit icons', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-icon-'));
+  const vehicleDirectory = path.join(temp, 'Factions', 'Avilone', 'Blueprints', 'Vehicles');
+  const profileDirectory = path.join(vehicleDirectory, 'Profiles');
+  fs.mkdirSync(profileDirectory, { recursive: true });
+  const sourcePath = path.join(vehicleDirectory, 'Icon Tank.blueprint');
+  fs.writeFileSync(sourcePath, '{}', 'utf8');
+  fs.writeFileSync(path.join(profileDirectory, 'Icon Tank.png'), encodePng({
+    width: 4,
+    height: 2,
+    rgba: Buffer.from([
+      255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+      255, 255, 0, 255, 0, 255, 255, 255, 255, 0, 255, 255, 32, 64, 96, 255
+    ])
+  }));
+  const ir = {
+    identity: { name: 'Icon Tank' },
+    source: { path: sourcePath }
+  };
+  const found = findSprocketProfileIcon(ir);
+  assert.ok(found);
+  assert.strictEqual(found.sourceName, 'Icon Tank.png');
+  fs.writeFileSync(path.join(profileDirectory, 'Trailing Name .png'), encodePng({
+    width: 1,
+    height: 1,
+    rgba: Buffer.from([128, 128, 128, 255])
+  }));
+  assert.strictEqual(findSprocketProfileIcon({
+    identity: { name: 'Trailing Name ' },
+    source: { path: path.join(vehicleDirectory, 'Trailing Name .blueprint') }
+  }).sourceName, 'Trailing Name .png');
+  const paths = playablePaths(path.join(temp, 'mod'), 'Icon Tank', 'medium_tank');
+  const staged = stagePlayableUnitIcons(paths, ir, ['icon_tank_alias']);
+  assert.strictEqual(staged.found, true);
+  assert.ok(staged.aliases.includes('s2g_icon_tank_native_playable'));
+  assert.ok(staged.aliases.includes('icon_tank_alias'));
+  assert.strictEqual(staged.generated.length, staged.aliases.length * 4);
+  const first = path.join(paths.unitIconDirectory, 's2g_icon_tank_native_playable_00.tga');
+  assert.ok(fs.existsSync(first));
+  const tga = fs.readFileSync(first);
+  assert.strictEqual(tga.readUInt16LE(12), 144);
+  assert.strictEqual(tga.readUInt16LE(14), 72);
+  assert.strictEqual(tga[16], 32);
+  const iconPak = new PakArchive(path.join(temp, 'mod', 'resource', 'interface', 'scene.pak'));
+  try {
+    assert.ok(iconPak.has('scene/unit_icon/s2g_icon_tank_native_playable_00.tga'));
+    assert.ok(iconPak.has('scene/unit_icon/icon_tank_alias_03.tga'));
+  } finally {
+    iconPak.close();
+  }
 });
 
 test('maps requested GoH vehicle types and custom -vehicle folders safely', () => {
@@ -907,8 +967,10 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
       pitchLimitsDeg: [-8, 12],
       assetFileName: 'flamer.ply',
       foresightBone: 'f3',
+      gohSetCategory: 'flame',
       nativeForesightAlias: 'foresight4',
       nativeForesightEmitterOffsetGem: 12,
+      modelForwardExtentGem: 25,
       basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
       muzzlePositionLocalGem: [2, -0.4, -0.7],
       positionGem: [0, 0, 0]
@@ -917,7 +979,7 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.ok(flameVisualFragment.includes('{bone "f3"'));
   assert.ok(flameVisualFragment.includes('{bone "foresight4"'));
   assert.ok(flameVisualFragment.includes('2 -0.4 -0.7'));
-  assert.ok(flameVisualFragment.includes('14 -0.4 -0.7'));
+  assert.ok(flameVisualFragment.includes('33 -0.4 -0.7'));
   assert.ok(vehicleProps({ props: 'medium' }, null, undefined, flamer).includes('"flame"'));
   assert.ok(vehicleAmmoInventory([], flamer).includes('{item "ammo flame_thrower" 450}'));
   const flameInteractionProfilesList = flameInteractionProfiles(flamer);
@@ -971,6 +1033,7 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.ok(playableInteraction.includes('{"s2g_test_vehicle tank"'));
   assert.ok(playableInteraction.includes('("pz4_sound")'));
   assert.ok(playableInteraction.includes('{add_view "flamer_fire_tank" "flamer1" "foresight4"}'));
+  assert.ok(playableInteraction.includes('("flame_weapon" args flamer1 55 4 40)'));
   assert.ok(!playableInteraction.includes('{bone hide "trackl_1"}'));
   assert.ok(!playableInteraction.includes('{bone show "trackr"}'));
   parseSdl(playableInteraction);
@@ -1831,6 +1894,128 @@ test('detects disconnected merged prisms and derives one convex runtime bounds v
   ]);
   assert.ok(wreck.includes('{thickness 22.500}'));
   assert.ok(!wreck.includes('NaN'));
+});
+
+test('writes exact per-plate ballistic volumes for open fighting compartments', () => {
+  const ir = analyzeBlueprint(fixture);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-exact-armor-'));
+  const result = buildSprocketArmorVolumes(ir, directory, {
+    gemScale: 20,
+    mode: 'exact_plate_prisms'
+  });
+  assert.strictEqual(result.optimization, 'exact_plate_prisms');
+  assert.strictEqual(result.globalClosedEnvelope, false);
+  assert.ok(result.openGapsPreserved);
+  assert.ok(result.volumes.length > 1);
+  assert.ok(!result.volumes.some((volume) => volume.name === 'body_s2g' || volume.optimization === 'component_bounds'));
+  const first = result.volumes[0];
+  assert.strictEqual(first.shape, 'polyhedron');
+  assert.ok(first.fileName.endsWith('.vol'));
+  const parsed = parseVolume(fs.readFileSync(path.join(directory, first.fileName)));
+  assert.strictEqual(volumeEdgeTopology(parsed.indices).closed, true);
+  assert.strictEqual(volumeConnectedComponents(parsed.indices), 1);
+});
+
+test('writes optimized crew-cutout ballistic volumes for visible open crew compartments', () => {
+  const ir = analyzeBlueprint(fixture);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-cutout-armor-'));
+  const baseline = buildSprocketArmorVolumes(ir, directory, {
+    gemScale: 20,
+    mode: 'component_bounds'
+  });
+  const hull = baseline.volumes.find((volume) => volume.role === 'armor_hull');
+  assert.ok(hull);
+  const centerGem = hull.bounds.min.map((value, axis) => (Number(value) + Number(hull.bounds.max[axis])) / 2);
+  ir.crew = {
+    seats: [{
+      occupied: true,
+      role: 'gunner',
+      objectVuid: 12345,
+      inTurret: false,
+      worldPositionM: [
+        -centerGem[1] / 20,
+        centerGem[2] / 20,
+        centerGem[0] / 20
+      ]
+    }]
+  };
+  const result = buildSprocketArmorVolumes(ir, directory, {
+    gemScale: 20,
+    mode: 'crew_cutout_bounds',
+    crewCutoutObjectVuids: [12345]
+  });
+  assert.strictEqual(result.optimization, 'crew_cutout_bounds');
+  assert.strictEqual(result.globalClosedEnvelope, false);
+  assert.ok(result.openGapsPreserved);
+  assert.ok(result.crewCutouts.length >= 1);
+  assert.ok(result.volumes.some((volume) => volume.optimization === 'crew_cutout_bounds'));
+  assert.ok(!result.volumes.some((volume) => volume.name === 'body_s2g'));
+  assert.ok(result.volumes.every((volume) => !volume.fileName));
+  assert.ok(result.runtimeFileCount <= 8);
+});
+
+test('selects optimized crew-cutout armor only when visible crew needs open ballistic gaps', () => {
+  const profile = fightingCompartmentCollisionProfile({
+    crew: {
+      seats: [
+        { occupied: true, role: 'driver', inTurret: false, objectVuid: 1 },
+        { occupied: true, role: 'gunner', inTurret: false, objectVuid: 2 }
+      ]
+    },
+    structures: [
+      { role: 'hull' },
+      { role: 'gun_mount' }
+    ]
+  }, { profile: 'CASEMATE_MAIN' }, null);
+  assert.strictEqual(profile.openFightingCompartment, true);
+  assert.strictEqual(profile.mode, 'crew_cutout_bounds');
+  assert.ok(profile.reasons.some((reason) => reason.includes('casemate')));
+  assert.deepStrictEqual(profile.crewCutoutObjectVuids, [2]);
+
+  const explicitlyHiddenCasemate = fightingCompartmentCollisionProfile({
+    crew: {
+      seats: [
+        { occupied: true, role: 'driver', inTurret: false },
+        { occupied: true, role: 'gunner', inTurret: false },
+        { occupied: true, role: 'loader', inTurret: false }
+      ]
+    },
+    structures: [
+      { role: 'hull' },
+      { role: 'gun_mount' }
+    ]
+  }, { profile: 'CASEMATE_MAIN' }, {
+    crewVisibility: [
+      { place: 'driver', visible: false },
+      { place: 'gunner', visible: false },
+      { place: 'charger', visible: false }
+    ]
+  });
+  assert.strictEqual(explicitlyHiddenCasemate.openFightingCompartment, false);
+  assert.strictEqual(explicitlyHiddenCasemate.mode, 'component_bounds');
+
+  const closed = fightingCompartmentCollisionProfile({
+    crew: {
+      seats: [
+        { occupied: true, role: 'driver', inTurret: false },
+        { occupied: true, role: 'gunner', inTurret: true }
+      ]
+    },
+    structures: [
+      { role: 'hull' },
+      { role: 'turret' },
+      { role: 'gun_mount' }
+    ]
+  }, { profile: 'TURRET_MAIN' }, null);
+  assert.strictEqual(closed.openFightingCompartment, false);
+  assert.strictEqual(closed.mode, 'component_bounds');
+
+  const explicitVisible = fightingCompartmentCollisionProfile({
+    crew: { seats: [{ occupied: true, role: 'commander', inTurret: true, objectVuid: 7 }] },
+    structures: [{ role: 'hull' }, { role: 'turret' }]
+  }, { profile: 'TURRET_MAIN' }, { crewVisibility: [{ objectVuid: 7, place: 'commander', visible: true }] });
+  assert.strictEqual(explicitVisible.mode, 'crew_cutout_bounds');
+  assert.deepStrictEqual(explicitVisible.crewCutoutObjectVuids, [7]);
 });
 
 test('derives the GEM scale from Sprocket and GoH human bounds', () => {

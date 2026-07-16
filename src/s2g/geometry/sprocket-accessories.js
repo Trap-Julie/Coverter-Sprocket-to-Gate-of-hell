@@ -1142,6 +1142,13 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         subtract(weaponAnchor.muzzlePositionGem, weaponAnchor.positionGem),
         local.axes
       );
+      const localX = local.mesh.vertices
+        .map((vertex) => Number(vertex.position && vertex.position[0]))
+        .filter((value) => Number.isFinite(value));
+      if (localX.length) {
+        secondaryWeapon.modelRearExtentGem = Math.min(...localX);
+        secondaryWeapon.modelForwardExtentGem = Math.max(...localX);
+      }
       secondaryWeaponAssets.push({
         fileName: secondaryWeapon.assetFileName,
         mesh: local.mesh

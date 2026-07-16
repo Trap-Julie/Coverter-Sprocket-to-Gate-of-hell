@@ -11,6 +11,7 @@ const { parseEply, encodeEply } = require('./eply');
 const { matchVehicleGuns } = require('../balance/gun-matcher');
 const { secondaryWeaponProfileByKind } = require('../geometry/sprocket-accessories');
 const { generateCustomAmmunition } = require('./custom-ammunition');
+const { decodePng, encodeTga } = require('../geometry/raster');
 
 // Extracted from Sprocket 0.2.30 IL2CPP metadata:
 // Sprocket.Vehicles.Powertrains.FuelConsumptionRules.FuelPerKilogramPerMetre.
@@ -19,6 +20,8 @@ const GOH_FUEL_CONSUMPTION_MULTIPLIER = 4;
 const NEWTON_METRE_RPM_PER_MECHANICAL_HP = 7120.909;
 const MAX_PLAYABLE_ENTITY_ID_LENGTH = 36;
 const DEFAULT_VEHICLE_EXPLOSIVE_CHARGE_ITEM = 'satchel_charge_usa';
+const UNIT_ICON_WIDTH = 144;
+const UNIT_ICON_HEIGHT = 72;
 const S2G_INTERACTION_INCLUDE = '(include "s2g/generated.inc")';
 const DEFAULT_INTERACTION_ENTITY_SET = `{entities
 \t(include "debug.inc")
@@ -237,9 +240,224 @@ function playablePaths(modRoot, vehicleName, classification, options = {}) {
     damageReportPath: path.join(root, 'resource', 'set', 'damage_report.set'),
     interactionEntitySetPath: path.join(root, 'resource', 'set', 'interaction_entity', 'entity.set'),
     interactionGeneratedPath: path.join(root, 'resource', 'set', 'interaction_entity', 's2g', 'generated.inc'),
+    unitIconDirectory: path.join(root, 'resource', 'interface', 'scene', 'unit_icon'),
     manifestPath: path.join(root, 's2g-playable-manifest.json'),
     visualManifestPath: path.join(root, 's2g-vehicle-visual.json'),
     proxyManifestPath: path.join(root, 's2g-proxy-manifest.json')
+  };
+}
+
+function uniqueNormalized(values) {
+  const seen = new Set();
+  const result = [];
+  for (const value of values || []) {
+    const text = String(value || '').trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(text);
+  }
+  return result;
+}
+
+function uniqueProfileNames(values) {
+  const seen = new Set();
+  const result = [];
+  for (const value of values || []) {
+    const raw = String(value || '');
+    for (const candidate of [raw, raw.trim()]) {
+      if (!candidate.trim()) continue;
+      const key = candidate.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(candidate);
+    }
+  }
+  return result;
+}
+
+function sprocketProfileDirectories(sourcePath) {
+  if (!sourcePath) return [];
+  const result = [];
+  const seen = new Set();
+  let current = path.dirname(path.resolve(sourcePath));
+  for (let depth = 0; depth < 8 && current && current !== path.dirname(current); depth += 1) {
+    for (const candidate of [
+      path.join(current, 'Profiles'),
+      path.join(current, 'Blueprints', 'Vehicles', 'Profiles')
+    ]) {
+      const key = path.resolve(candidate).toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(candidate);
+      }
+    }
+    current = path.dirname(current);
+  }
+  return result;
+}
+
+function findCaseInsensitiveProfileFile(directory, names) {
+  if (!fs.existsSync(directory)) return null;
+  const baseNames = uniqueProfileNames(names);
+  const extensions = ['.png'];
+  for (const baseName of baseNames) {
+    for (const extension of extensions) {
+      const exact = path.join(directory, `${baseName}${extension}`);
+      if (fs.existsSync(exact)) return exact;
+    }
+  }
+  let entries;
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true });
+  } catch (_error) {
+    return null;
+  }
+  const wanted = new Set(baseNames.flatMap((baseName) =>
+    extensions.map((extension) => `${baseName}${extension}`.toLowerCase())
+  ));
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (wanted.has(entry.name.toLowerCase())) return path.join(directory, entry.name);
+  }
+  return null;
+}
+
+function findSprocketProfileIcon(ir) {
+  const sourcePath = ir && ir.source && ir.source.path;
+  const vehicleName = ir && ir.identity && ir.identity.name;
+  if (!sourcePath) return null;
+  const sourceBase = path.basename(sourcePath, path.extname(sourcePath));
+  const names = [vehicleName, sourceBase];
+  for (const directory of sprocketProfileDirectories(sourcePath)) {
+    const file = findCaseInsensitiveProfileFile(directory, names);
+    if (file) {
+      return {
+        sourcePath: file,
+        sourceDirectory: directory,
+        sourceName: path.basename(file),
+        method: 'Sprocket faction vehicle profile PNG'
+      };
+    }
+  }
+  return null;
+}
+
+function resizeImageFit(image, targetWidth = UNIT_ICON_WIDTH, targetHeight = UNIT_ICON_HEIGHT) {
+  const sourceWidth = Math.max(1, Number(image.width) || 1);
+  const sourceHeight = Math.max(1, Number(image.height) || 1);
+  const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight);
+  const drawWidth = Math.max(1, Math.round(sourceWidth * scale));
+  const drawHeight = Math.max(1, Math.round(sourceHeight * scale));
+  const offsetX = Math.floor((targetWidth - drawWidth) / 2);
+  const offsetY = Math.floor((targetHeight - drawHeight) / 2);
+  const rgba = Buffer.alloc(targetWidth * targetHeight * 4);
+  for (let y = 0; y < drawHeight; y += 1) {
+    const sourceY = Math.min(sourceHeight - 1, Math.max(0, Math.round((y + 0.5) / scale - 0.5)));
+    for (let x = 0; x < drawWidth; x += 1) {
+      const sourceX = Math.min(sourceWidth - 1, Math.max(0, Math.round((x + 0.5) / scale - 0.5)));
+      const source = (sourceY * sourceWidth + sourceX) * 4;
+      const target = ((offsetY + y) * targetWidth + offsetX + x) * 4;
+      rgba[target] = image.rgba[source];
+      rgba[target + 1] = image.rgba[source + 1];
+      rgba[target + 2] = image.rgba[source + 2];
+      rgba[target + 3] = image.rgba[source + 3];
+    }
+  }
+  return {
+    width: targetWidth,
+    height: targetHeight,
+    rgba,
+    fit: { sourceWidth, sourceHeight, drawWidth, drawHeight, offsetX, offsetY, scale }
+  };
+}
+
+function mergeInterfaceScenePakEntries(modRoot, entries) {
+  const cleanEntries = (entries || []).filter((entry) => entry && entry.name && entry.data);
+  if (!cleanEntries.length) return null;
+  const interfaceArchivePath = path.join(path.resolve(modRoot), 'resource', 'interface', 'scene.pak');
+  const byName = new Map();
+  if (fs.existsSync(interfaceArchivePath)) {
+    const archive = new PakArchive(interfaceArchivePath);
+    try {
+      for (const entry of archive.list('').filter((candidate) => !candidate.isDirectory)) {
+        byName.set(entry.name, archive.read(entry.name));
+      }
+    } finally {
+      archive.close();
+    }
+  }
+  for (const entry of cleanEntries) {
+    byName.set(String(entry.name).replace(/\\/g, '/').replace(/^\/+/, ''), Buffer.from(entry.data));
+  }
+  const packed = writeStoredZip(
+    interfaceArchivePath,
+    [...byName.entries()].map(([name, data]) => ({ name, data }))
+  );
+  return {
+    archiveFile: path.relative(path.resolve(modRoot), interfaceArchivePath).replace(/\\/g, '/'),
+    archiveEntries: packed.entries
+  };
+}
+
+function stagePlayableUnitIcons(paths, ir, aliases = []) {
+  const profile = findSprocketProfileIcon(ir);
+  if (!profile) {
+    return {
+      found: false,
+      source: null,
+      generated: [],
+      aliases: []
+    };
+  }
+  const source = decodePng(fs.readFileSync(profile.sourcePath));
+  const icon = resizeImageFit(source, UNIT_ICON_WIDTH, UNIT_ICON_HEIGHT);
+  const encoded = encodeTga(icon);
+  const iconAliases = uniqueNormalized([
+    paths && paths.entityId,
+    ir && ir.identity && entitySlug(ir.identity.name),
+    ...aliases
+  ]);
+  fs.mkdirSync(paths.unitIconDirectory, { recursive: true });
+  const generated = [];
+  const packedEntries = [];
+  const written = new Set();
+  for (const alias of iconAliases) {
+    for (const suffix of ['00', '01', '02', '03']) {
+      const fileName = `${alias}_${suffix}.tga`;
+      const target = path.join(paths.unitIconDirectory, fileName);
+      const key = path.resolve(target).toLowerCase();
+      if (written.has(key)) continue;
+      fs.writeFileSync(target, encoded);
+      written.add(key);
+      packedEntries.push({
+        name: `scene/unit_icon/${fileName}`,
+        data: encoded
+      });
+      generated.push({
+        alias,
+        suffix,
+        fileName,
+        vfs: `/interface/scene/unit_icon/${alias}_${suffix}`,
+        path: target
+      });
+    }
+  }
+  const packed = mergeInterfaceScenePakEntries(paths.root, packedEntries);
+  return {
+    found: true,
+    source: profile,
+    image: {
+      sourceWidth: source.width,
+      sourceHeight: source.height,
+      width: icon.width,
+      height: icon.height,
+      fit: icon.fit
+    },
+    aliases: iconAliases,
+    generated,
+    packed
   };
 }
 
@@ -1282,19 +1500,19 @@ function playableInteractionBlock(entityId, definition) {
   ];
   if (engineSound) lines.push(`\t("${engineSound.macro}")`);
   if (flameProfiles.length) {
-    lines.push('\t{on spawn');
-    for (const profile of flameProfiles) {
-      lines.push(`\t\t{add_view "${profile.view}" "${profile.place}" "${profile.foresight}"}`);
-    }
-    lines.push('\t}');
-    lines.push('\t{on "_explosion"');
-    lines.push('\t\t{spawn "fuel_die"}');
-    lines.push('\t\t{blastwave c4 5 r0 4 r1 15}');
-    lines.push('\t\t{fire radius 5 time 15 heating 10}');
-    lines.push('\t}');
-    for (const profile of flameProfiles) {
-      lines.push(`\t("${profile.macro}" args ${profile.place} ${profile.rangeM} ${profile.foresightIndex} ${profile.speed})`);
-    }
+    lines.push(
+      '\t{on spawn',
+      ...flameProfiles.map((profile) =>
+        `\t\t{add_view "${profile.view}" "${profile.place}" "${profile.foresight}"}`),
+      '\t}',
+      '\t{on "_explosion"',
+      '\t\t{spawn "fuel_die"}',
+      '\t\t{blastwave c4 5 r0 4 r1 15}',
+      '\t\t{fire radius 5 time 15 heating 10}',
+      '\t}',
+      ...flameProfiles.map((profile) =>
+        `\t("${profile.macro}" args ${profile.place} ${profile.rangeM} ${profile.foresightIndex} ${profile.speed})`)
+    );
   }
   lines.push(...trackVisualBreakInteractionLines(trackVisual));
   lines.push('}');
@@ -1670,7 +1888,7 @@ function playableExtension(ir, profile, visual = null, crewPlacement = null) {
     volume.shape === 'polyhedron' && Number.isFinite(Number(volume.thicknessMm))
   );
   const optimizedVolumes = (visual && visual.physicalVolumes || []).filter((volume) =>
-    ['component_merged', 'component_bounds'].includes(volume.optimization)
+    ['component_merged', 'component_bounds', 'crew_cutout_bounds'].includes(volume.optimization)
   );
   const internals = internalDamageExtension(visual);
   const externalSpareArmor = externalSpareArmorExtension(visual);
@@ -1678,8 +1896,9 @@ function playableExtension(ir, profile, visual = null, crewPlacement = null) {
   const preferExactForVisibleCrew = hasVisibleCrewPlacement(crewPlacement) && exactVolumes.length;
   if (optimizedVolumes.length && !preferExactForVisibleCrew) {
     const profileByRole = { armor_hull: hull, armor_turret: turret, armor_mantlet: mantlet };
+    const hasCrewCutout = optimizedVolumes.some((volume) => volume.optimization === 'crew_cutout_bounds');
     return {
-      text: `; Generated Sprocket armor bridge. One convex native volume per damage component for fast spawning.
+      text: `; Generated Sprocket armor bridge. ${hasCrewCutout ? 'Optimized native armor bounds split around visible crew/open-top voids.' : 'One convex native volume per damage component for fast spawning.'}
 ("${profile.tier}")
 ("tracks" repair(30) thickness(20))
 ("gun" repair(30) thickness(25))
@@ -1693,7 +1912,9 @@ ${optimizedVolumes.map((volume) => armorVolume(
     armorComponent(volume)
   )).join('\n')}`,
       armor: {
-        method: 'one runtime convex body/turret/mantlet component with directional Sprocket thickness',
+        method: hasCrewCutout
+          ? 'optimized runtime armor bounds with visible crew/open-top cutout and directional Sprocket thickness'
+          : 'one runtime convex body/turret/mantlet component with directional Sprocket thickness',
         hull,
         turret,
         mantlet,
@@ -2548,33 +2769,18 @@ function validatePlayableVehicle(modRoot) {
     }
     const flameProfiles = flameInteractionProfiles(manifest.weapon && manifest.weapon.secondary);
     if (flameProfiles.length) {
-      if (!manifest.interactionEntity || manifest.interactionEntity.enabled !== true) {
-        errors.push('Playable manifest lacks native interaction_entity flame metadata.');
+      if (definition.includes('("flame_weapon"') || definition.includes('("flame_weapon_1x_shot"')) {
+        errors.push('Playable definition contains unsafe inline flame runtime macro.');
       }
-      if (!fs.existsSync(paths.interactionEntitySetPath)) {
-        errors.push(`Missing interaction_entity include set: ${paths.interactionEntitySetPath}`);
-      } else {
-        const entitySet = fs.readFileSync(paths.interactionEntitySetPath, 'utf8');
-        if (!entitySet.includes(S2G_INTERACTION_INCLUDE)) {
-          errors.push(`interaction_entity/entity.set lacks ${S2G_INTERACTION_INCLUDE}.`);
-        }
-        try { parseSdl(entitySet); } catch (error) {
-          errors.push(`Invalid interaction_entity SDL ${paths.interactionEntitySetPath}: ${error.message}`);
-        }
-        const unsafeNumbers = unsafeSdlNumbers(entitySet);
-        if (unsafeNumbers.length) errors.push(`GEM-unsafe numeric notation in ${paths.interactionEntitySetPath}: ${unsafeNumbers.join(', ')}`);
+      if (!manifest.interactionEntity || manifest.interactionEntity.enabled !== true) {
+        errors.push('Playable manifest lacks interaction_entity metadata for flamethrower runtime.');
       }
       if (!fs.existsSync(paths.interactionGeneratedPath)) {
-        errors.push(`Missing generated flame interaction profile: ${paths.interactionGeneratedPath}`);
+        errors.push(`Missing generated flamethrower interaction profile: ${paths.interactionGeneratedPath}`);
       } else {
         const generatedInteraction = fs.readFileSync(paths.interactionGeneratedPath, 'utf8');
         try { parseSdl(generatedInteraction); } catch (error) {
-          errors.push(`Invalid generated flame interaction SDL ${paths.interactionGeneratedPath}: ${error.message}`);
-        }
-        const unsafeNumbers = unsafeSdlNumbers(generatedInteraction);
-        if (unsafeNumbers.length) errors.push(`GEM-unsafe numeric notation in ${paths.interactionGeneratedPath}: ${unsafeNumbers.join(', ')}`);
-        if (!generatedInteraction.includes(`{"${manifest.entityId} tank"`)) {
-          errors.push(`Generated flame interaction lacks entity block for ${manifest.entityId}.`);
+          errors.push(`Invalid generated flamethrower interaction SDL ${paths.interactionGeneratedPath}: ${error.message}`);
         }
         for (const profile of flameProfiles) {
           for (const token of [
@@ -2582,13 +2788,10 @@ function validatePlayableVehicle(modRoot) {
             `("${profile.macro}" args ${profile.place} ${profile.rangeM} ${profile.foresightIndex} ${profile.speed})`
           ]) {
             if (!generatedInteraction.includes(token)) {
-              errors.push(`Generated flame interaction lacks ${token}.`);
+              errors.push(`Generated flamethrower interaction lacks ${token}.`);
             }
           }
         }
-      }
-      if (definition.includes('("flame_weapon"')) {
-        errors.push('Playable definition contains unsafe inline flame interaction macro; use interaction_entity instead.');
       }
     }
     const trackBreakVisual = manifest.visual && manifest.visual.trackBreakVisual;
@@ -2991,6 +3194,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       [paths.profile.target, paths.vehicleType, context.profile.target]
     )
     : null;
+  const unitIcon = stagePlayableUnitIcons(paths, ir, runtimeEntityAliases);
   const manifest = {
     schemaVersion: '1.6.0',
     generatedAt: new Date().toISOString(),
@@ -3016,11 +3220,13 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       stagedAssets: stagedVisual.copied,
       rigProfile: visual.riggedVisual.primaryRig.profile,
       physicalVolumes: visual.physicalVolumes.map((volume) => volume.name),
+      ballisticCollision: visual.ballisticCollision || null,
       damageModules: visual.damageModules,
       runningGearAnimation: visual.sprocketRunningGear && visual.sprocketRunningGear.animation,
       runningGearSuspension: visual.sprocketRunningGear && visual.sprocketRunningGear.suspension,
       trackBreakVisual: definition.trackVisual
     },
+    unitIcon,
     weapon: {
       gunId: proxy.matchedGunId,
       primaryAmmunition: definition.mainAmmunition,
@@ -3066,6 +3272,10 @@ module.exports = {
   classificationProfile,
   vehicleFolderSegments,
   playablePaths,
+  sprocketProfileDirectories,
+  findSprocketProfileIcon,
+  resizeImageFit,
+  stagePlayableUnitIcons,
   resolvePlayableGun,
   resolvePlayableGuns,
   sharedMountCannonProfile,

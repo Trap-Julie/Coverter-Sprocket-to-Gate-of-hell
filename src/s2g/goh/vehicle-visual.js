@@ -802,7 +802,22 @@ function crossProduct(left, right) {
   ];
 }
 
-const FLAME_FORESIGHT_FORWARD_OFFSET_GEM = 12;
+const FLAME_FORESIGHT_MIN_FORWARD_OFFSET_GEM = 20;
+const FLAME_FORESIGHT_DECORATION_CLEARANCE_GEM = 8;
+
+function flameForesightForwardOffsetGem(weapon, muzzleLocal) {
+  const configured = Math.max(0, Number(weapon && weapon.nativeForesightEmitterOffsetGem) || 0);
+  const muzzleX = Array.isArray(muzzleLocal) ? Number(muzzleLocal[0]) : 0;
+  const forwardExtent = Number(weapon && weapon.modelForwardExtentGem);
+  const afterDecoration = Number.isFinite(forwardExtent) && Number.isFinite(muzzleX)
+    ? forwardExtent - muzzleX + FLAME_FORESIGHT_DECORATION_CLEARANCE_GEM
+    : 0;
+  return Math.max(
+    FLAME_FORESIGHT_MIN_FORWARD_OFFSET_GEM,
+    configured,
+    Number.isFinite(afterDecoration) ? afterDecoration : 0
+  );
+}
 
 function nativeFlameForesightAliases(loadoutOverrides) {
   const aliases = new Map();
@@ -826,7 +841,7 @@ function applyNativeWeaponVisualAliases(sprocketAccessories, loadoutOverrides) {
     const alias = aliases.get(Number(instance.objectVuid));
     if (!alias) continue;
     instance.secondaryWeapon.nativeForesightAlias = alias;
-    instance.secondaryWeapon.nativeForesightEmitterOffsetGem = FLAME_FORESIGHT_FORWARD_OFFSET_GEM;
+    instance.secondaryWeapon.gohSetCategory = 'flame';
   }
   return sprocketAccessories;
 }
@@ -854,7 +869,14 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
         ? muzzleLocal
         : [0.1, 0, 0];
       const isFlameWeapon = String(weapon.gohSetCategory || '').toLowerCase() === 'flame';
-      const nativeEmitterOffsetGem = Math.max(0, Number(weapon.nativeForesightEmitterOffsetGem) || 0);
+      const flameEmitterOffsetGem = isFlameWeapon
+        ? flameForesightForwardOffsetGem(weapon, safeMuzzleLocal)
+        : 0;
+      const nativeEmitterOffsetGem = Math.max(
+        0,
+        Number(weapon.nativeForesightEmitterOffsetGem) || 0,
+        flameEmitterOffsetGem
+      );
       // GoH flame FX starts with a wide particle volume. If the emitter is
       // exactly on the exported MG/flame decoration muzzle, the flame visually
       // intersects the decoration and can be blocked by the vehicle collision.
@@ -863,7 +885,7 @@ function secondaryWeaponForesightFragment(sprocketAccessories, role, positionOff
       const emitterLocalForBone = (name) => {
         const offset = name === weapon.nativeForesightAlias
           ? nativeEmitterOffsetGem
-          : isFlameWeapon ? FLAME_FORESIGHT_FORWARD_OFFSET_GEM : 0;
+          : 0;
         return offset > 0
           ? [safeMuzzleLocal[0] + offset, safeMuzzleLocal[1], safeMuzzleLocal[2]]
           : safeMuzzleLocal;
@@ -1239,6 +1261,109 @@ function mainHullHalfWidthM(mesh) {
   const vertices = mesh.vertices.slice(hull.vertexStart, hull.vertexStart + hull.vertexCount);
   const halfWidthGem = Math.max(...vertices.map((vertex) => Math.abs(Number(vertex.position[1]))));
   return halfWidthGem / mesh.statistics.scale;
+}
+
+function loadoutCrewVisibilityOverrideStats(loadoutOverrides) {
+  const entries = Array.isArray(loadoutOverrides && loadoutOverrides.crewVisibility)
+    ? loadoutOverrides.crewVisibility
+    : Array.isArray(loadoutOverrides && loadoutOverrides.crew)
+      ? loadoutOverrides.crew
+      : [];
+  return {
+    explicitCount: entries.filter(Boolean).length,
+    visibleCount: entries.filter((entry) => entry && entry.visible === true).length,
+    hiddenCount: entries.filter((entry) => entry && entry.visible === false).length
+  };
+}
+
+function loadoutVisibleCrewObjectVuids(loadoutOverrides) {
+  const entries = Array.isArray(loadoutOverrides && loadoutOverrides.crewVisibility)
+    ? loadoutOverrides.crewVisibility
+    : Array.isArray(loadoutOverrides && loadoutOverrides.crew)
+      ? loadoutOverrides.crew
+      : [];
+  return entries
+    .filter((entry) => entry && entry.visible === true && Number.isFinite(Number(entry.objectVuid)))
+    .map((entry) => Number(entry.objectVuid));
+}
+
+function fightingCompartmentCollisionProfile(vehicleIr, primaryRig, loadoutOverrides) {
+  const occupiedSeats = (vehicleIr.crew && vehicleIr.crew.seats || []).filter((seat) => seat.occupied);
+  const nonDriverSeats = occupiedSeats.filter((seat) => String(seat.role || '').toLowerCase() !== 'driver');
+  const nonTurretCrew = nonDriverSeats.filter((seat) => seat.inTurret !== true);
+  const visibilityOverrides = loadoutCrewVisibilityOverrideStats(loadoutOverrides);
+  const rigProfile = String(primaryRig && primaryRig.profile || '').toUpperCase();
+  const hasTurretStructure = (vehicleIr.structures || []).some((structure) => structure.role === 'turret');
+  const hasGunMountStructure = (vehicleIr.structures || []).some((structure) => structure.role === 'gun_mount');
+  const casemateLike = rigProfile.includes('CASEMATE') || (!hasTurretStructure && hasGunMountStructure);
+  const reasons = [];
+  let crewCutoutObjectVuids = [];
+  if (visibilityOverrides.visibleCount > 0) reasons.push('explicit visible crew override');
+  if (visibilityOverrides.explicitCount === 0 && casemateLike && nonTurretCrew.length > 0) {
+    reasons.push('non-driver crew in casemate/body fighting compartment');
+    crewCutoutObjectVuids = nonTurretCrew.map((seat) => Number(seat.objectVuid)).filter(Number.isFinite);
+  } else if (visibilityOverrides.visibleCount > 0) {
+    const explicit = loadoutVisibleCrewObjectVuids(loadoutOverrides);
+    crewCutoutObjectVuids = explicit.length
+      ? explicit
+      : nonDriverSeats.map((seat) => Number(seat.objectVuid)).filter(Number.isFinite);
+  }
+  const open = reasons.length > 0;
+  return {
+    mode: open ? 'crew_cutout_bounds' : 'component_bounds',
+    openFightingCompartment: open,
+    method: open
+      ? 'geometry/crew heuristic: preserve ballistic openings with optimized crew cutout bounds'
+      : 'optimized closed component bounds for fully protected vehicles',
+    reasons,
+    rigProfile: primaryRig && primaryRig.profile || null,
+    occupiedCrewCount: occupiedSeats.length,
+    nonDriverCrewCount: nonDriverSeats.length,
+    nonTurretCrewCount: nonTurretCrew.length,
+    crewCutoutObjectVuids,
+    explicitCrewVisibilityOverrideCount: visibilityOverrides.explicitCount,
+    visibleCrewOverrideCount: visibilityOverrides.visibleCount,
+    hiddenCrewOverrideCount: visibilityOverrides.hiddenCount,
+    hasTurretStructure,
+    hasGunMountStructure,
+    physicalCollision: 'unchanged visual hull/running gear volumes for movement and contact',
+    ballisticCollision: open
+      ? 'optimized hull/turret bounds split around visible crew voids; no closed armor over the open compartment'
+      : 'component hull/turret/mantlet bounds routed to native durability'
+  };
+}
+
+function enrichBallisticCollisionProfile(profile, physicalVolumes) {
+  const volumes = Array.isArray(physicalVolumes && physicalVolumes.volumes)
+    ? physicalVolumes.volumes
+    : [];
+  const armorVolumes = volumes.filter((volume) => String(volume.role || '').startsWith('armor_'));
+  const exactPlateVolumes = armorVolumes.filter((volume) => volume.shape === 'polyhedron' && volume.fileName);
+  const optimizedGlobalVolumes = armorVolumes.filter((volume) =>
+    ['component_bounds', 'component_merged'].includes(volume.optimization)
+  );
+  const crewCutoutVolumes = armorVolumes.filter((volume) => volume.optimization === 'crew_cutout_bounds');
+  return {
+    ...profile,
+    volumeCounts: {
+      totalPhysical: volumes.length,
+      ballisticArmor: armorVolumes.length,
+      exactPlatePrisms: exactPlateVolumes.length,
+      optimizedGlobalArmor: optimizedGlobalVolumes.length,
+      crewCutoutArmor: crewCutoutVolumes.length
+    },
+    debugViews: {
+      physical: volumes.filter((volume) => !String(volume.role || '').startsWith('armor_')).map((volume) => volume.name),
+      ballistic: armorVolumes.map((volume) => volume.name),
+      crewHitboxes: 'native GoH crew entities placed on generated Sprocket seat bones',
+      openings: profile.openFightingCompartment
+        ? 'preserved by splitting optimized armor bounds around the visible crew cutout'
+        : 'not detected'
+    },
+    warnings: profile.openFightingCompartment && !crewCutoutVolumes.length
+      ? ['open fighting compartment has no optimized crew cutout armor volumes']
+      : []
+  };
 }
 
 function atlasZoneForRigPart(part) {
@@ -1677,6 +1802,40 @@ function validateVehicleVisual(modRoot) {
       errors.push(`Invalid armor polyhedron ${filePath}: ${error.message}`);
     }
   }
+  if (manifest.ballisticCollision && manifest.ballisticCollision.mode === 'exact_plate_prisms') {
+    const armorVolumes = (manifest.physicalVolumes || []).filter((volume) =>
+      String(volume.role || '').startsWith('armor_')
+    );
+    const optimizedArmor = armorVolumes.filter((volume) =>
+      ['component_bounds', 'component_merged'].includes(volume.optimization)
+    );
+    const exactArmor = armorVolumes.filter((volume) => volume.shape === 'polyhedron' && volume.fileName);
+    if (!exactArmor.length) {
+      errors.push('Open fighting compartment mode lacks exact ballistic plate prisms.');
+    }
+    if (optimizedArmor.length) {
+      errors.push('Open fighting compartment mode still contains optimized global armor volumes.');
+    }
+    for (const globalName of ['body_s2g', 'turret_s2g', 'mantlet_s2g']) {
+      if (modelSource.includes(`{volume "${globalName}"`)) {
+        errors.push(`Open fighting compartment mode still emits global ballistic envelope ${globalName}.`);
+      }
+    }
+  }
+  if (manifest.ballisticCollision && manifest.ballisticCollision.mode === 'crew_cutout_bounds') {
+    const armorVolumes = (manifest.physicalVolumes || []).filter((volume) =>
+      String(volume.role || '').startsWith('armor_')
+    );
+    const cutoutArmor = armorVolumes.filter((volume) => volume.optimization === 'crew_cutout_bounds');
+    if (!cutoutArmor.length) {
+      errors.push('Open fighting compartment mode lacks optimized crew cutout armor volumes.');
+    }
+    for (const globalName of ['body_s2g', 'turret_s2g']) {
+      if (modelSource.includes(`{volume "${globalName}"`)) {
+        errors.push(`Open fighting compartment cutout mode still emits global ballistic envelope ${globalName}.`);
+      }
+    }
+  }
   const runningGear = manifest.sprocketRunningGear;
   if (runningGear && runningGear.lateralPlacement) {
     const lateral = runningGear.lateralPlacement;
@@ -1962,11 +2121,18 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       sprocketAccessories
     )
     : null;
+  const ballisticCollisionBase = fightingCompartmentCollisionProfile(
+    vehicleIr,
+    primaryRig,
+    options.loadoutOverrides
+  );
   const armorPolyhedra = riggedGeometry && !multiRigPlan
     ? buildSprocketArmorVolumes(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
       rig: primaryRig,
-      hullLiftGem: runningGear ? runningGear.hullLiftGem : 0
+      hullLiftGem: runningGear ? runningGear.hullLiftGem : 0,
+      mode: ballisticCollisionBase.mode,
+      crewCutoutObjectVuids: ballisticCollisionBase.crewCutoutObjectVuids || []
     })
     : null;
   const damageModules = buildDamageModules(
@@ -1984,6 +2150,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     damageModules,
     sprocketAccessories && sprocketAccessories.spareArmor
   );
+  const ballisticCollision = enrichBallisticCollisionProfile(ballisticCollisionBase, physicalVolumes);
   const crewEntries = primaryRig ? crewEntryFragment(mesh, runningGear) : null;
   const crewSeatBones = primaryRig
     ? crewSeatBoneFragment(
@@ -2097,6 +2264,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       }))
     } : null,
     physicalVolumes: physicalVolumes.volumes,
+    ballisticCollision,
     sprocketArmor: armorPolyhedra,
     spareArmor: sprocketAccessories && sprocketAccessories.spareArmor,
     damageModules,
@@ -2207,6 +2375,7 @@ module.exports = {
   visualModel,
   visualMaterial,
   mainHullHalfWidthM,
+  fightingCompartmentCollisionProfile,
   writeRiggedArmorVolumes,
   cannonMuzzleBoneFragment,
   weaponAnimationFragment,

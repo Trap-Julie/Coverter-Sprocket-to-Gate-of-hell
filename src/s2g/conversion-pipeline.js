@@ -712,22 +712,18 @@ function refreshInstalledVisuals(options = {}) {
     const visualOptions = {
       includeSprocketRunningGear: true,
       sprocketInstall: options.sprocketInstall,
-      gohInstall
+      gohInstall,
+      loadoutOverrides: conversionOptions.loadout || null
     };
     if (explicitScale !== null) visualOptions.scale = explicitScale;
     else if (targetHullHeightM !== null) visualOptions.targetHullHeightM = targetHullHeightM;
     const generated = generateVehicleVisual(ir, stage, visualOptions);
-    if (generated.entityId !== installed.visual.entityId) {
-      throw new Error(
-        `Visual refresh changed the internal entity id for ${installed.name}: ` +
-        `${installed.visual.entityId} -> ${generated.entityId}.`
-      );
-    }
     const stagedValidation = validateVehicleVisual(stage);
     if (!stagedValidation.valid) {
       throw new Error(`Staged visual is invalid for ${installed.name}: ${stagedValidation.errors.join(' ')}`);
     }
-    const targetEntityDirectory = visualPaths(installed.root, installed.visual.entityId).entityDirectory;
+    const visualEntityChanged = generated.entityId !== installed.visual.entityId;
+    const targetEntityDirectory = visualPaths(installed.root, generated.entityId).entityDirectory;
     const stagedEntityDirectory = stagedValidation.paths.entityDirectory;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupRoot = path.join(gohInstall, 's2g_backups', installed.name, stamp, 'visual-refresh');
@@ -815,6 +811,7 @@ function refreshInstalledVisuals(options = {}) {
       vehicle: installed.conversion.vehicle && installed.conversion.vehicle.name,
       source,
       entityId: generated.entityId,
+      previousEntityId: visualEntityChanged ? installed.visual.entityId : null,
       scale,
       staging: stage,
       target: targetEntityDirectory,
