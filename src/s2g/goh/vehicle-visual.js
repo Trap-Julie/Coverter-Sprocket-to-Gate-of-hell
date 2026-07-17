@@ -1057,7 +1057,8 @@ function riggedHullFragment(
   sprocketAccessories = null,
   sprocketTextures = null,
   hullLiftGem = 0,
-  crewSeatBones = null
+  crewSeatBones = null,
+  auxiliaryRigPlan = null
 ) {
   if (!rig || !riggedGeometry) return '';
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
@@ -1109,6 +1110,37 @@ function riggedHullFragment(
   const turretDecals = (sprocketTextures && sprocketTextures.instances || [])
     .filter((instance) => instance.role === 'turret')
     .map((instance) => `  {VolumeView "${instance.fileName}"}`).join('\n');
+  const auxiliaryTurretBlocks = auxiliaryRigPlan && Array.isArray(auxiliaryRigPlan.turrets)
+    ? auxiliaryRigPlan.turrets
+      .filter((auxTurret) => auxTurret && Array.isArray(auxTurret.guns) && auxTurret.guns.length === 0)
+      .map((auxTurret) => {
+        const role = `turret_${auxTurret.index}`;
+        const part = parts.get(role);
+        const decals = (sprocketTextures && sprocketTextures.instances || [])
+          .filter((instance) => instance.role === role)
+          .map((instance) => `  {VolumeView "${instance.fileName}"}`).join('\n');
+        return [
+          `{bone revolute "${auxTurret.bone}"`,
+          `  {parameters "id=${auxTurret.bone};"}`,
+          `  {limits ${auxTurret.traverseDeg.min} ${auxTurret.traverseDeg.max}}`,
+          '  {speed 0.007}',
+          `  {Position ${[
+            Number(auxTurret.pivotGem[0]),
+            Number(auxTurret.pivotGem[1]),
+            Number(auxTurret.pivotGem[2]) + lift
+          ].join(' ')}}`,
+          part ? `  {VolumeView "${part.fileName}"}` : null,
+          volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets[role], '  '),
+          volumeViewsForAsset(sprocketAccessories && sprocketAccessories.internalAssets[role], '  '),
+          spareArmorFragmentsForRole(sprocketAccessories, role, '  '),
+          crewSeatBones && crewSeatBones.turretFragment(auxTurret.bone),
+          secondaryWeaponForesightFragment(sprocketAccessories, role),
+          smokeLauncherBoneFragment(sprocketAccessories, role),
+          decals,
+          '}'
+        ].filter(Boolean).join('\n');
+      }).join('\n')
+    : '';
   const gunPosition = rig.gunPositionInTurretGem;
   const turretView = turret ? `  {VolumeView "${turret.fileName}"}` : null;
   const turretPosition = [...rig.turretPivotGem];
@@ -1149,7 +1181,8 @@ function riggedHullFragment(
     '    }',
     gunVolumes,
     '  }',
-    '}'
+    '}',
+    auxiliaryTurretBlocks
   ].filter((line) => line !== '' && line !== null).join('\n');
 }
 
@@ -2039,12 +2072,17 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   const multiRigPlan = weaponRigPlan && weaponRigPlan.profile === 'MULTI_TURRET'
     ? weaponRigPlan
     : null;
+  const auxiliaryRigPlan = weaponRigPlan &&
+    weaponRigPlan.profile !== 'MULTI_TURRET' &&
+    Number(weaponRigPlan.auxiliaryTurretCount) > 0
+    ? weaponRigPlan
+    : null;
   const primaryRig = includeProceduralParts
     ? null
     : resolvePrimaryTurretRig(vehicleIr, mesh.statistics.scale);
   const riggedGeometry = multiRigPlan
     ? splitMeshForWeaponRigPlan(mesh, multiRigPlan)
-    : primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig) : null;
+    : primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig, auxiliaryRigPlan) : null;
   if (riggedGeometry) {
     for (const part of riggedGeometry.parts) addMeshTangents(part.mesh);
   } else addMeshTangents(mesh);
@@ -2096,7 +2134,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       sprocketInstall: options.sprocketInstall,
       gemScale: mesh.statistics.scale,
       rig: primaryRig,
-      rigPlan: multiRigPlan,
+      rigPlan: multiRigPlan || auxiliaryRigPlan,
       cacheDirectory: options.sprocketCacheDirectory,
       material: 's2g_vehicle.mtl'
     })
@@ -2200,7 +2238,8 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
         sprocketAccessories,
         sprocketTextures,
         hullLiftGem,
-        crewSeatBones
+        crewSeatBones,
+        auxiliaryRigPlan
       ),
     physicalVolumes.fragment,
     weaponAnimationFragment(weaponAnimations)

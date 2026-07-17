@@ -150,6 +150,7 @@ const {
   dynamicPartTargetSize,
   exhaustComponentProfile,
   placedExhaustOutlet,
+  accessoryRigBinding,
   secondaryWeaponPartProfile
 } = require('../src/s2g/geometry/sprocket-accessories');
 const {
@@ -632,7 +633,7 @@ test('plans independent bones for multiple turret rings and gun mounts', () => {
       { objectVuid: 22, parentVuid: 21, tags: ['cannon'], transform: transform([0, 0, 0]) },
       { objectVuid: 23, parentVuid: 20, tags: ['plateStructure'], transform: transform([0, 0, 0]) }
     ] },
-    structures: [{ objectVuid: 13 }, { objectVuid: 23 }],
+    structures: [{ objectVuid: 13, role: 'turret' }, { objectVuid: 23, role: 'turret' }],
     weapons: [
       { objectVuid: 12, name: 'A', caliberMm: 47, mountProfile: 'TURRET_MAIN', turretTraverseDeg: { ringObjectVuid: 10, min: -90, max: 90 } },
       { objectVuid: 22, name: 'B', caliberMm: 75, mountProfile: 'SECONDARY_TURRET', turretTraverseDeg: { ringObjectVuid: 20, min: -180, max: 180 } }
@@ -645,6 +646,83 @@ test('plans independent bones for multiple turret rings and gun mounts', () => {
   assert.deepStrictEqual(plan.turrets.map((turret) => turret.structureVuids), [[13], [23]]);
   assert.deepStrictEqual(plan.turrets.map((turret) => turret.bone), ['turret', 'aux_turret1']);
   assert.deepStrictEqual(plan.turrets.flatMap((turret) => turret.guns.map((gun) => gun.bone)), ['gun_rot', 'gun_rot1']);
+});
+
+test('keeps casemate cannon rig separate from an MG-only auxiliary turret ring', () => {
+  const transform = (positionM) => ({
+    positionM, rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1
+  });
+  const ir = {
+    scene: { nodes: [
+      { objectVuid: 0, parentVuid: -1, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 100, parentVuid: 0, tags: ['turretRing'], transform: transform([0, 0, 1]) },
+      { objectVuid: 101, parentVuid: 100, tags: ['trunnions'], transform: transform([0.2, 0, 1.1]) },
+      { objectVuid: 102, parentVuid: 101, tags: ['cannon'], transform: transform([0, 0, 0]) },
+      { objectVuid: 110, parentVuid: 100, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 120, parentVuid: 101, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 200, parentVuid: 0, tags: ['turretRing'], transform: transform([1, 0, 1]) },
+      { objectVuid: 210, parentVuid: 200, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 282, parentVuid: 210, tags: ['decoration'], transform: transform([0, 0, 0]) }
+    ] },
+    structures: [
+      { objectVuid: 0, role: 'hull' },
+      { objectVuid: 110, role: 'turret' },
+      { objectVuid: 120, role: 'gun_mount' },
+      { objectVuid: 210, role: 'turret' }
+    ],
+    weapons: [
+      {
+        objectVuid: 102,
+        name: '37mm casemate',
+        caliberMm: 37,
+        mountProfile: 'CASEMATE_MAIN',
+        turretTraverseDeg: { ringObjectVuid: 100, min: -15, max: 15 },
+        layingDrive: { elevationDeg: { min: -8, max: 15 } }
+      }
+    ]
+  };
+  const plan = resolveWeaponRigPlan(ir, 20);
+  assert.strictEqual(plan.profile, 'HYBRID_FIXED_AUX_TURRET');
+  assert.strictEqual(plan.fixedGunCount, 1);
+  assert.strictEqual(plan.auxiliaryTurretCount, 1);
+  assert.strictEqual(plan.turretGunCount, 0);
+  assert.deepStrictEqual(plan.turrets.map((turret) => turret.ringObjectVuid), [200]);
+  assert.deepStrictEqual(plan.turrets.map((turret) => turret.bone), ['aux_turret1']);
+  assert.deepStrictEqual(plan.turrets[0].structureVuids, [210]);
+
+  const primaryRig = resolvePrimaryTurretRig(ir, 20);
+  assert.strictEqual(primaryRig.casemate, true);
+  assert.strictEqual(primaryRig.casemateRingObjectVuid, 100);
+  assert.deepStrictEqual(primaryRig.turretStructureVuids, [110]);
+  assert.deepStrictEqual(primaryRig.gunMountStructureVuids, [120]);
+  const binding = accessoryRigBinding(
+    ir.scene.nodes.find((node) => node.objectVuid === 282),
+    new Map(ir.scene.nodes.map((node) => [node.objectVuid, node])),
+    primaryRig,
+    plan
+  );
+  assert.strictEqual(binding.role, 'turret_1');
+  assert.deepStrictEqual(binding.rig.turretPivotGem, plan.turrets[0].pivotGem);
+
+  const mesh = {
+    material: 's2g_vehicle.mtl',
+    vertices: Array.from({ length: 12 }, (_unused, index) => ({
+      position: [index, 0, 0],
+      normal: [1, 0, 0],
+      uv: [0, 0]
+    })),
+    indices: Array.from({ length: 12 }, (_unused, index) => index),
+    structures: ir.structures.map((structure, index) => ({
+      ...structure,
+      vertexStart: index * 3,
+      vertexCount: 3,
+      triangleStart: index,
+      triangleCount: 1
+    }))
+  };
+  const split = splitMeshForPrimaryRig(mesh, primaryRig, plan);
+  assert.deepStrictEqual(split.parts.map((part) => part.id), ['hull', 'turret', 'gun_mount', 'turret_1']);
+  assert.deepStrictEqual(split.parts.map((part) => part.mesh.statistics.objectVuids), [[0], [110], [120], [210]]);
 });
 
 test('converts PNG textures to runtime GoH TGA and DDS textures', () => {

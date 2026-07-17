@@ -229,7 +229,7 @@ function accessoryRigRole(node, nodesById) {
 }
 
 function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
-  if (rigPlan && rigPlan.profile === 'MULTI_TURRET') {
+  if (rigPlan && Array.isArray(rigPlan.turrets) && rigPlan.turrets.length) {
     const ancestors = new Set(ancestry(node, nodesById).map((entry) => Number(entry.objectVuid)));
     for (const turret of rigPlan.turrets) {
       for (const gun of turret.guns) {
