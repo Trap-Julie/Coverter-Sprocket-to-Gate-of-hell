@@ -11,7 +11,7 @@ const { parseEply, encodeEply } = require('./eply');
 const { matchVehicleGuns } = require('../balance/gun-matcher');
 const { secondaryWeaponProfileByKind } = require('../geometry/sprocket-accessories');
 const { generateCustomAmmunition } = require('./custom-ammunition');
-const { decodePng, encodeTga } = require('../geometry/raster');
+const { decodePng, encodePng, encodeUnitIconTga } = require('../geometry/raster');
 
 // Extracted from Sprocket 0.2.30 IL2CPP metadata:
 // Sprocket.Vehicles.Powertrains.FuelConsumptionRules.FuelPerKilogramPerMetre.
@@ -22,6 +22,12 @@ const MAX_PLAYABLE_ENTITY_ID_LENGTH = 36;
 const DEFAULT_VEHICLE_EXPLOSIVE_CHARGE_ITEM = 'satchel_charge_usa';
 const UNIT_ICON_WIDTH = 144;
 const UNIT_ICON_HEIGHT = 72;
+const UNIT_ICON_SMALL_WIDTH = 112;
+const UNIT_ICON_SMALL_HEIGHT = 48;
+const SQUAD_PORTRAIT_WIDTH = 112;
+const SQUAD_PORTRAIT_HEIGHT = 140;
+const VEHICLE_VIEW_WIDTH = 164;
+const VEHICLE_VIEW_HEIGHT = 312;
 const S2G_INTERACTION_INCLUDE = '(include "s2g/generated.inc")';
 const DEFAULT_INTERACTION_ENTITY_SET = `{entities
 \t(include "debug.inc")
@@ -172,13 +178,15 @@ function normalizeVehicleType(type) {
 }
 
 function classificationProfile(type) {
+  const tankInclude = '/properties/tank.ext';
+  const assaultGunInclude = '/properties/tank_assaultgun.ext';
   const profiles = {
-    light_tank: { directory: 'tank_light', target: 'tank_light', collider: 'tank.light', tier: 'tank_light_tier2', props: 'light' },
-    heavy_tank: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier2', props: 'heavy' },
-    super_heavy: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier3', props: 'heavy' },
-    tank_destroyer: { directory: 'tank_destroyer', target: 'tank_destroyer', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium' },
-    assault_gun: { directory: 'tank_destroyer', target: 'tank_destroyer', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium' },
-    medium_tank: { directory: 'tank_medium', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium' }
+    light_tank: { directory: 'tank_light', target: 'tank_light', collider: 'tank.light', tier: 'tank_light_tier2', props: 'light', propertyInclude: tankInclude },
+    heavy_tank: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier2', props: 'heavy', propertyInclude: tankInclude },
+    super_heavy: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier3', props: 'heavy', propertyInclude: tankInclude },
+    tank_destroyer: { directory: 'tank_destroyer', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: assaultGunInclude, extraProps: ['td', '-turret', 'mantlet'] },
+    assault_gun: { directory: 'tank_destroyer', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: assaultGunInclude, extraProps: ['td', '-turret', 'mantlet'] },
+    medium_tank: { directory: 'tank_medium', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: tankInclude }
   };
   return profiles[normalizeVehicleType(type)] || profiles.medium_tank;
 }
@@ -236,11 +244,13 @@ function playablePaths(modRoot, vehicleName, classification, options = {}) {
     defPath: path.join(entityDirectory, `${entityId}.def`),
     extPath: path.join(entityDirectory, `${entityId}.ext`),
     destroyedVariants,
-    localizationPath: path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 's2g_playable.pot'),
+    localizationPath: path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', `desc_vehicles_${entityId}.pot`),
     damageReportPath: path.join(root, 'resource', 'set', 'damage_report.set'),
     interactionEntitySetPath: path.join(root, 'resource', 'set', 'interaction_entity', 'entity.set'),
     interactionGeneratedPath: path.join(root, 'resource', 'set', 'interaction_entity', 's2g', 'generated.inc'),
     unitIconDirectory: path.join(root, 'resource', 'interface', 'scene', 'unit_icon'),
+    unitIconSmallDirectory: path.join(root, 'resource', 'interface', 'scene', 'unit_icon_small'),
+    squadPortraitDirectory: path.join(root, 'resource', 'interface', 'scene', 'portrait_squad'),
     manifestPath: path.join(root, 's2g-playable-manifest.json'),
     visualManifestPath: path.join(root, 's2g-vehicle-visual.json'),
     proxyManifestPath: path.join(root, 's2g-proxy-manifest.json')
@@ -373,9 +383,12 @@ function resizeImageFit(image, targetWidth = UNIT_ICON_WIDTH, targetHeight = UNI
   };
 }
 
-function mergeInterfaceScenePakEntries(modRoot, entries) {
+function mergeInterfaceScenePakEntries(modRoot, entries, removeNames = []) {
   const cleanEntries = (entries || []).filter((entry) => entry && entry.name && entry.data);
-  if (!cleanEntries.length) return null;
+  const cleanRemoveNames = [...new Set((removeNames || [])
+    .filter(Boolean)
+    .map((name) => String(name).replace(/\\/g, '/').replace(/^\/+/, '')))];
+  if (!cleanEntries.length && !cleanRemoveNames.length) return null;
   const interfaceArchivePath = path.join(path.resolve(modRoot), 'resource', 'interface', 'scene.pak');
   const byName = new Map();
   if (fs.existsSync(interfaceArchivePath)) {
@@ -388,6 +401,7 @@ function mergeInterfaceScenePakEntries(modRoot, entries) {
       archive.close();
     }
   }
+  for (const name of cleanRemoveNames) byName.delete(name);
   for (const entry of cleanEntries) {
     byName.set(String(entry.name).replace(/\\/g, '/').replace(/^\/+/, ''), Buffer.from(entry.data));
   }
@@ -413,38 +427,85 @@ function stagePlayableUnitIcons(paths, ir, aliases = []) {
   }
   const source = decodePng(fs.readFileSync(profile.sourcePath));
   const icon = resizeImageFit(source, UNIT_ICON_WIDTH, UNIT_ICON_HEIGHT);
-  const encoded = encodeTga(icon);
+  const smallIcon = resizeImageFit(source, UNIT_ICON_SMALL_WIDTH, UNIT_ICON_SMALL_HEIGHT);
+  const portrait = resizeImageFit(source, SQUAD_PORTRAIT_WIDTH, SQUAD_PORTRAIT_HEIGHT);
+  const encoded = encodeUnitIconTga(icon);
+  const encodedSmall = encodeUnitIconTga(smallIcon);
+  const encodedPortrait = encodePng(portrait);
   const iconAliases = uniqueNormalized([
     paths && paths.entityId,
     ir && ir.identity && entitySlug(ir.identity.name),
     ...aliases
   ]);
   fs.mkdirSync(paths.unitIconDirectory, { recursive: true });
+  fs.mkdirSync(paths.unitIconSmallDirectory, { recursive: true });
+  fs.mkdirSync(paths.squadPortraitDirectory, { recursive: true });
   const generated = [];
   const packedEntries = [];
+  const removePackedEntries = [];
   const written = new Set();
   for (const alias of iconAliases) {
     for (const suffix of ['00', '01', '02', '03']) {
-      const fileName = `${alias}_${suffix}.tga`;
-      const target = path.join(paths.unitIconDirectory, fileName);
-      const key = path.resolve(target).toLowerCase();
-      if (written.has(key)) continue;
-      fs.writeFileSync(target, encoded);
-      written.add(key);
-      packedEntries.push({
-        name: `scene/unit_icon/${fileName}`,
-        data: encoded
-      });
-      generated.push({
-        alias,
-        suffix,
-        fileName,
-        vfs: `/interface/scene/unit_icon/${alias}_${suffix}`,
-        path: target
-      });
+      const baseName = `${alias}_${suffix}`;
+      const resources = [
+        {
+          kind: 'unit_icon',
+          directory: paths.unitIconDirectory,
+          scenePath: 'scene/unit_icon',
+          vfsRoot: '/interface/scene/unit_icon',
+          fileName: `${baseName}.tga`,
+          data: encoded,
+          width: icon.width,
+          height: icon.height
+        },
+        {
+          kind: 'unit_icon_small',
+          directory: paths.unitIconSmallDirectory,
+          scenePath: 'scene/unit_icon_small',
+          vfsRoot: '/interface/scene/unit_icon_small',
+          fileName: `${baseName}.tga`,
+          data: encodedSmall,
+          width: smallIcon.width,
+          height: smallIcon.height
+        },
+        {
+          kind: 'portrait_squad',
+          directory: paths.squadPortraitDirectory,
+          scenePath: 'scene/portrait_squad',
+          vfsRoot: '/interface/scene/portrait_squad',
+          fileName: `${baseName}.png`,
+          data: encodedPortrait,
+          width: portrait.width,
+          height: portrait.height
+        }
+      ];
+      const stalePortraitTga = path.join(paths.squadPortraitDirectory, `${baseName}.tga`);
+      if (fs.existsSync(stalePortraitTga)) fs.unlinkSync(stalePortraitTga);
+      removePackedEntries.push(`scene/portrait_squad/${baseName}.tga`);
+      for (const resource of resources) {
+        const target = path.join(resource.directory, resource.fileName);
+        const key = path.resolve(target).toLowerCase();
+        if (written.has(key)) continue;
+        fs.writeFileSync(target, resource.data);
+        written.add(key);
+        packedEntries.push({
+          name: `${resource.scenePath}/${resource.fileName}`,
+          data: resource.data
+        });
+        generated.push({
+          kind: resource.kind,
+          alias,
+          suffix,
+          fileName: resource.fileName,
+          width: resource.width,
+          height: resource.height,
+          vfs: `${resource.vfsRoot}/${alias}_${suffix}`,
+          path: target
+        });
+      }
     }
   }
-  const packed = mergeInterfaceScenePakEntries(paths.root, packedEntries);
+  const packed = mergeInterfaceScenePakEntries(paths.root, packedEntries, removePackedEntries);
   return {
     found: true,
     source: profile,
@@ -453,7 +514,13 @@ function stagePlayableUnitIcons(paths, ir, aliases = []) {
       sourceHeight: source.height,
       width: icon.width,
       height: icon.height,
-      fit: icon.fit
+      fit: icon.fit,
+      smallWidth: smallIcon.width,
+      smallHeight: smallIcon.height,
+      smallFit: smallIcon.fit,
+      portraitWidth: portrait.width,
+      portraitHeight: portrait.height,
+      portraitFit: portrait.fit
     },
     aliases: iconAliases,
     generated,
@@ -1288,6 +1355,7 @@ function secondaryWeaponProps(profile) {
 
 function vehicleProps(profile, smokeLaunchers = null, engineSound = engineSoundProfile(), secondaryWeapons = null) {
   const props = [
+    ...(profile && Array.isArray(profile.extraProps) ? profile.extraProps : []),
     profile && profile.props || 'medium',
     'vision_lev04',
     'muzzle_75mm_76mm',
@@ -2294,7 +2362,7 @@ function playableDefinition(ir, context) {
 ; Visual rig: ${context.visual.entityId}
 ; Balanced gun reference: ${context.proxy.matchedGunId}
 {game_entity
-  (include "/properties/tank.ext")
+  (include "${context.profile.propertyInclude || '/properties/tank.ext'}")
   (include "/properties/selection/vehicle.inc" scale(1.1))
   {props ${vehicleProps(context.profile, smokeLaunchers, engineSound, secondaryWeapons)}}
   {extension "${modelVfs}"}
@@ -2360,17 +2428,125 @@ function localizationClassLabel(vehicleType) {
   }
 }
 
-function localizationPot(entityIds, vehicleName, vehicleType = 'medium_tank') {
+function playableLocalizationLegacyPaths(paths) {
+  const textDirectory = path.resolve(paths.root, 'localizations', 'default', 'interface', 'text');
+  const files = [
+    path.join(path.dirname(paths.localizationPath), 's2g_playable.po'),
+    path.join(path.dirname(paths.localizationPath), 's2g_playable.pot'),
+    path.join(path.dirname(paths.localizationPath), 'desc_vehicles_s2g.po'),
+    path.join(path.dirname(paths.localizationPath), 'desc_vehicles_s2g.pot'),
+    path.join(textDirectory, 's2g_playable.po'),
+    path.join(textDirectory, 's2g_playable.pot')
+  ];
+  for (const language of ['default', 'fr']) {
+    for (const fileName of ['s2g_playable.po', 's2g_playable.pot', 'desc_vehicles_s2g.po', 'desc_vehicles_s2g.pot']) {
+      files.push(path.join(paths.root, 'localizations', language, 'interface', 'text', 'desc', fileName));
+      files.push(path.join(paths.root, language, 'interface', 'text', 'desc', fileName));
+    }
+  }
+  return files;
+}
+
+function localizationLanguages(gohInstall) {
+  const languages = ['default'];
+  if (!gohInstall) return languages;
+  const localizationRoot = path.join(path.resolve(gohInstall), 'localizations');
+  let entries = [];
+  try {
+    entries = fs.readdirSync(localizationRoot, { withFileTypes: true });
+  } catch (_error) {
+    return languages;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== '.pak') continue;
+    const language = path.basename(entry.name, path.extname(entry.name));
+    if (!language || language.toLowerCase() === 'default') continue;
+    if (!languages.includes(language)) languages.push(language);
+  }
+  return languages;
+}
+
+function playableLocalizationPaths(paths, gohInstall) {
+  return localizationLanguages(gohInstall).map((language) => {
+    const extension = language === 'default' ? '.pot' : '.po';
+    const fileName = `desc_vehicles_${paths.entityId}${extension}`;
+    return {
+      language,
+      path: path.join(
+        paths.root,
+        'localizations',
+        language,
+        'interface',
+        'text',
+        'desc',
+        fileName
+      ),
+      archivePath: path.join(paths.root, 'localizations', `${language}.pak`),
+      archiveEntry: `${language}/interface/text/desc/${fileName}`
+    };
+  });
+}
+
+function playableLocalizationCleanupPaths(paths, gohInstall) {
+  const cleanup = new Set(playableLocalizationLegacyPaths(paths));
+  for (const entry of playableLocalizationPaths(paths, gohInstall)) {
+    cleanup.add(entry.path);
+    cleanup.add(entry.path.replace(/\.(po|pot)$/i, '.po'));
+    cleanup.add(entry.path.replace(/\.(po|pot)$/i, '.pot'));
+    cleanup.add(path.join(
+      paths.root,
+      'localizations',
+      entry.language,
+      'interface',
+      'text',
+      's2g_playable.po'
+    ));
+    cleanup.add(path.join(
+      paths.root,
+      'localizations',
+      entry.language,
+      'interface',
+      'text',
+      's2g_playable.pot'
+    ));
+    cleanup.add(path.join(
+      paths.root,
+      'localizations',
+      entry.language,
+      'interface',
+      'text',
+      'desc',
+      'desc_vehicles_s2g.po'
+    ));
+    cleanup.add(path.join(
+      paths.root,
+      'localizations',
+      entry.language,
+      'interface',
+      'text',
+      'desc',
+      'desc_vehicles_s2g.pot'
+    ));
+  }
+  return [...cleanup];
+}
+
+function localizationText(entityIds, vehicleName, vehicleType = 'medium_tank', options = {}) {
   const ids = [...new Set((Array.isArray(entityIds) ? entityIds : [entityIds]).filter(Boolean))];
   const escaped = String(vehicleName).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const special = localizationClassLabel(vehicleType);
+  const escapedName = `${escaped} (Sprocket native playable)`;
+  const escapedSpecial = `<c(c3baae)>${special}</c>`;
+  const translated = Boolean(options.translated);
+  const nameMsgstr = translated ? `"${escapedName}"` : '""';
+  const specialMsgstr = translated ? `"${escapedSpecial}"` : '""';
   const entries = ids.map((entityId) => `msgctxt "desc/entity/${entityId}"
-msgid "${escaped} (Sprocket native playable)"
-msgstr ""
+msgid "${escapedName}"
+msgstr ${nameMsgstr}
 
 msgctxt "info/special/${entityId}"
-msgid "<c(c3baae)>${special}</c>"
-msgstr ""`).join('\n\n');
+msgid "${escapedSpecial}"
+msgstr ${specialMsgstr}`).join('\n\n');
   return `msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\\n"
@@ -2469,17 +2645,37 @@ function writeDamageReportSet(modRoot, gohInstall, targets) {
   };
 }
 
-function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases = [], targetClasses = []) {
-  const sourceEntity = 'm4a2_75_early_rus';
+function buildVehicleViewBodyTexture(ir) {
+  const profile = findSprocketProfileIcon(ir);
+  if (!profile) return null;
+  const source = decodePng(fs.readFileSync(profile.sourcePath));
+  const body = resizeImageFit(source, VEHICLE_VIEW_WIDTH, VEHICLE_VIEW_HEIGHT);
+  return {
+    source: profile,
+    image: {
+      sourceWidth: source.width,
+      sourceHeight: source.height,
+      width: body.width,
+      height: body.height,
+      fit: body.fit
+    },
+    data: encodeUnitIconTga(body)
+  };
+}
+
+function generateVehicleDamageInterface(modRoot, entityId, gohInstall, aliases = [], options = {}) {
+  const sourceEntity = options.sourceEntity || 'm4a1_75_early';
   const archivePath = path.join(path.resolve(gohInstall), 'resource', 'interface', 'scene.pak');
   if (!fs.existsSync(archivePath)) throw new Error(`GoH interface scene archive is missing: ${archivePath}`);
   const sourcePrefix = `scene/vehicle_view/${sourceEntity}/`;
-  const targetEntities = [...new Set([entityId, ...aliases].filter(Boolean))];
-  const damageReport = writeDamageReportSet(modRoot, gohInstall, [
-    'tank',
-    ...targetClasses,
-    ...targetEntities
-  ]);
+  const targetEntities = [...new Set([
+    entityId,
+    ...aliases,
+    ...(options.viewAliases || [])
+  ].filter(Boolean))];
+  const damageReportTargets = options.damageReportTargets || ['tank'];
+  const damageReport = writeDamageReportSet(modRoot, gohInstall, damageReportTargets);
+  const customBody = options.useSprocketProfileBody === true ? buildVehicleViewBodyTexture(options.ir) : null;
   const archive = new PakArchive(archivePath);
   const files = [];
   const packedEntries = [];
@@ -2487,10 +2683,11 @@ function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases =
     const entries = archive.list(sourcePrefix).filter((entry) =>
       !entry.isDirectory && /\.(?:ebm|tga)$/i.test(entry.name)
     );
-    if (!entries.length) throw new Error(`Sherman damage interface is absent from ${archivePath}.`);
+    if (!entries.length) throw new Error(`Vehicle damage interface template ${sourceEntity} is absent from ${archivePath}.`);
     for (const entry of entries) {
       const relativePath = entry.name.slice(sourcePrefix.length);
-      const content = archive.read(entry.name);
+      const isRootBodyTexture = relativePath.toLowerCase() === 'body.tga';
+      const content = isRootBodyTexture && customBody ? customBody.data : archive.read(entry.name);
       for (const targetEntity of targetEntities) {
         const outputPath = path.join(
           path.resolve(modRoot),
@@ -2513,25 +2710,27 @@ function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases =
   } finally {
     archive.close();
   }
-  const interfaceArchivePath = path.join(
-    path.resolve(modRoot),
-    'resource',
-    'interface',
-    'scene.pak'
-  );
-  const packed = writeStoredZip(interfaceArchivePath, packedEntries);
+  const packed = mergeInterfaceScenePakEntries(modRoot, packedEntries);
   return {
-    source: 'vanilla Sherman M4A2 75 early damage panel',
+    source: `vanilla ${sourceEntity} vehicle_view damage panel`,
     sourceEntity,
     targetEntity: entityId,
     targetEntities,
-    delivery: 'loose files plus a dedicated interface PAK',
-    archiveFile: path.relative(path.resolve(modRoot), interfaceArchivePath).replace(/\\/g, '/'),
-    archiveEntries: packed.entries,
+    delivery: 'loose files plus merged resource/interface/scene.pak',
+    archiveFile: packed && packed.archiveFile,
+    archiveEntries: packed && packed.archiveEntries || [],
+    customBody: customBody ? {
+      source: customBody.source,
+      image: customBody.image
+    } : null,
     componentIcons: ['body', 'engine', 'gun', 'trackleft', 'trackright', 'transmission', 'turret'],
     damageReport,
     files
   };
+}
+
+function generateShermanDamageInterface(modRoot, entityId, gohInstall, aliases = [], options = {}) {
+  return generateVehicleDamageInterface(modRoot, entityId, gohInstall, aliases, options);
 }
 
 function validatePlayableVehicle(modRoot) {
@@ -3027,12 +3226,14 @@ function validatePlayableVehicle(modRoot) {
         errors.push(`Damage interface lacks runtime alias ${requiredTarget}.`);
       }
     }
-    if ((manifest.damageInterface.archiveEntries || []).length !== (manifest.damageInterface.files || []).length) {
-      errors.push('Damage-interface PAK and loose-file lists differ.');
-    }
+    const damageInterfaceArchiveEntries = new Set(manifest.damageInterface.archiveEntries || []);
     for (const relativePath of manifest.damageInterface.files || []) {
       const filePath = path.join(root, ...relativePath.split('/'));
-      if (!fs.existsSync(filePath)) errors.push(`Missing Sherman damage-interface asset: ${filePath}`);
+      if (!fs.existsSync(filePath)) errors.push(`Missing damage-interface asset: ${filePath}`);
+      const entryName = relativePath.replace(/^resource\/interface\/scene\//, 'scene/');
+      if (!damageInterfaceArchiveEntries.has(entryName)) {
+        errors.push(`Damage-interface PAK lacks expected vehicle_view entry ${entryName}.`);
+      }
     }
     if (!manifest.damageInterface.archiveFile) {
       errors.push('Damage interface lacks its dedicated PAK archive.');
@@ -3184,14 +3385,43 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     proxyManifest.entityId,
     ...paths.destroyedVariants.map((variant) => variant.entityId)
   ];
-  fs.writeFileSync(paths.localizationPath, localizationPot(runtimeEntityAliases, ir.identity.name, paths.vehicleType), 'utf8');
+  for (const cleanupPath of playableLocalizationCleanupPaths(paths, options.gohInstall)) {
+    if (fs.existsSync(cleanupPath)) fs.unlinkSync(cleanupPath);
+  }
+  const localizationFiles = playableLocalizationPaths(paths, options.gohInstall);
+  const localizationArchives = new Map();
+  for (const localizationFile of localizationFiles) {
+    const localization = localizationText(runtimeEntityAliases, ir.identity.name, paths.vehicleType, {
+      translated: localizationFile.language !== 'default'
+    });
+    fs.mkdirSync(path.dirname(localizationFile.path), { recursive: true });
+    fs.writeFileSync(localizationFile.path, localization, 'utf8');
+    if (!localizationArchives.has(localizationFile.archivePath)) localizationArchives.set(localizationFile.archivePath, []);
+    localizationArchives.get(localizationFile.archivePath).push({
+      name: localizationFile.archiveEntry,
+      data: Buffer.from(localization, 'utf8')
+    });
+  }
+  for (const [archivePath, entries] of localizationArchives) {
+    fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+    writeStoredZip(archivePath, entries);
+  }
   const damageInterface = options.gohInstall
-    ? generateShermanDamageInterface(
+    ? generateVehicleDamageInterface(
       paths.root,
       paths.entityId,
       options.gohInstall,
       runtimeEntityAliases.filter((entityId) => entityId !== paths.entityId),
-      [paths.profile.target, paths.vehicleType, context.profile.target]
+      {
+        ir,
+        viewAliases: [
+          'tank',
+          paths.profile.target,
+          paths.profile.directory,
+          paths.vehicleType,
+          ...paths.vehicleFolderSegments.slice(-1)
+        ]
+      }
     )
     : null;
   const unitIcon = stagePlayableUnitIcons(paths, ir, runtimeEntityAliases);
@@ -3211,6 +3441,14 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       classification: paths.vehicleType,
       sourceClassification: ir.classification.type,
       massKg: definition.massKg
+    },
+    localization: {
+      files: localizationFiles.map((entry) => ({
+        language: entry.language,
+        file: path.relative(paths.root, entry.path).replace(/\\/g, '/'),
+        archiveFile: path.relative(paths.root, entry.archivePath).replace(/\\/g, '/'),
+        archiveEntry: entry.archiveEntry
+      }))
     },
     visual: {
       entityId: visual.entityId,
@@ -3324,6 +3562,7 @@ module.exports = {
   destroyedVariantDefinition,
   stagePlayableVisualAssets,
   validatePlayableVehicle,
+  generateVehicleDamageInterface,
   generateShermanDamageInterface,
   generatePlayableVehicle
 };

@@ -77,6 +77,9 @@ $assetStudioTarget = Join-Path $appRoot "tools\assetstudio\bin"
 New-Item -ItemType Directory -Path $appRoot, $runtimeNode, $runtimeDotnet, $licenseRoot, $assetStudioTarget -Force | Out-Null
 
 Copy-Item -LiteralPath (Join-Path $projectRoot "src") -Destination $appRoot -Recurse -Force
+if (Test-Path -LiteralPath (Join-Path $projectRoot "assets")) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot "assets") -Destination $appRoot -Recurse -Force
+}
 Copy-Item -LiteralPath (Join-Path $projectRoot "docs") -Destination $appRoot -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot "package.json") -Destination $appRoot -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot "README.md") -Destination $appRoot -Force

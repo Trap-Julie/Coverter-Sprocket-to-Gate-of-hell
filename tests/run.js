@@ -117,6 +117,7 @@ const {
   decodePng,
   encodePng,
   encodeTga,
+  encodeUnitIconTga,
   encodeDdsBc3,
   applyPaintJob,
   blendWithPaintMask
@@ -177,6 +178,7 @@ const {
   stagePlayableUnitIcons,
   generatePlayableVehicle,
   validatePlayableVehicle,
+  generateVehicleDamageInterface,
   generateShermanDamageInterface,
   resolvePlayableGun,
   resolvePlayableGuns,
@@ -283,17 +285,54 @@ test('stages Sprocket faction profile PNGs as Gate of Hell unit icons', () => {
   assert.strictEqual(staged.found, true);
   assert.ok(staged.aliases.includes('s2g_icon_tank_native_playable'));
   assert.ok(staged.aliases.includes('icon_tank_alias'));
-  assert.strictEqual(staged.generated.length, staged.aliases.length * 4);
+  assert.strictEqual(staged.generated.filter((entry) => entry.kind === 'unit_icon').length, staged.aliases.length * 4);
+  assert.strictEqual(staged.generated.filter((entry) => entry.kind === 'unit_icon_small').length, staged.aliases.length * 4);
+  assert.strictEqual(staged.generated.filter((entry) => entry.kind === 'portrait_squad').length, staged.aliases.length * 4);
   const first = path.join(paths.unitIconDirectory, 's2g_icon_tank_native_playable_00.tga');
   assert.ok(fs.existsSync(first));
   const tga = fs.readFileSync(first);
   assert.strictEqual(tga.readUInt16LE(12), 144);
   assert.strictEqual(tga.readUInt16LE(14), 72);
   assert.strictEqual(tga[16], 32);
+  assert.strictEqual(tga[17], 0x08);
+  assert.strictEqual(tga.length, 18 + 144 * 72 * 4 + 26);
+  assert.strictEqual(tga.subarray(-18, -1).toString('ascii'), 'TRUEVISION-XFILE.');
+  assert.strictEqual(tga[tga.length - 1], 0);
+  for (let offset = 18 + 3; offset < 18 + 144 * 72 * 4; offset += 4) {
+    assert.strictEqual(tga[offset], 255);
+  }
+  const small = path.join(paths.unitIconSmallDirectory, 's2g_icon_tank_native_playable_00.tga');
+  assert.ok(fs.existsSync(small));
+  const smallTga = fs.readFileSync(small);
+  assert.strictEqual(smallTga.readUInt16LE(12), 112);
+  assert.strictEqual(smallTga.readUInt16LE(14), 48);
+  assert.strictEqual(smallTga[16], 32);
+  assert.strictEqual(smallTga[17], 0x08);
+  assert.strictEqual(smallTga.length, 18 + 112 * 48 * 4 + 26);
+  const portrait = path.join(paths.squadPortraitDirectory, 's2g_icon_tank_native_playable_00.png');
+  assert.ok(fs.existsSync(portrait));
+  const portraitPng = decodePng(fs.readFileSync(portrait));
+  assert.strictEqual(portraitPng.width, 112);
+  assert.strictEqual(portraitPng.height, 140);
+  assert.ok(!fs.existsSync(path.join(paths.squadPortraitDirectory, 's2g_icon_tank_native_playable_00.tga')));
   const iconPak = new PakArchive(path.join(temp, 'mod', 'resource', 'interface', 'scene.pak'));
   try {
     assert.ok(iconPak.has('scene/unit_icon/s2g_icon_tank_native_playable_00.tga'));
     assert.ok(iconPak.has('scene/unit_icon/icon_tank_alias_03.tga'));
+    assert.ok(iconPak.has('scene/unit_icon_small/s2g_icon_tank_native_playable_00.tga'));
+    assert.ok(iconPak.has('scene/unit_icon_small/icon_tank_alias_03.tga'));
+    assert.ok(iconPak.has('scene/portrait_squad/s2g_icon_tank_native_playable_00.png'));
+    assert.ok(iconPak.has('scene/portrait_squad/icon_tank_alias_03.png'));
+    assert.ok(!iconPak.has('scene/portrait_squad/s2g_icon_tank_native_playable_00.tga'));
+    const packedIcon = iconPak.read('scene/unit_icon/s2g_icon_tank_native_playable_00.tga');
+    assert.strictEqual(packedIcon[17], 0x08);
+    assert.strictEqual(packedIcon.subarray(-18, -1).toString('ascii'), 'TRUEVISION-XFILE.');
+    const packedSmall = iconPak.read('scene/unit_icon_small/s2g_icon_tank_native_playable_00.tga');
+    assert.strictEqual(packedSmall.readUInt16LE(12), 112);
+    assert.strictEqual(packedSmall.readUInt16LE(14), 48);
+    const packedPortrait = decodePng(iconPak.read('scene/portrait_squad/s2g_icon_tank_native_playable_00.png'));
+    assert.strictEqual(packedPortrait.width, 112);
+    assert.strictEqual(packedPortrait.height, 140);
   } finally {
     iconPak.close();
   }
@@ -304,6 +343,8 @@ test('maps requested GoH vehicle types and custom -vehicle folders safely', () =
   assert.strictEqual(normalizeVehicleType('tank_medium'), 'medium_tank');
   assert.strictEqual(normalizeVehicleType('SPG'), 'assault_gun');
   assert.strictEqual(classificationProfile('spg').directory, 'tank_destroyer');
+  assert.strictEqual(classificationProfile('spg').target, 'tank_medium');
+  assert.strictEqual(classificationProfile('tank_destroyer').target, 'tank_medium');
   assert.deepStrictEqual(vehicleFolderSegments('France/Prototype Tanks', classificationProfile('medium_tank')), [
     'france',
     'prototype_tanks'
@@ -616,6 +657,24 @@ test('converts PNG textures to runtime GoH TGA and DDS textures', () => {
   assert.strictEqual(tga.readUInt16LE(12), 1);
   assert.strictEqual(tga.readUInt16LE(14), 1);
   assert.strictEqual(tga[16], 32);
+  assert.strictEqual(tga[17], 0x28);
+  const unitIconTga = encodeUnitIconTga({
+    width: 1,
+    height: 2,
+    rgba: Buffer.from([
+      10, 20, 30, 40,
+      50, 60, 70, 80
+    ])
+  });
+  assert.strictEqual(unitIconTga.readUInt16LE(12), 1);
+  assert.strictEqual(unitIconTga.readUInt16LE(14), 2);
+  assert.strictEqual(unitIconTga[16], 32);
+  assert.strictEqual(unitIconTga[17], 0x08);
+  assert.deepStrictEqual([...unitIconTga.subarray(18, 26)], [
+    22, 19, 16, 255,
+    5, 3, 2, 255
+  ]);
+  assert.strictEqual(unitIconTga.subarray(-18, -1).toString('ascii'), 'TRUEVISION-XFILE.');
   const roundTrip = decodePng(encodePng(image));
   assert.deepStrictEqual(roundTrip, image);
   const dds = encodeDdsBc3({
@@ -689,6 +748,10 @@ test('exports only runtime texture files for vehicle paint and part materials', 
   assert.ok(vehicle.material.includes('{bump "textures/runtime/s2g_vehicle_normal_bc3"}'));
   assert.strictEqual(vehicle.runtimeUvMode, 'native_vehicle_uv_bc3_normal');
   assert.strictEqual(vehicle.atlas, null);
+  assert.strictEqual(path.basename(vehicle.textureMetadata.destroyedMasks.x.source), 'mask_x_diffuse.png');
+  assert.strictEqual(path.basename(vehicle.textureMetadata.destroyedMasks.xx.source), 'mask_xx_diffuse.png');
+  assert.strictEqual(vehicle.textureMetadata.destroyedMasks.x.channel, 'alpha');
+  assert.strictEqual(vehicle.textureMetadata.destroyedMasks.xx.channel, 'alpha');
   assert.ok(vehicle.references.every((entry) => !entry.includes('s2g_vehicle_atlas')));
   assert.strictEqual(vehicle.destroyedTextureVariants.x.materialName, 's2g_vehicle_x.mtl');
   assert.ok(vehicle.destroyedTextureVariants.xx.material.includes('s2g_vehicle_xx_diffuse'));
@@ -1465,32 +1528,47 @@ test('reads a stored ZIP/PAK entry without extraction', () => {
   }
 });
 
-test('copies a vanilla Sherman damage panel for every runtime entity alias', () => {
+test('builds vehicle damage-panel assets for every runtime entity alias', () => {
   const goh = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-goh-ui-'));
   const mod = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-mod-ui-'));
   const archivePath = path.join(goh, 'resource', 'interface', 'scene.pak');
   fs.mkdirSync(path.dirname(archivePath), { recursive: true });
   writeStoredZip(
     archivePath,
-    'scene/vehicle_view/m4a2_75_early_rus/body.tga',
+    'scene/vehicle_view/m4a1_75_early/body.tga',
     'fixture-sherman-icon'
   );
-  const result = generateShermanDamageInterface(
+  const vehicleDirectory = path.join(goh, 'Factions', 'Avilone', 'Blueprints', 'Vehicles');
+  const profileDirectory = path.join(vehicleDirectory, 'Profiles');
+  fs.mkdirSync(profileDirectory, { recursive: true });
+  const sourcePath = path.join(vehicleDirectory, 'Fixture Playable.blueprint');
+  fs.writeFileSync(sourcePath, '{}', 'utf8');
+  fs.writeFileSync(path.join(profileDirectory, 'Fixture Playable.png'), encodePng({
+    width: 2,
+    height: 1,
+    rgba: Buffer.from([
+      250, 40, 20, 255,
+      20, 60, 250, 255
+    ])
+  }));
+  const ir = { identity: { name: 'Fixture Playable' }, source: { path: sourcePath } };
+  const result = generateVehicleDamageInterface(
     mod,
     'fixture_playable',
     goh,
     ['fixture_visual', 'fixture_playable_xx'],
-    ['tank_destroyer']
+    { ir }
   );
-  assert.strictEqual(result.sourceEntity, 'm4a2_75_early_rus');
+  assert.strictEqual(result.sourceEntity, 'm4a1_75_early');
   assert.strictEqual(result.targetEntity, 'fixture_playable');
   assert.deepStrictEqual(result.targetEntities, ['fixture_playable', 'fixture_visual', 'fixture_playable_xx']);
+  assert.strictEqual(result.customBody, null);
   assert.ok(result.damageReport.file.endsWith('resource/set/damage_report.set'));
-  assert.ok(result.damageReport.targets.includes('tank_destroyer'));
-  assert.ok(result.damageReport.targets.includes('fixture_playable'));
+  assert.deepStrictEqual(result.damageReport.targets, ['tank']);
   const damageReportSource = fs.readFileSync(path.join(mod, ...result.damageReport.file.split('/')), 'utf8');
-  assert.ok(damageReportSource.includes('{target "tank_destroyer"}'));
-  assert.ok(damageReportSource.includes('{target "fixture_playable"}'));
+  assert.ok(!damageReportSource.includes('{target "tank_destroyer"}'));
+  assert.ok(!damageReportSource.includes('{target "fixture_playable"}'));
+  assert.ok(damageReportSource.includes('{target "tank"}'));
   assert.ok(damageReportSource.includes('{component "trackleft" "trackright"'));
   parseSdl(damageReportSource);
   assert.strictEqual(result.files.length, 3);
@@ -1507,6 +1585,33 @@ test('copies a vanilla Sherman damage panel for every runtime entity alias', () 
   } finally {
     packed.close();
   }
+  const customMod = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-mod-ui-custom-'));
+  const custom = generateVehicleDamageInterface(
+    customMod,
+    'fixture_playable_custom',
+    goh,
+    [],
+    { ir, useSprocketProfileBody: true }
+  );
+  assert.ok(custom.customBody);
+  assert.strictEqual(custom.customBody.image.width, 164);
+  assert.strictEqual(custom.customBody.image.height, 312);
+  const customPacked = new PakArchive(path.join(customMod, ...custom.archiveFile.split('/')));
+  try {
+    const body = customPacked.read('scene/vehicle_view/fixture_playable_custom/body.tga');
+    assert.notStrictEqual(body.toString('utf8'), 'fixture-sherman-icon');
+    assert.strictEqual(body.readUInt16LE(12), 164);
+    assert.strictEqual(body.readUInt16LE(14), 312);
+  } finally {
+    customPacked.close();
+  }
+  const fallback = generateShermanDamageInterface(
+    fs.mkdtempSync(path.join(os.tmpdir(), 's2g-mod-ui-fallback-')),
+    'fixture_playable_no_profile',
+    goh
+  );
+  assert.strictEqual(fallback.sourceEntity, 'm4a1_75_early');
+  assert.strictEqual(fallback.customBody, null);
 });
 
 test('derives native fire and smoke anchors from generated tank geometry', () => {
@@ -3760,8 +3865,26 @@ test('generates a statically valid native playable bridge', () => {
   }
   const localization = fs.readFileSync(validated.paths.localizationPath, 'utf8');
   assert.ok(validated.paths.localizationPath.includes(path.join('interface', 'text', 'desc')));
+  assert.strictEqual(path.basename(validated.paths.localizationPath), `desc_vehicles_${validated.manifest.entityId}.pot`);
   assert.ok(localization.includes(`msgctxt "desc/entity/${validated.manifest.entityId}"`));
   assert.ok(localization.includes(`msgctxt "info/special/${validated.manifest.entityId}"`));
+  assert.ok(localization.includes('msgid "Fixture Medium (Sprocket native playable)"'));
+  assert.ok(localization.includes('msgid "<c(c3baae)>Medium Tank</c>"'));
+  assert.ok(localization.includes('msgstr ""'));
+  assert.deepStrictEqual(validated.manifest.localization.files, [{
+    language: 'default',
+    file: `localizations/default/interface/text/desc/desc_vehicles_${validated.manifest.entityId}.pot`,
+    archiveFile: 'localizations/default.pak',
+    archiveEntry: `default/interface/text/desc/desc_vehicles_${validated.manifest.entityId}.pot`
+  }]);
+  const localizationPak = new PakArchive(path.join(modRoot, 'localizations', 'default.pak'));
+  try {
+    const entry = `default/interface/text/desc/desc_vehicles_${validated.manifest.entityId}.pot`;
+    assert.ok(localizationPak.has(entry));
+    assert.ok(localizationPak.readText(entry).includes(`desc/entity/${validated.manifest.entityId}`));
+  } finally {
+    localizationPak.close();
+  }
   for (const variant of validated.manifest.destroyedVariants) {
     assert.ok(localization.includes(`msgctxt "desc/entity/${variant.entityId}"`));
     assert.ok(localization.includes(`msgctxt "info/special/${variant.entityId}"`));

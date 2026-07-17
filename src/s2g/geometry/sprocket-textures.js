@@ -146,7 +146,69 @@ function blitScaled(source, target, rect, paddingPixels = 0) {
   }
 }
 
-function damagedTextureVariant(source, severity = 0.45) {
+function defaultDamageMaskPath(suffix) {
+  return path.resolve(__dirname, '..', '..', '..', 'assets', 'damage_masks', `mask_${suffix}_diffuse.png`);
+}
+
+function resolveDamageMask(suffix, options = {}) {
+  const configured = options.damageMasks && options.damageMasks[suffix] ||
+    options[`damageMask${suffix.toUpperCase()}`] ||
+    (options.damageMaskDirectory ? path.join(options.damageMaskDirectory, `mask_${suffix}_diffuse.png`) : null);
+  const candidates = [
+    configured,
+    defaultDamageMaskPath(suffix)
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (!fs.existsSync(resolved)) continue;
+    return {
+      suffix,
+      source: resolved,
+      image: decodePng(fs.readFileSync(resolved))
+    };
+  }
+  return null;
+}
+
+function sampleMask(mask, x, y, width, height) {
+  const maskX = Math.min(mask.width - 1, Math.max(0, Math.floor(x * mask.width / width)));
+  const maskY = Math.min(mask.height - 1, Math.max(0, Math.floor(y * mask.height / height)));
+  const offset = (maskY * mask.width + maskX) * 4;
+  return [
+    mask.rgba[offset],
+    mask.rgba[offset + 1],
+    mask.rgba[offset + 2],
+    mask.rgba[offset + 3]
+  ];
+}
+
+function maskedDamagedTextureVariant(source, mask, severity = 0.45) {
+  const rgba = Buffer.from(source.rgba);
+  const strength = Math.max(0, Math.min(1, Number(severity)));
+  for (let y = 0; y < source.height; y += 1) {
+    for (let x = 0; x < source.width; x += 1) {
+      const offset = (y * source.width + x) * 4;
+      const [maskR, maskG, maskB, maskA] = sampleMask(mask, x, y, source.width, source.height);
+      const alpha = (maskA / 255) * (0.55 + strength * 0.45);
+      if (alpha <= 0) continue;
+      const sourceGray = rgba[offset] * 0.28 + rgba[offset + 1] * 0.45 + rgba[offset + 2] * 0.27;
+      const maskGray = maskR * 0.28 + maskG * 0.45 + maskB * 0.27;
+      const burn = Math.max(maskGray, sourceGray * (0.08 + strength * 0.12));
+      for (let colour = 0; colour < 3; colour += 1) {
+        const maskColour = [maskR, maskG, maskB][colour];
+        const soot = burn * 0.55 + maskColour * 0.45;
+        rgba[offset + colour] = Math.max(0, Math.min(255, Math.round(
+          rgba[offset + colour] * (1 - alpha) + soot * alpha
+        )));
+      }
+      rgba[offset + 3] = source.rgba[offset + 3];
+    }
+  }
+  return { width: source.width, height: source.height, rgba };
+}
+
+function damagedTextureVariant(source, severity = 0.45, mask = null) {
+  if (mask) return maskedDamagedTextureVariant(source, mask, severity);
   const rgba = Buffer.from(source.rgba);
   const amount = Math.max(0, Math.min(1, Number(severity)));
   for (let y = 0; y < source.height; y += 1) {
@@ -297,11 +359,13 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const xxRuntimeName = 's2g_vehicle_xx_diffuse.tga';
   const xSpecularName = 's2g_vehicle_x_specular.tga';
   const xxSpecularName = 's2g_vehicle_xx_specular.tga';
+  const xDamageMask = resolveDamageMask('x', options);
+  const xxDamageMask = resolveDamageMask('xx', options);
   fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
   fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularPaint));
   fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalPaint));
-  fs.writeFileSync(path.join(runtimeDirectory, xRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.45)));
-  fs.writeFileSync(path.join(runtimeDirectory, xxRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.72)));
+  fs.writeFileSync(path.join(runtimeDirectory, xRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.45, xDamageMask && xDamageMask.image)));
+  fs.writeFileSync(path.join(runtimeDirectory, xxRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.72, xxDamageMask && xxDamageMask.image)));
   fs.writeFileSync(path.join(runtimeDirectory, xSpecularName), encodeTga(damagedTextureVariant(specularPaint, 0.65)));
   fs.writeFileSync(path.join(runtimeDirectory, xxSpecularName), encodeTga(damagedTextureVariant(specularPaint, 0.9)));
   const textureMetadata = {
@@ -329,6 +393,21 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
           : 'disabled because automatic vehicle atlas is disabled; atlas export is manual/opt-in'
     },
     runtimeUvMode: 'native Sprocket UVs using one normal BC3 vehicle texture, no automatic atlas'
+  };
+  textureMetadata.destroyedMasks = {
+    x: xDamageMask ? {
+      source: xDamageMask.source,
+      width: xDamageMask.image.width,
+      height: xDamageMask.image.height,
+      channel: 'alpha'
+    } : null,
+    xx: xxDamageMask ? {
+      source: xxDamageMask.source,
+      width: xxDamageMask.image.width,
+      height: xxDamageMask.image.height,
+      channel: 'alpha'
+    } : null,
+    fallback: 'procedural soot when a mask is missing'
   };
   references.push(
     `textures/runtime/${runtimeName}`,

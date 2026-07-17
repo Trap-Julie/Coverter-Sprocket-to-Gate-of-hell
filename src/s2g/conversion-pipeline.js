@@ -125,9 +125,31 @@ function clearManagedGeneratedOutput(modRoot) {
     path.join(root, 'resource', 'interface', 's2g_vehicle_view.pak'),
     path.join(root, 'resource', 'set', 'damage_report.set'),
     path.join(root, 'resource', 'set', 'interaction_entity', 's2g'),
-    path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 's2g_playable.pot')
+    path.join(root, 'localizations', 'default.pak'),
+    path.join(root, 'localizations', 'fr.pak'),
+    path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 's2g_playable.po'),
+    path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 's2g_playable.pot'),
+    path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 'desc_vehicles_s2g.po'),
+    path.join(root, 'localizations', 'default', 'interface', 'text', 'desc', 'desc_vehicles_s2g.pot'),
+    path.join(root, 'localizations', 'default', 'interface', 'text', 's2g_playable.pot')
   ]) {
     if (removeIfExists(target)) removed.push(path.relative(root, target).replace(/\\/g, '/'));
+  }
+  const localizationRoot = path.join(root, 'localizations');
+  if (fs.existsSync(localizationRoot)) {
+    for (const language of fs.readdirSync(localizationRoot, { withFileTypes: true })) {
+      if (!language.isDirectory()) continue;
+      for (const target of [
+        path.join(localizationRoot, language.name, 'interface', 'text', 'desc', 's2g_playable.po'),
+        path.join(localizationRoot, language.name, 'interface', 'text', 'desc', 's2g_playable.pot'),
+        path.join(localizationRoot, language.name, 'interface', 'text', 'desc', 'desc_vehicles_s2g.po'),
+        path.join(localizationRoot, language.name, 'interface', 'text', 'desc', 'desc_vehicles_s2g.pot'),
+        path.join(localizationRoot, language.name, 'interface', 'text', 's2g_playable.po'),
+        path.join(localizationRoot, language.name, 'interface', 'text', 's2g_playable.pot')
+      ]) {
+        if (removeIfExists(target)) removed.push(path.relative(root, target).replace(/\\/g, '/'));
+      }
+    }
   }
   return removed;
 }

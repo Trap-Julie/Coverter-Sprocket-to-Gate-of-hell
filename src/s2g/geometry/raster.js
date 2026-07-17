@@ -125,6 +125,31 @@ function encodeTga(image) {
   return Buffer.concat([header, pixels]);
 }
 
+function encodeUnitIconTga(image) {
+  const header = Buffer.alloc(18);
+  header[2] = 2;
+  header.writeUInt16LE(image.width, 12);
+  header.writeUInt16LE(image.height, 14);
+  header[16] = 32;
+  header[17] = 0x08;
+  const pixels = Buffer.alloc(image.rgba.length);
+  let target = 0;
+  for (let y = image.height - 1; y >= 0; y -= 1) {
+    for (let x = 0; x < image.width; x += 1) {
+      const source = (y * image.width + x) * 4;
+      const alpha = image.rgba[source + 3] / 255;
+      pixels[target] = Math.round(image.rgba[source + 2] * alpha);
+      pixels[target + 1] = Math.round(image.rgba[source + 1] * alpha);
+      pixels[target + 2] = Math.round(image.rgba[source] * alpha);
+      pixels[target + 3] = 255;
+      target += 4;
+    }
+  }
+  const footer = Buffer.alloc(26);
+  Buffer.from('TRUEVISION-XFILE.\0', 'ascii').copy(footer, 8);
+  return Buffer.concat([header, pixels, footer]);
+}
+
 function encodePng(image) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(image.width, 0);
@@ -368,6 +393,7 @@ module.exports = {
   decodePng,
   encodePng,
   encodeTga,
+  encodeUnitIconTga,
   applyPaintJob,
   solidImage,
   specularFromArm,
