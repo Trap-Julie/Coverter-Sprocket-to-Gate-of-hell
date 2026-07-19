@@ -104,6 +104,8 @@ const {
   groupRoadwheelsForSuspension,
   runningGearLayout,
   validateRunningGearLayout,
+  validateRunningGearBoundary,
+  runningGearBoundaryErrorMessage,
   trackMeshesFromObj,
   trackSkinGroups,
   trackSkinInfluence,
@@ -2418,6 +2420,122 @@ test('uses compact grouped wheel-array spacing for torsion-bar roadwheels', () =
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.6875, -0.1675, 0.3525, 0.8725]);
 });
 
+test('uses authored compact pattern for torsion-bar uniform grouped roadwheels', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'torsion_bar',
+    diameterM: 0.55,
+    transform: { positionM: [0, 0.104, -1.098] },
+    array: {
+      spacingMode: 0,
+      count: 4,
+      syncLengthEnabled: false,
+      perGroup: 2,
+      interleaveOverlapFraction: 0.5,
+      groupingOffset: 0,
+      spacingM: 0.183,
+      groupSpacingM: 0.25,
+      lengthM: 3.94,
+      xOriginM: -1.97,
+      xOffsetM: 0.872,
+      yOffsetM: 0.104,
+      zOffsetM: 0,
+      angleDeg: 0
+    }
+  }, 3.94);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.0065, -0.3905, 0.2255, 0.8415]);
+});
+
+test('keeps 38M Toldi I torsion-bar roadwheel extents inside sprocket-idler limits', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3.94, rollersEnabled: true }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.7095, 0, 0] } },
+          { transform: { positionM: [0.7095, 0, 0] } }
+        ],
+        sprockets: [{
+          kind: 'sprocket',
+          suspensionKind: 'generic',
+          transform: { positionM: [-0.1, 0.479000032, 2.114] },
+          diameterM: 0.6,
+          widthM: 0.205,
+          wheelOffsetM: -0.003,
+          perAxle: 1
+        }],
+        idlers: [{
+          kind: 'idler',
+          suspensionKind: 'generic',
+          transform: { positionM: [-0.1, 0.138000011, -1.42600012] },
+          diameterM: 0.55,
+          widthM: 0.14,
+          wheelOffsetM: 0.04,
+          perAxle: 1
+        }],
+        rollers: [{
+          kind: 'roller',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.411, -0.523] },
+          diameterM: 0.2,
+          widthM: 0.14,
+          wheelOffsetM: 0.02,
+          perAxle: 1,
+          array: {
+            spacingMode: 0,
+            count: 2,
+            syncLengthEnabled: false,
+            perGroup: 1,
+            spacingM: 1.289,
+            groupSpacingM: 0.05,
+            lengthM: 3.94,
+            xOriginM: -1.97,
+            xOffsetM: 1.447,
+            yOffsetM: 0.411,
+            zOffsetM: 0,
+            angleDeg: 5
+          }
+        }],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'torsion_bar',
+          transform: { positionM: [0, 0.104, -1.098] },
+          diameterM: 0.55,
+          widthM: 0.14,
+          wheelOffsetM: 0.03,
+          perAxle: 1,
+          mountScale: 0.6,
+          array: {
+            spacingMode: 0,
+            count: 4,
+            syncLengthEnabled: false,
+            perGroup: 2,
+            interleaveOverlapFraction: 0.5,
+            groupingOffset: 0,
+            spacingM: 0.183,
+            groupSpacingM: 0.25,
+            lengthM: 3.94,
+            xOriginM: -1.97,
+            xOffsetM: 0.872,
+            yOffsetM: 0.104,
+            zOffsetM: 0,
+            angleDeg: 0
+          }
+        }]
+      }
+    }
+  });
+  const left = wheels.filter((wheel) => wheel.side === 'left');
+  const validation = validateRunningGearBoundary(left);
+  assert.strictEqual(validation.ok, true);
+  assert.deepStrictEqual(
+    left
+      .filter((wheel) => wheel.kind === 'roadwheel')
+      .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))),
+    [-1.098, -0.915, -0.482, -0.299, 0.134, 0.317, 0.75, 0.933]
+  );
+});
+
 test('places compact HVSS wheel-array groups inside the authored track span', () => {
   const positions = expandedArrayPositions({
     kind: 'roadwheel',
@@ -3587,6 +3705,89 @@ test('records running-gear layout diagnostics from generated wheel instances', (
   assert.strictEqual(layout.sides.left.wheelArrays[0].suspensionKind, 'torsion_bar');
   assert.strictEqual(validation.ok, true);
   assert.deepStrictEqual(validation.errors, []);
+});
+
+test('validates roadwheel full extents against sprocket-idler longitudinal limits', () => {
+  const instances = [
+    { kind: 'sprocket', side: 'left', index: 0, sourcePosition: [0, 0.5, 0], diameterM: 1 },
+    { kind: 'idler', side: 'left', index: 1, sourcePosition: [0, 0.5, 4], diameterM: 1 },
+    {
+      kind: 'roadwheel',
+      side: 'left',
+      index: 0,
+      groupIndex: 0,
+      axleIndex: 0,
+      wheelIndex: 0,
+      suspensionKind: 'torsion_bar',
+      sourcePosition: [0, 0.1, 4.4],
+      diameterM: 0.4,
+      array: {
+        count: 1,
+        spacingMode: 0,
+        spacingM: 0,
+        perGroup: 1,
+        sourcePerGroup: 1,
+        groupSpacingM: 0,
+        xOriginM: 0,
+        xOffsetM: 0,
+        yOffsetM: 0,
+        zOffsetM: 0,
+        angleDeg: 0
+      }
+    }
+  ];
+  const validation = validateRunningGearBoundary(instances);
+  assert.strictEqual(validation.ok, false);
+  assert.strictEqual(validation.sides.left.runningGearMinX, -0.5);
+  assert.strictEqual(validation.sides.left.runningGearMaxX, 4.5);
+  assert.strictEqual(validation.sides.left.elements[0].centerX, 4.4);
+  assert.strictEqual(validation.sides.left.elements[0].maxX, 4.6000000000000005);
+  assert.ok(validation.sides.left.elements[0].exceedsRearLimitM > 0.09);
+  assert.strictEqual(instances[2].sourcePosition[2], 4.4);
+});
+
+test('validates complete suspension-unit extents without clamping generated wheels', () => {
+  const instances = [
+    { kind: 'sprocket', side: 'left', index: 0, sourcePosition: [0, 0.5, 0], diameterM: 1 },
+    { kind: 'idler', side: 'left', index: 1, sourcePosition: [0, 0.5, 4], diameterM: 1 },
+    {
+      kind: 'roadwheel',
+      side: 'left',
+      index: 0,
+      groupIndex: 0,
+      axleIndex: 0,
+      wheelIndex: 0,
+      suspensionKind: 'hvss',
+      sourcePosition: [0, 0.1, 4.2],
+      diameterM: 0.4,
+      perAxle: 1,
+      array: { count: 1, spacingMode: 0, spacingM: 0, perGroup: 2, sourcePerGroup: 2 }
+    },
+    {
+      kind: 'roadwheel',
+      side: 'left',
+      index: 1,
+      groupIndex: 0,
+      axleIndex: 1,
+      wheelIndex: 0,
+      suspensionKind: 'hvss',
+      sourcePosition: [0, 0.1, 4.45],
+      diameterM: 0.4,
+      perAxle: 1,
+      array: { count: 1, spacingMode: 0, spacingM: 0, perGroup: 2, sourcePerGroup: 2 }
+    }
+  ];
+  const groups = groupRoadwheelsForSuspension(instances);
+  const validation = validateRunningGearBoundary(instances, groups);
+  assert.strictEqual(validation.ok, false);
+  assert.strictEqual(validation.sides.left.suspensionUnits.length, 1);
+  assert.strictEqual(validation.sides.left.suspensionUnits[0].elementType, 'HVSS_SUSPENSION_UNIT');
+  assert.ok(validation.sides.left.suspensionUnits[0].exceedsRearLimitM > 0.14);
+  const message = runningGearBoundaryErrorMessage(validation);
+  assert.ok(message.includes('Invalid Sprocket running-gear geometry'));
+  assert.ok(message.includes('ROAD_WHEEL_1'));
+  assert.ok(message.includes('HVSS_SUSPENSION_UNIT_0'));
+  assert.strictEqual(instances[3].sourcePosition[2], 4.45);
 });
 
 test('writes generated cannon faces with GEM clockwise exterior winding', () => {

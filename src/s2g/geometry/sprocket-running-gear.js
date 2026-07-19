@@ -703,6 +703,201 @@ function validateRunningGearLayout(layout, tracks = null) {
   };
 }
 
+function boundarySourceArray(wheel) {
+  if (!wheel || !wheel.array) return null;
+  return {
+    suspensionKind: wheel.suspensionKind || 'generic',
+    objectVuid: wheel.objectVuid,
+    groupIndex: Number.isFinite(Number(wheel.groupIndex)) ? Number(wheel.groupIndex) : null,
+    axleIndex: Number.isFinite(Number(wheel.axleIndex)) ? Number(wheel.axleIndex) : null,
+    wheelIndex: Number.isFinite(Number(wheel.wheelIndex)) ? Number(wheel.wheelIndex) : null,
+    count: Number(wheel.array.count),
+    spacingMode: Number(wheel.array.spacingMode),
+    spacingM: Number(wheel.array.spacingM),
+    perGroup: Number(wheel.array.perGroup),
+    sourcePerGroup: Number(wheel.array.sourcePerGroup),
+    groupSpacingM: Number(wheel.array.groupSpacingM),
+    groupingOffset: Number(wheel.array.groupingOffset),
+    interleaveOverlapFraction: Number(wheel.array.interleaveOverlapFraction),
+    lengthM: Number(wheel.array.lengthM),
+    xOriginM: Number(wheel.array.xOriginM),
+    xOffsetM: Number(wheel.array.xOffsetM),
+    yOffsetM: Number(wheel.array.yOffsetM),
+    zOffsetM: Number(wheel.array.zOffsetM),
+    angleDeg: Number(wheel.array.angleDeg),
+    sourcePlacement: wheel.array.sourcePlacement || null
+  };
+}
+
+function boundaryElementFromWheel(wheel, limits, toleranceM = 1e-6) {
+  const centerX = Number(wheel && wheel.sourcePosition && wheel.sourcePosition[2]);
+  const radius = Number(wheel && wheel.diameterM) / 2;
+  const minX = centerX - radius;
+  const maxX = centerX + radius;
+  const frontExcessM = Number.isFinite(Number(limits && limits.minX)) ? Math.max(0, Number(limits.minX) - minX) : 0;
+  const rearExcessM = Number.isFinite(Number(limits && limits.maxX)) ? Math.max(0, maxX - Number(limits.maxX)) : 0;
+  const ok = frontExcessM <= toleranceM && rearExcessM <= toleranceM;
+  return {
+    elementType: wheel.kind === 'roadwheel' ? 'ROAD_WHEEL'
+      : wheel.kind === 'roller' ? 'RETURN_ROLLER'
+      : wheel.kind === 'sprocket' ? 'DRIVE_SPROCKET'
+      : wheel.kind === 'idler' ? 'IDLER'
+      : String(wheel.kind || 'WHEEL').toUpperCase(),
+    kind: wheel.kind,
+    side: wheel.side,
+    index: wheel.index,
+    groupIndex: Number.isFinite(Number(wheel.groupIndex)) ? Number(wheel.groupIndex) : null,
+    axleIndex: Number.isFinite(Number(wheel.axleIndex)) ? Number(wheel.axleIndex) : null,
+    wheelIndex: Number.isFinite(Number(wheel.wheelIndex)) ? Number(wheel.wheelIndex) : null,
+    suspensionKind: wheel.suspensionKind || 'generic',
+    centerX,
+    radius,
+    minX,
+    maxX,
+    status: ok ? 'OK' : 'ERROR',
+    exceedsFrontLimitM: frontExcessM,
+    exceedsRearLimitM: rearExcessM,
+    sourceArray: boundarySourceArray(wheel)
+  };
+}
+
+function boundaryElementFromSuspensionGroup(group, side, index, limits, toleranceM = 1e-6) {
+  const wheels = (group || []).map((wheel) => boundaryElementFromWheel(wheel, limits, toleranceM));
+  const minX = Math.min(...wheels.map((wheel) => wheel.minX));
+  const maxX = Math.max(...wheels.map((wheel) => wheel.maxX));
+  const centerX = (minX + maxX) / 2;
+  const radius = (maxX - minX) / 2;
+  const frontExcessM = Number.isFinite(Number(limits && limits.minX)) ? Math.max(0, Number(limits.minX) - minX) : 0;
+  const rearExcessM = Number.isFinite(Number(limits && limits.maxX)) ? Math.max(0, maxX - Number(limits.maxX)) : 0;
+  const ok = frontExcessM <= toleranceM && rearExcessM <= toleranceM;
+  const suspensionKind = group && group[0] && group[0].suspensionKind || 'generic';
+  return {
+    elementType: `${String(suspensionKind || 'suspension').toUpperCase()}_SUSPENSION_UNIT`,
+    kind: 'suspension_unit',
+    side,
+    index,
+    groupIndex: index,
+    suspensionKind,
+    centerX,
+    radius,
+    minX,
+    maxX,
+    status: ok ? 'OK' : 'ERROR',
+    exceedsFrontLimitM: frontExcessM,
+    exceedsRearLimitM: rearExcessM,
+    wheelIndices: wheels.map((wheel) => wheel.index),
+    sourceArrays: [...new Map(wheels
+      .filter((wheel) => wheel.sourceArray)
+      .map((wheel) => [JSON.stringify(wheel.sourceArray), wheel.sourceArray])
+    ).values()]
+  };
+}
+
+function runningGearBoundaryLimits(sideWheels) {
+  const endpoints = (sideWheels || []).filter((wheel) => wheel.kind === 'sprocket' || wheel.kind === 'idler');
+  if (endpoints.length < 2) return null;
+  const endpointElements = endpoints.map((wheel) => {
+    const centerX = Number(wheel.sourcePosition && wheel.sourcePosition[2]);
+    const radius = Number(wheel.diameterM) / 2;
+    return {
+      elementType: wheel.kind === 'sprocket' ? 'DRIVE_SPROCKET' : 'IDLER',
+      kind: wheel.kind,
+      index: wheel.index,
+      centerX,
+      radius,
+      minX: centerX - radius,
+      maxX: centerX + radius,
+      status: 'LIMIT'
+    };
+  });
+  return {
+    minX: Math.min(...endpointElements.map((element) => element.minX)),
+    maxX: Math.max(...endpointElements.map((element) => element.maxX)),
+    endpoints: endpointElements
+  };
+}
+
+function validateRunningGearBoundary(instances, suspensionGroups = null, toleranceM = 1e-6) {
+  const result = {
+    source: 'sprocket/idler full wheel extents',
+    rule: 'road wheels, return rollers and suspension units must stay inside drive-sprocket/idler longitudinal extents; coordinates are Sprocket-native metres before GoH conversion',
+    toleranceM,
+    ok: true,
+    sides: {},
+    errors: [],
+    warnings: []
+  };
+  const groups = suspensionGroups || groupRoadwheelsForSuspension(instances || []);
+  for (const side of ['left', 'right']) {
+    const sideWheels = (instances || []).filter((wheel) => wheel.side === side);
+    const limits = runningGearBoundaryLimits(sideWheels);
+    if (!limits) {
+      result.sides[side] = {
+        ok: true,
+        status: 'SKIPPED',
+        reason: 'missing sprocket or idler endpoint',
+        runningGearMinX: null,
+        runningGearMaxX: null,
+        endpoints: [],
+        elements: [],
+        suspensionUnits: []
+      };
+      result.warnings.push(`${side}: missing sprocket/idler endpoints for boundary validation`);
+      continue;
+    }
+    const elements = sideWheels
+      .filter((wheel) => wheel.kind === 'roadwheel' || wheel.kind === 'roller')
+      .map((wheel) => boundaryElementFromWheel(wheel, limits, toleranceM));
+    const suspensionUnits = (groups[side] || [])
+      .filter((group) => Array.isArray(group) && group.length)
+      .map((group, index) => boundaryElementFromSuspensionGroup(group, side, index, limits, toleranceM));
+    const sideErrors = [...elements, ...suspensionUnits]
+      .filter((element) => element.status === 'ERROR')
+      .map((element) => ({
+        side,
+        elementType: element.elementType,
+        index: element.index,
+        centerX: element.centerX,
+        radius: element.radius,
+        minX: element.minX,
+        maxX: element.maxX,
+        runningGearMinX: limits.minX,
+        runningGearMaxX: limits.maxX,
+        exceedsFrontLimitM: element.exceedsFrontLimitM,
+        exceedsRearLimitM: element.exceedsRearLimitM,
+        suspensionKind: element.suspensionKind,
+        sourceArray: element.sourceArray || null,
+        sourceArrays: element.sourceArrays || null
+      }));
+    result.sides[side] = {
+      ok: sideErrors.length === 0,
+      status: sideErrors.length === 0 ? 'OK' : 'ERROR',
+      runningGearMinX: limits.minX,
+      runningGearMaxX: limits.maxX,
+      endpoints: limits.endpoints,
+      elements,
+      suspensionUnits
+    };
+    result.errors.push(...sideErrors);
+  }
+  result.ok = result.errors.length === 0;
+  return result;
+}
+
+function runningGearBoundaryErrorMessage(validation) {
+  const errors = validation && validation.errors || [];
+  const lines = errors.slice(0, 8).map((error) => {
+    const excess = Math.max(Number(error.exceedsFrontLimitM) || 0, Number(error.exceedsRearLimitM) || 0);
+    return `${error.side} ${error.elementType}_${error.index}: centerX=${error.centerX.toFixed(3)} radius=${error.radius.toFixed(3)} minX=${error.minX.toFixed(3)} maxX=${error.maxX.toFixed(3)} limits=[${error.runningGearMinX.toFixed(3)}, ${error.runningGearMaxX.toFixed(3)}] exceeds=${excess.toFixed(3)}m`;
+  });
+  return [
+    'Invalid Sprocket running-gear geometry: wheels/rollers/suspension units exceed sprocket/idler longitudinal limits.',
+    'This is not clamped because it indicates an incorrect Sprocket wheel-array reconstruction formula.',
+    ...lines,
+    errors.length > lines.length ? `... ${errors.length - lines.length} more boundary errors` : null
+  ].filter(Boolean).join('\n');
+}
+
 function median(values) {
   const finite = values.map(Number).filter(Number.isFinite).sort((left, right) => left - right);
   if (!finite.length) return null;
@@ -801,6 +996,10 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   if (!instances.length) throw new Error('Sprocket blueprint has no convertible running gear.');
   const leftInstances = instances.filter((wheel) => wheel.side === 'left');
   const suspensionGroups = groupRoadwheelsForSuspension(instances);
+  const boundaryValidation = validateRunningGearBoundary(instances, suspensionGroups);
+  if (!boundaryValidation.ok && options.strictRunningGearBoundary !== false) {
+    throw new Error(runningGearBoundaryErrorMessage(boundaryValidation));
+  }
   const circles = circlesFromWheelInstances(leftInstances);
   const lateralPlacement = resolveLateralPlacement(
     ir,
@@ -1173,7 +1372,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       lateralPlacement,
       runningGearLayout: layout,
       validation: {
-        runningGear: layoutValidation
+        runningGear: layoutValidation,
+        boundary: boundaryValidation
       },
       track: {
         segmentPartGuid: beltPart.guid,
@@ -1206,6 +1406,8 @@ module.exports = {
   circlesFromWheelInstances,
   runningGearLayout,
   validateRunningGearLayout,
+  validateRunningGearBoundary,
+  runningGearBoundaryErrorMessage,
   wheelMeshFromObj,
   groupRoadwheelsForSuspension,
   sprocketSuspensionProfile,

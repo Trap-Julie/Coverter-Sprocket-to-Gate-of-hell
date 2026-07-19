@@ -438,6 +438,27 @@ function torsionBarRoadwheelGroupPositions(entry, count, start, end) {
     !Number.isFinite(Number(array.lengthM))
   ) return null;
 
+  if (spacingMode === 0) {
+    const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+    const spacingM = Math.max(0, Number(array.spacingM) || 0);
+    const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
+    const groupStepM = perGroup * spacingM + groupSpacingM;
+    if (perGroup > 1 && groupStepM > 0) {
+      // Torsion-bar Uniform grouped arrays use Sprocket's authored compact
+      // pattern. The transform Z is the first wheel position of that pattern;
+      // stretching group centres over the full track length creates extra
+      // stations beyond the sprocket/idler envelope on vehicles such as
+      // 38M Toldi I. Keep the intra-group spacing and inter-group spacing
+      // exactly as authored, then return suspension-unit centres for the
+      // downstream perGroup expansion.
+      const direction = Math.sign(end - start) || 1;
+      const firstGroupCenter = start + direction * ((perGroup - 1) * spacingM / 2);
+      return Array.from({ length: count }, (_unused, group) =>
+        firstGroupCenter + direction * group * groupStepM
+      );
+    }
+  }
+
   if (spacingMode === 2) {
     const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
     const spacingM = Math.max(0, Number(array.spacingM) || 0);
