@@ -113,6 +113,7 @@ const {
   sprocketSuspensionProfile,
   wheelMountSourceAxisScale,
   roadwheelSuspensionVisualOffsetGem,
+  runningGearWheelPositionGem,
   alignAxleRodInward,
   centerMountBetweenPairedRoadwheels,
   mountHasVisibleSuspension
@@ -2527,13 +2528,20 @@ test('keeps 38M Toldi I torsion-bar roadwheel extents inside sprocket-idler limi
     }
   });
   const left = wheels.filter((wheel) => wheel.side === 'left');
+  const roadwheels = left.filter((wheel) => wheel.kind === 'roadwheel');
+  const groups = groupRoadwheelsForSuspension(left);
+  assert.deepStrictEqual(groups.left.map((group) => group.length), [1, 1, 1, 1]);
+  assert.strictEqual(new Set(roadwheels.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6)))).size, 1);
+  assert.strictEqual(roadwheels.every((wheel) => Number(wheel.perAxle) === 1), true);
   const validation = validateRunningGearBoundary(left);
   assert.strictEqual(validation.ok, true);
   assert.deepStrictEqual(
-    left
-      .filter((wheel) => wheel.kind === 'roadwheel')
-      .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))),
-    [-1.098, -0.915, -0.482, -0.299, 0.134, 0.317, 0.75, 0.933]
+    roadwheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))),
+    [-1.0065, -0.3905, 0.2255, 0.8415]
+  );
+  assert.deepStrictEqual(
+    roadwheels.map((wheel) => wheel.array.sourcePlacement.wheelLayer),
+    ['single', 'single', 'single', 'single']
   );
 });
 
@@ -2562,7 +2570,7 @@ test('uses active Sprocket span for LSS grouped roadwheel units', () => {
       angleDeg: 0
     }
   }, 5.55);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.629, 0.629]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.8145, 0.8145]);
 });
 
 test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres', () => {
@@ -2604,6 +2612,7 @@ test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres',
           perAxle: 2,
           mountScale: 1.25,
           mountAssemblyLengthM: 1.18,
+          mountRearFacing: true,
           array: {
             spacingMode: 0,
             count: 2,
@@ -2628,30 +2637,50 @@ test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres',
   const roadwheelCenters = [...new Set(left
     .filter((wheel) => wheel.kind === 'roadwheel')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
-  assert.deepStrictEqual(roadwheelCenters, [-0.881, -0.377, 0.377, 0.881]);
+  assert.deepStrictEqual(roadwheelCenters, [
+    -1.553621,
+    -1.057879,
+    -0.571121,
+    -0.075379,
+    0.075379,
+    0.571121,
+    1.057879,
+    1.553621
+  ]);
   const groups = groupRoadwheelsForSuspension(left);
   assert.deepStrictEqual(groups.left.map((group) =>
     Number((group.reduce((sum, wheel) => sum + wheel.sourcePosition[2], 0) / group.length).toFixed(6))
-  ), [-0.629, 0.629]);
+  ), [-0.8145, 0.8145]);
   const layout = runningGearLayout(wheels);
   assert.strictEqual(layout.sides.left.suspensionUnits[0].suspensionKind, 'lss');
-  assert.strictEqual(layout.sides.left.suspensionUnits[1].distanceFromPreviousM, 1.258);
+  assert.strictEqual(layout.sides.left.suspensionUnits[1].distanceFromPreviousM, 1.629);
   assert.strictEqual(
-    Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.rawGroupCenterM.toFixed(6)),
-    -0.629
+    Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.rawGroupCenterM.toFixed(4)),
+    -0.8145
   );
   assert.strictEqual(
     Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.longitudinalOffsetM.toFixed(3)),
-    -0.252
+    0.739
+  );
+  assert.strictEqual(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.parentArmName, 'rearArm');
+  assert.strictEqual(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.axleName, 'rearBogieRearAxle');
+  assert.strictEqual(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.wheelLayer, 'outer');
+  assert.strictEqual(layout.sides.left.suspensionUnits[0].wheels[1].array.sourcePlacement.wheelLayer, 'inner');
+  assert.ok(
+    Math.abs(layout.sides.left.suspensionUnits[0].wheels[0].sourcePosition[0]) >
+    Math.abs(layout.sides.left.suspensionUnits[0].wheels[1].sourcePosition[0])
   );
   assert.deepStrictEqual(
     layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.transformPositionM,
     [0, -0.09, -1.59200013]
   );
   const text = runningGearLayoutText(layout, 'lss');
-  assert.ok(text.includes('LSS UNIT 0: X=-0.629 DIST_PREV=n/a WHEELS=4'));
-  assert.ok(text.includes('RW0 X=-0.881 LOCAL_X=-0.252 GROUP=0 AXLE=0 WHEEL=0 RAW_GROUP=-0.629 LONG_OFF=-0.252'));
-  assert.ok(text.includes('LSS UNIT 1: X=0.629 DIST_PREV=1.258m WHEELS=4'));
+  assert.ok(text.includes('LSS UNIT 0: X=-0.815 DIST_PREV=n/a WHEELS=8'));
+  assert.ok(text.includes('ARM=rearArm'));
+  assert.ok(text.includes('AXLE_NAME=rearBogieRearAxle'));
+  assert.ok(text.includes('WHEEL_LAYER=inner'));
+  assert.ok(text.includes('WHEEL_LAYER=outer'));
+  assert.ok(text.includes('LSS UNIT 1: X=0.815 DIST_PREV=1.629m WHEELS=8'));
   assert.strictEqual(validateRunningGearBoundary(wheels).ok, true);
 });
 
@@ -2751,8 +2780,18 @@ test('keeps paired return rollers inside the track width instead of spreading wh
   const leftRollers = wheels.filter((wheel) => wheel.kind === 'roller' && wheel.side === 'left');
   const lateral = [...new Set(leftRollers.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort((a, b) => a - b);
   const longitudinal = [...new Set(leftRollers.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
+  const firstPairOuter = leftRollers.find((wheel) =>
+    wheel.sourceArrayGroupIndex === 0 && wheel.axleIndex === 0 && wheel.wheelIndex === 0
+  );
+  const firstPairInner = leftRollers.find((wheel) =>
+    wheel.sourceArrayGroupIndex === 0 && wheel.axleIndex === 0 && wheel.wheelIndex === 1
+  );
   assert.strictEqual(leftRollers.length, 12);
   assert.deepStrictEqual(lateral, [-0.8245, -0.6245]);
+  assert.strictEqual(Number(firstPairOuter.sourcePosition[0].toFixed(6)), -0.8245);
+  assert.strictEqual(firstPairOuter.array.sourcePlacement.wheelLayer, 'outer');
+  assert.strictEqual(Number(firstPairInner.sourcePosition[0].toFixed(6)), -0.6245);
+  assert.strictEqual(firstPairInner.array.sourcePlacement.wheelLayer, 'inner');
   assert.deepStrictEqual(longitudinal, [-2.0515, -0.9665, -0.5425, 0.5425, 0.9665, 2.0515]);
 });
 
@@ -2955,9 +2994,10 @@ test('applies Sprocket wheel-array lateral offset symmetrically by side', () => 
   });
   const left = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
   const right = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'right');
-  assert.strictEqual(Number(left.sourcePosition[0].toFixed(6)), -0.6);
-  assert.strictEqual(Number(right.sourcePosition[0].toFixed(6)), 0.6);
+  assert.strictEqual(Number(left.sourcePosition[0].toFixed(6)), -0.54);
+  assert.strictEqual(Number(right.sourcePosition[0].toFixed(6)), 0.54);
   assert.strictEqual(left.array.sourcePlacement.zOffsetM, 0.03);
+  assert.strictEqual(left.array.sourcePlacement.mirroredZOffsetM, -0.03);
 });
 
 test('applies Sprocket wheel-array angle to generated wheel heights', () => {
@@ -3041,9 +3081,10 @@ test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
       }
     }
   }).filter((wheel) => wheel.side === 'left');
+  assert.strictEqual(wheels.length, 8);
   assert.deepStrictEqual(
     [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))],
-    [-0.755, -0.62, -0.235, -0.1, 0.285, 0.42, 0.805, 0.94]
+    [-0.6875, -0.1675, 0.3525, 0.8725]
   );
 });
 
@@ -3090,10 +3131,14 @@ test('separates torsion-bar interleaved wheel-array layers laterally', () => {
     longitudinalPairs.get(key).push(Number(wheel.sourcePosition[2].toFixed(6)));
   }
   assert.deepStrictEqual(lateral, [-0.67, -0.53]);
+  assert.strictEqual(Number(wheels[0].sourcePosition[0].toFixed(6)), -0.67);
+  assert.strictEqual(wheels[0].array.sourcePlacement.wheelLayer, 'outer');
+  assert.strictEqual(Number(wheels[1].sourcePosition[0].toFixed(6)), -0.53);
+  assert.strictEqual(wheels[1].array.sourcePlacement.wheelLayer, 'inner');
   assert.deepStrictEqual([...longitudinalPairs.values()].map((pair) => pair.sort((a, b) => a - b)), [
-    [-1.2675, -1.1325],
-    [-0.0675, 0.0675],
-    [1.1325, 1.2675]
+    [-1.2],
+    [0],
+    [1.2]
   ]);
 });
 
@@ -3603,22 +3648,44 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(lateral.trackSideDatumM - 0.731) < 1e-9);
   assert.ok(Math.abs(lateral.separationHalfM - 0.731) < 1e-9);
   assert.ok(Math.abs(lateral.wheelTrackCenterM - 0.831) < 1e-9);
-  assert.ok(Math.abs(lateral.innerEdgeM - 0.731) < 1e-9);
-  assert.ok(Math.abs(lateral.trackCenterM - 0.974) < 1e-9);
-  assert.ok(Math.abs(lateral.outwardShiftM - 0.243) < 1e-9);
-  assert.ok(Math.abs(lateral.trackOutwardCorrectionM - 0.243) < 1e-9);
-  assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.055) < 1e-9);
+  assert.ok(Math.abs(lateral.innerEdgeM - 0.743) < 1e-9);
+  assert.ok(Math.abs(lateral.trackCenterM - 0.931) < 1e-9);
+  assert.ok(Math.abs(lateral.outwardShiftM - 0.20) < 1e-9);
+  assert.ok(Math.abs(lateral.trackOutwardCorrectionM) < 1e-9);
+  assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.20) < 1e-9);
   assert.strictEqual(lateral.exactSourcePlacement, false);
   const torsionIr = JSON.parse(JSON.stringify(ir));
   torsionIr.mobility.runningGear.roadwheels[0].suspensionKind = 'torsion_bar';
   const torsionLateral = resolveLateralPlacement(torsionIr, 0.831, 0.02);
-  assert.ok(Math.abs(torsionLateral.visualOutwardClearanceM - 0.085) < 1e-9);
-  assert.ok(Math.abs(torsionLateral.outwardShiftM - 0.273) < 1e-9);
+  assert.ok(Math.abs(torsionLateral.visualOutwardClearanceM - 0.20) < 1e-9);
+  assert.ok(Math.abs(torsionLateral.outwardShiftM - 0.20) < 1e-9);
   const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
-  assert.ok(Math.abs(wideHull.trackCenterM - 0.974) < 1e-9);
-  assert.ok(Math.abs(wideHull.outwardShiftM - 0.243) < 1e-9);
+  assert.ok(Math.abs(wideHull.trackCenterM - 0.931) < 1e-9);
+  assert.ok(Math.abs(wideHull.outwardShiftM - 0.20) < 1e-9);
   assert.strictEqual(wideHull.exactSourcePlacement, false);
   assert.strictEqual(wideHull.possibleHullIntersection, true);
+
+  const gemScale = 20;
+  const leftSprocket = wheels.find((wheel) => wheel.kind === 'sprocket' && wheel.side === 'left');
+  const leftIdler = wheels.find((wheel) => wheel.kind === 'idler' && wheel.side === 'left');
+  const leftRoadwheel = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
+  const rightRoadwheel = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'right');
+  assert.strictEqual(
+    Number(runningGearWheelPositionGem(leftSprocket, lateral, gemScale, 0)[1].toFixed(6)),
+    Number((-leftSprocket.sourcePosition[0] * gemScale).toFixed(6))
+  );
+  assert.strictEqual(
+    Number(runningGearWheelPositionGem(leftIdler, lateral, gemScale, 0)[1].toFixed(6)),
+    Number((-leftIdler.sourcePosition[0] * gemScale).toFixed(6))
+  );
+  assert.strictEqual(
+    Number(runningGearWheelPositionGem(leftRoadwheel, lateral, gemScale, 0)[1].toFixed(6)),
+    Number((-(leftRoadwheel.sourcePosition[0] - lateral.outwardShiftM) * gemScale).toFixed(6))
+  );
+  assert.strictEqual(
+    Number(runningGearWheelPositionGem(rightRoadwheel, lateral, gemScale, 0)[1].toFixed(6)),
+    Number((-(rightRoadwheel.sourcePosition[0] + lateral.outwardShiftM) * gemScale).toFixed(6))
+  );
 });
 
 test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
@@ -3830,7 +3897,7 @@ test('records running-gear layout diagnostics from generated wheel instances', (
   });
   const layout = runningGearLayout(wheels);
   const validation = validateRunningGearLayout(layout, { perimeterM: 4, appliedPitchM: 0.1, pathPointCount: 16 });
-  assert.strictEqual(layout.sides.left.roadwheelCount, 4);
+  assert.strictEqual(layout.sides.left.roadwheelCount, 2);
   assert.strictEqual(layout.sides.left.wheelArrays[0].suspensionKind, 'torsion_bar');
   assert.strictEqual(validation.ok, true);
   assert.deepStrictEqual(validation.errors, []);
@@ -4006,6 +4073,28 @@ test('scales torsion-bar suspension models from Sprocket torsion-bar dimensions'
   assert.ok(Math.abs(finalSize[2] - 0.02) < 1e-12);
 });
 
+test('limits torsion-bar visuals to one wheel side without changing longitudinal placement', () => {
+  const dynamic = wheelMountSourceAxisScale({
+    drivenBy: [{ type: 'torsionBar', info: { modelLength: 1000, modelDiameter: 100 } }]
+  }, {
+    size: [1, 0.1, 0.1]
+  }, {
+    mountScale: 0.6,
+    widthM: 0.14,
+    diameterM: 0.55,
+    sourcePosition: [-0.7395, 0.104, -1.098]
+  }, {
+    torsionBarLengthM: 1.274,
+    torsionBarDiameterM: 0.06
+  });
+  const finalSize = [1, 0.1, 0.1].map((size, axis) => size * dynamic.scale[axis] * 0.6);
+  assert.strictEqual(dynamic.role, 'scaled_torsion_bar_single_side');
+  assert.ok(Math.abs(dynamic.targetLengthM - 0.6695) < 1e-12);
+  assert.ok(Math.abs(finalSize[0] - 0.6695) < 1e-12);
+  assert.ok(Math.abs(finalSize[1] - 0.06) < 1e-12);
+  assert.ok(Math.abs(finalSize[2] - 0.06) < 1e-12);
+});
+
 test('lifts VVSS roadwheel suspension visuals above paired roadwheels without moving axle rods', () => {
   const wheel = {
     kind: 'roadwheel',
@@ -4024,6 +4113,32 @@ test('lifts VVSS roadwheel suspension visuals above paired roadwheels without mo
   assert.ok(Math.abs(mount.offset - 4.69) < 1e-12);
   assert.ok(Math.abs(arm.offset - 4.69) < 1e-12);
   assert.strictEqual(axle.offset, 0);
+});
+
+test('keeps LSS roadwheel suspension visuals at authored vertical offsets', () => {
+  const result = roadwheelSuspensionVisualOffsetGem({
+    drivenBy: [{ type: 'wheelMount', info: { maxWheelRadius: 0.35 } }]
+  }, {
+    kind: 'roadwheel',
+    suspensionKind: 'lss',
+    mountScale: 1.25,
+    diameterM: 0.35
+  }, 20);
+  assert.strictEqual(result.offset, 0);
+  assert.ok(result.reason.includes('lss'));
+});
+
+test('keeps torsion-bar suspension visuals at authored wheel-station offsets', () => {
+  const result = roadwheelSuspensionVisualOffsetGem({
+    drivenBy: [{ type: 'wheelMount', info: { maxWheelRadius: -1 } }]
+  }, {
+    kind: 'roadwheel',
+    suspensionKind: 'torsion_bar',
+    mountScale: 0.6,
+    diameterM: 0.55
+  }, 20);
+  assert.strictEqual(result.offset, 0);
+  assert.ok(result.reason.includes('torsion_bar'));
 });
 
 test('aligns Sprocket wheel mounts entirely inward from the wheel center', () => {
@@ -4164,9 +4279,20 @@ test('maps wheel meshes into the GoH revolute-bone frame without changing their 
     'wheel.mtl'
   );
   const local = result.mesh.vertices[0].position;
-  assert.deepStrictEqual(local, [20, -40, 10]);
+  assert.deepStrictEqual(local, [20, -40, -10]);
   const reconstructedBody = [local[0], local[2], -local[1]];
-  assert.deepStrictEqual(reconstructedBody, [20, 10, 40]);
+  assert.deepStrictEqual(reconstructedBody, [20, -10, 40]);
+  const mirrored = wheelMeshFromObj(
+    source,
+    { kind: 'roadwheel', diameterM: 1, widthM: 1 },
+    { diameter: 1000, width: 1000 },
+    20,
+    'wheel.mtl',
+    { mirrorLateral: true }
+  );
+  assert.strictEqual(mirrored.mesh.vertices[0].position[0], local[0]);
+  assert.strictEqual(mirrored.mesh.vertices[0].position[1], local[1]);
+  assert.strictEqual(mirrored.mesh.vertices[0].position[2], -local[2]);
 });
 
 test('decodes optimized Addressables ASCII catalog keys', () => {

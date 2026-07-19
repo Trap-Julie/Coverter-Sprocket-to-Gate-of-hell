@@ -50,6 +50,40 @@ const RUNNING_GEAR_PROFILES = {
   }
 };
 
+const LSS_PART_LAYOUT = {
+  source: 'Sprocket_Data/StreamingAssets/Parts/leafSpringSuspensionPart.json',
+  arms: [
+    {
+      index: 0,
+      name: 'rearArm',
+      forwardFacing: false,
+      localPositionM: [0, 0, -0.115],
+      bogie: {
+        name: 'rearBogie',
+        localPositionM: [0, -0.086419, -0.393],
+        axles: [
+          { index: 0, name: 'rearBogieRearAxle', localPositionM: [0, -0.090581, -0.198297] },
+          { index: 1, name: 'rearBogieFrontAxle', localPositionM: [0, -0.090581, 0.198297] }
+        ]
+      }
+    },
+    {
+      index: 1,
+      name: 'frontArm',
+      forwardFacing: true,
+      localPositionM: [0, 0, 0.115],
+      bogie: {
+        name: 'frontBogie',
+        localPositionM: [0, -0.086419, 0.393],
+        axles: [
+          { index: 2, name: 'frontBogieRearAxle', localPositionM: [0, -0.090581, -0.198297] },
+          { index: 3, name: 'frontBogieFrontAxle', localPositionM: [0, -0.090581, 0.198297] }
+        ]
+      }
+    }
+  ]
+};
+
 function extractBraceBlock(source, startIndex) {
   const start = source.indexOf('{', startIndex);
   if (start < 0) throw new Error('SDL block opening brace not found.');
@@ -272,6 +306,84 @@ function wheelArrayLateralOffsetM(definition) {
   return Number.isFinite(lateralOffset) ? lateralOffset : 0;
 }
 
+function wheelLayerFromLateral(baseLateralM, finalLateralM, lateralOffsetM) {
+  if (!Number.isFinite(Number(lateralOffsetM)) || Math.abs(Number(lateralOffsetM)) <= 1e-9) return 'single';
+  return Math.abs(Number(finalLateralM)) < Math.abs(Number(baseLateralM)) ? 'inner' : 'outer';
+}
+
+function addScaledPosition(left, right, scale = 1) {
+  return [
+    Number(left[0] || 0) + Number(right[0] || 0) * scale,
+    Number(left[1] || 0) + Number(right[1] || 0) * scale,
+    Number(left[2] || 0) + Number(right[2] || 0) * scale
+  ];
+}
+
+function scaledPosition(position, scale = 1) {
+  return [
+    Number(position && position[0] || 0) * scale,
+    Number(position && position[1] || 0) * scale,
+    Number(position && position[2] || 0) * scale
+  ];
+}
+
+function lssArmFinalPosition(definition, unitCenterM, arm, facingSign, mountScale) {
+  const local = scaledPosition([
+    arm.localPositionM[0],
+    arm.localPositionM[1],
+    arm.localPositionM[2] * facingSign
+  ], mountScale);
+  const longitudinal = unitCenterM + local[2];
+  return [
+    0,
+    wheelArrayHeightAtM(definition, longitudinal) + local[1],
+    longitudinal
+  ];
+}
+
+function lssAxleSlots(definition, unitCenterM) {
+  const mountScale = Math.max(0, Number(definition && definition.mountScale) || 1);
+  const facingSign = definition && definition.mountRearFacing ? -1 : 1;
+  const slots = [];
+  for (const arm of LSS_PART_LAYOUT.arms) {
+    const armFinalPositionM = lssArmFinalPosition(definition, unitCenterM, arm, facingSign, mountScale);
+    for (const axle of arm.bogie.axles) {
+      const localBogie = [
+        arm.bogie.localPositionM[0],
+        arm.bogie.localPositionM[1],
+        arm.bogie.localPositionM[2] * facingSign
+      ];
+      const localAxle = [
+        axle.localPositionM[0],
+        axle.localPositionM[1],
+        axle.localPositionM[2] * facingSign
+      ];
+      const localPositionM = scaledPosition(addScaledPosition(localBogie, localAxle, 1), mountScale);
+      const finalLongitudinalM = unitCenterM + localPositionM[2];
+      slots.push({
+        armIndex: arm.index,
+        armName: arm.name,
+        armForwardFacing: facingSign > 0 ? arm.forwardFacing : !arm.forwardFacing,
+        armLocalPositionM: scaledPosition([
+          arm.localPositionM[0],
+          arm.localPositionM[1],
+          arm.localPositionM[2] * facingSign
+        ], mountScale),
+        armFinalPositionM,
+        bogieName: arm.bogie.name,
+        bogieLocalPositionM: scaledPosition(localBogie, mountScale),
+        axleIndex: axle.index,
+        axleName: axle.name,
+        axleLocalPositionM: scaledPosition(localAxle, mountScale),
+        localPositionM,
+        finalLongitudinalM,
+        finalHeightM: wheelArrayHeightAtM(definition, finalLongitudinalM) + localPositionM[1]
+      });
+    }
+  }
+  return slots.sort((left, right) => left.finalLongitudinalM - right.finalLongitudinalM);
+}
+
 function automaticWheelInstances(ir) {
   const gear = ir.mobility && ir.mobility.runningGear;
   const track = ir.mobility && ir.mobility.tracks && ir.mobility.tracks[0];
@@ -289,17 +401,28 @@ function automaticWheelInstances(ir) {
     const sideSign = sideX < 0 ? -1 : 1;
     for (const [kind, definition] of definitions) {
       if (!definition) continue;
+      const suspensionKind = String(definition.suspensionKind || 'generic').toLowerCase();
       const wheelOffsetM = Math.max(0, Number(definition.wheelOffsetM) || 0);
       const arrayLateralOffsetM = definition.array ? wheelArrayLateralOffsetM(definition) : 0;
+      // Sprocket's wheel offset moves the whole wheel station away from the
+      // hull.  The wheel-array Z offset is authored in the wheel-array local
+      // frame, so after left/right track mirroring its positive value points
+      // toward the opposite visual layer from the old converter mapping.
+      // Keep wheelOffsetM outward, but mirror zOffsetM so inner/outer wheel
+      // arrays stay on the same side as in Sprocket.
+      const wheelArrayLateralAxisSign = -1;
+      const mirroredArrayLateralOffsetM = -arrayLateralOffsetM;
       const width = sideX + sideSign * (
         Math.abs(Number(definition.transform.positionM[0]) || 0) +
         wheelOffsetM +
-        arrayLateralOffsetM
+        mirroredArrayLateralOffsetM
       );
       const fixedHeight = wheelArrayHeightM(definition);
       const perGroup = definition.array
         ? effectiveWheelArrayPerGroup(definition, kind)
         : 1;
+      const torsionBarRoadwheel = kind === 'roadwheel' && suspensionKind === 'torsion_bar';
+      const generatedLongitudinalAxleCount = torsionBarRoadwheel ? 1 : perGroup;
       const syncedVvssUngrouped = isSyncedVvssUngroupedArray(definition, kind);
       const lengths = definition.array
         ? expandedArrayPositions(definition, track.contactLengthM)
@@ -309,7 +432,7 @@ function automaticWheelInstances(ir) {
         : 1;
       const groupSpacing = definition.array ? Number(definition.array.spacingM) || 0 : 0;
       let pairedWheelStepM = groupSpacing;
-      if (perGroup > 1) {
+      if (generatedLongitudinalAxleCount > 1) {
         if (syncedVvssUngrouped) pairedWheelStepM = syncedVvssUngroupedSlotStepM(definition, track.contactLengthM, perGroup);
         else if (kind === 'roadwheel') pairedWheelStepM = roadwheelLongitudinalAxleStepM(definition);
         else if (kind === 'roller') pairedWheelStepM = rollerLongitudinalAxleStepM(definition);
@@ -320,16 +443,120 @@ function automaticWheelInstances(ir) {
       const pairedAxleStepM = (kind === 'roadwheel' || kind === 'roller') && perAxle > 1
         ? roadwheelLateralAxleStepM(definition)
         : 0;
+      if (kind === 'roadwheel' && suspensionKind === 'lss' && definition.array) {
+        lengths.forEach((unitCenterM, unitIndex) => {
+          const slots = lssAxleSlots(definition, unitCenterM);
+          for (const [slotIndex, slot] of slots.entries()) {
+            for (let wheelIndex = 0; wheelIndex < perAxle; wheelIndex += 1) {
+              const axlePairOffset = (wheelIndex - (perAxle - 1) / 2) * pairedAxleStepM;
+              const lateralOffset = -axlePairOffset;
+              const finalLateral = width + sideSign * lateralOffset;
+              const wheelLayer = Math.abs(finalLateral) < Math.abs(width) ? 'inner' : 'outer';
+              const sourcePosition = [finalLateral, slot.finalHeightM, slot.finalLongitudinalM];
+              result.push({
+                kind,
+                objectVuid: definition.objectVuid,
+                partGuid: definition.partGuid || null,
+                mountPartGuid: definition.mountPartGuid || null,
+                suspensionKind: definition.suspensionKind || 'lss',
+                mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
+                mountAssemblyLengthM: Number(definition.mountAssemblyLengthM || 0),
+                mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
+                mountRearFacing: Boolean(definition.mountRearFacing),
+                side: sideName,
+                index: unitIndex * slots.length * perAxle + slotIndex * perAxle + wheelIndex,
+                groupIndex: unitIndex,
+                axleIndex: slot.axleIndex,
+                wheelIndex,
+                perAxle,
+                sourcePosition,
+                diameterM: Number(definition.diameterM),
+                widthM: Number(definition.widthM),
+                spacingOnAxleM: Number(definition.spacingOnAxleM || 0),
+                array: {
+                  ...definition.array,
+                  sourcePerGroup: Number(definition.array.perGroup),
+                  perGroup,
+                  sourcePlacement: {
+                    source: LSS_PART_LAYOUT.source,
+                    startM: wheelArrayStartM(definition),
+                    rawGroupCenterM: unitCenterM,
+                    unitCenterM,
+                    unitIndex,
+                    unitFinalPositionM: [width, wheelArrayHeightAtM(definition, unitCenterM), unitCenterM],
+                    groupIndex: unitIndex,
+                    axleIndex: slot.axleIndex,
+                    axleSlotIndex: slotIndex,
+                    axleName: slot.axleName,
+                    wheelIndex,
+                    parentArmIndex: slot.armIndex,
+                    parentArmName: slot.armName,
+                    parentArmForwardFacing: slot.armForwardFacing,
+                    armLocalPositionM: slot.armLocalPositionM,
+                    armFinalPositionM: [width, slot.armFinalPositionM[1], slot.armFinalPositionM[2]],
+                    bogieName: slot.bogieName,
+                    bogieLocalPositionM: slot.bogieLocalPositionM,
+                    axleLocalPositionM: slot.axleLocalPositionM,
+                    localWheelPositionM: [
+                      lateralOffset,
+                      slot.localPositionM[1],
+                      slot.localPositionM[2]
+                    ],
+                    longitudinalOffsetM: slot.localPositionM[2],
+                    finalLongitudinalM: slot.finalLongitudinalM,
+                    heightBaseM: wheelArrayHeightM(definition),
+                    finalHeightM: slot.finalHeightM,
+                    angleDeg: Number(definition.array.angleDeg),
+                    trackSideX: sideX,
+                    sideSign,
+                    zOffsetM: arrayLateralOffsetM,
+                    mirroredZOffsetM: mirroredArrayLateralOffsetM,
+                    wheelOffsetM,
+                    baseLateralM: width,
+                    axlePairOffsetM: axlePairOffset,
+                    mirroredAxlePairOffsetM: lateralOffset,
+                    interleavedLayerOffsetM: 0,
+                    lateralOffsetM: lateralOffset,
+                    finalLateralM: finalLateral,
+                    wheelLayer,
+                    transformPositionM: Array.isArray(definition.transform && definition.transform.positionM)
+                      ? [...definition.transform.positionM]
+                      : null,
+                    mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
+                    mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
+                    mountAssemblyLengthM: Number(definition.mountAssemblyLengthM || 0),
+                    spacingMode: Number(definition.array.spacingMode),
+                    spacingM: Number(definition.array.spacingM),
+                    groupSpacingM: Number(definition.array.groupSpacingM),
+                    perGroup,
+                    perAxle
+                  }
+                }
+              });
+            }
+          }
+        });
+        continue;
+      }
       lengths.forEach((length, groupIndex) => {
-        for (let axleIndex = 0; axleIndex < perGroup; axleIndex += 1) {
-          const groupOffset = (axleIndex - (perGroup - 1) / 2) * pairedWheelStepM;
-          const interleavedLayerOffset = (axleIndex - (perGroup - 1) / 2) * interleavedLayerStepM;
+        for (let axleIndex = 0; axleIndex < generatedLongitudinalAxleCount; axleIndex += 1) {
+          const sourceArrayAxleIndex = torsionBarRoadwheel && perGroup > 1
+            ? groupIndex % perGroup
+            : axleIndex;
+          const groupOffset = torsionBarRoadwheel
+            ? 0
+            : (axleIndex - (perGroup - 1) / 2) * pairedWheelStepM;
+          const interleavedLayerOffset = torsionBarRoadwheel && perGroup > 1
+            ? (sourceArrayAxleIndex - (perGroup - 1) / 2) * interleavedLayerStepM
+            : (axleIndex - (perGroup - 1) / 2) * interleavedLayerStepM;
           for (let wheelIndex = 0; wheelIndex < perAxle; wheelIndex += 1) {
             const axlePairOffset = (wheelIndex - (perAxle - 1) / 2) * pairedAxleStepM;
+            const mirroredAxlePairOffset = wheelArrayLateralAxisSign * axlePairOffset;
+            const mirroredInterleavedLayerOffset = wheelArrayLateralAxisSign * interleavedLayerOffset;
             const lateralOffset = kind === 'roadwheel'
-              ? axlePairOffset + interleavedLayerOffset
+              ? mirroredAxlePairOffset + mirroredInterleavedLayerOffset
               : kind === 'roller'
-                ? axlePairOffset
+                ? mirroredAxlePairOffset
                 : groupOffset;
             const longitudinalOffset = kind === 'roadwheel' || kind === 'roller' ? groupOffset : 0;
             const finalLongitudinal = length + longitudinalOffset;
@@ -337,6 +564,10 @@ function automaticWheelInstances(ir) {
               ? wheelArrayHeightAtM(definition, finalLongitudinal)
               : fixedHeight;
             const finalLateral = width + sideSign * lateralOffset;
+            const suspensionGroupIndex = torsionBarRoadwheel
+              ? groupIndex
+              : groupIndex;
+            const wheelLayer = wheelLayerFromLateral(width, finalLateral, lateralOffset);
             result.push({
               kind,
               objectVuid: definition.objectVuid,
@@ -348,9 +579,10 @@ function automaticWheelInstances(ir) {
               mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
               mountRearFacing: Boolean(definition.mountRearFacing),
               side: sideName,
-              index: groupIndex * perGroup * perAxle + axleIndex * perAxle + wheelIndex,
-              groupIndex,
-              axleIndex,
+              index: groupIndex * generatedLongitudinalAxleCount * perAxle + axleIndex * perAxle + wheelIndex,
+              groupIndex: suspensionGroupIndex,
+              sourceArrayGroupIndex: groupIndex,
+              axleIndex: sourceArrayAxleIndex,
               wheelIndex,
               perAxle,
               sourcePosition: [finalLateral, height, finalLongitudinal],
@@ -365,7 +597,10 @@ function automaticWheelInstances(ir) {
                   startM: wheelArrayStartM(definition),
                   rawGroupCenterM: length,
                   groupIndex,
-                  axleIndex,
+                  suspensionGroupIndex,
+                  axleIndex: sourceArrayAxleIndex,
+                  generatedAxleIndex: axleIndex,
+                  generatedLongitudinalAxleCount,
                   wheelIndex,
                   longitudinalOffsetM: longitudinalOffset,
                   finalLongitudinalM: finalLongitudinal,
@@ -375,12 +610,16 @@ function automaticWheelInstances(ir) {
                   trackSideX: sideX,
                   sideSign,
                   zOffsetM: arrayLateralOffsetM,
+                  mirroredZOffsetM: mirroredArrayLateralOffsetM,
                   wheelOffsetM,
                   baseLateralM: width,
                   axlePairOffsetM: axlePairOffset,
+                  mirroredAxlePairOffsetM: mirroredAxlePairOffset,
                   interleavedLayerOffsetM: interleavedLayerOffset,
+                  mirroredInterleavedLayerOffsetM: mirroredInterleavedLayerOffset,
                   lateralOffsetM: lateralOffset,
                   finalLateralM: finalLateral,
+                  wheelLayer,
                   transformPositionM: Array.isArray(definition.transform && definition.transform.positionM)
                     ? [...definition.transform.positionM]
                     : null,

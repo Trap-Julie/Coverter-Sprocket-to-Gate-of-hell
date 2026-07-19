@@ -10,9 +10,10 @@ const {
 function usage() {
   process.stderr.write([
     'Usage:',
-    '  node tools/reexport-installed-mods.js --sprocket <path> --goh <path>',
+    '  node tools/reexport-installed-mods.js --sprocket <path> --goh <path> [mod-name...]',
     '',
     'Reexports every Gates of Hell local mod containing s2g-conversion-manifest.json.',
+    'If one or more mod names are provided, only those managed mods are reexported.',
     'Crew visibility policy is intentionally hard-coded for this batch:',
     '  visible: av_five_gustave, four_seven_m',
     '  hidden: every other managed S2G mod',
@@ -21,7 +22,7 @@ function usage() {
 }
 
 function parseArguments(argv) {
-  const options = {};
+  const options = { modNames: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--sprocket') {
@@ -30,6 +31,8 @@ function parseArguments(argv) {
       options.goh = argv[++index];
     } else if (argument === '--help' || argument === '-h') {
       options.help = true;
+    } else if (!argument.startsWith('-')) {
+      options.modNames.push(argument);
     } else {
       throw new Error(`Unknown argument: ${argument}`);
     }
@@ -106,11 +109,19 @@ function main() {
   const sprocket = path.resolve(options.sprocket);
   const modsRoot = path.join(goh, 'mods');
   const visibleCrewMods = new Set(['av_five_gustave', 'four_seven_m']);
-  const modNames = fs.readdirSync(modsRoot, { withFileTypes: true })
+  const managedModNames = fs.readdirSync(modsRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort((left, right) => left.localeCompare(right))
     .filter((name) => isManagedMod(path.join(modsRoot, name)));
+  const requested = new Set(options.modNames || []);
+  const missing = [...requested].filter((name) => !managedModNames.includes(name));
+  if (missing.length) {
+    throw new Error(`Managed installed mod not found: ${missing.join(', ')}`);
+  }
+  const modNames = requested.size
+    ? managedModNames.filter((name) => requested.has(name))
+    : managedModNames;
 
   const results = [];
   for (const modName of modNames) {

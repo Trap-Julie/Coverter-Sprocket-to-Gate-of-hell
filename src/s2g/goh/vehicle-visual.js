@@ -1872,17 +1872,11 @@ function validateVehicleVisual(modRoot) {
   const runningGear = manifest.sprocketRunningGear;
   if (runningGear && runningGear.lateralPlacement) {
     const lateral = runningGear.lateralPlacement;
-    const expectedCenter = Number(lateral.innerEdgeDatumM) +
-      Number(lateral.beltHalfWidthM) +
+    const expectedCenter = Number(lateral.trackSideDatumM || lateral.separationHalfM) +
       Number(lateral.visualOutwardClearanceM || 0);
     const deviation = Math.abs(Number(lateral.trackCenterM) - expectedCenter);
-    const wheelDeviation = Math.abs(
-      Number(lateral.wheelCenterDatumM || lateral.wheelTrackCenterM || lateral.sourceTrackCenterM) +
-      Number(lateral.outwardShiftM || 0) -
-      Number(lateral.trackCenterM)
-    );
-    if (!Number.isFinite(deviation) || deviation > 1e-6 || !Number.isFinite(wheelDeviation) || wheelDeviation > 1e-6) {
-      errors.push(`Track lateral placement differs from Sprocket separation/belt-width datum by ${deviation} m.`);
+    if (!Number.isFinite(deviation) || deviation > 1e-6) {
+      errors.push(`Track lateral placement differs from Sprocket track-side centreline by ${deviation} m.`);
     }
     if (lateral.possibleHullIntersection) {
       warnings.push(
@@ -2376,7 +2370,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     sourcePath: vehicleIr.source.path,
     problemsDetected: [...validation.errors, ...validation.warnings],
     correctionsApplied: [
-      'Track belt lateral placement follows Sprocket separation plus half belt width.',
+      'Track belt lateral placement follows Sprocket track-side centreline plus the requested outward clearance; belt width scales the mesh only.',
       'Track-link meshes recentered on their Sprocket belt centreline before left/right placement.',
       'Placed 3D parts transformed with Unity Quaternion.Euler Z-X-Y surface frames.',
       'Sprocket paint, condition, grime, roughness, metallic and normal data baked into source-UV runtime textures.',

@@ -434,32 +434,39 @@ function lssRoadwheelGroupPositions(entry, count, start, end) {
     entry.kind !== 'roadwheel' ||
     suspensionKind !== 'lss' ||
     spacingMode !== 0 ||
-    perGroup <= 1 ||
     count <= 1
   ) return null;
 
-  const diameterM = Math.max(0, Number(entry.diameterM) || 0);
+  const mountScale = Math.max(0, Number(entry.mountScale) || 0);
+  const mountAssemblyLengthM = Math.max(0, Number(entry.mountAssemblyLengthM) || 0);
   const spacingM = Math.max(0, Number(array.spacingM) || 0);
   const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
-  const axleStepM = diameterM + spacingM;
-  const groupStepM = perGroup * axleStepM + groupSpacingM;
-  if (![diameterM, axleStepM, groupStepM, start, end].every(Number.isFinite) ||
-    diameterM <= 0 ||
-    axleStepM <= 0 ||
-    groupStepM <= 0
+  const unitStepM = mountAssemblyLengthM * mountScale + spacingM;
+  if (![mountScale, mountAssemblyLengthM, unitStepM, start, end].every(Number.isFinite) ||
+    mountScale <= 0 ||
+    mountAssemblyLengthM <= 0 ||
+    unitStepM <= 0
   ) return null;
 
-  // LSS is a compact leaf-spring suspension array. The 43M Zrínyi II reference
-  // shows that xOrigin+xOffset+length must not be used as the group end; doing
-  // that shifts the two LSS units rearward and clusters all visible wheels.
-  // Use the active Sprocket array span (start..legacyEnd), preserve the
-  // authored wheel gap and group gap, and return suspension-unit centres.
+  // LSS is a leaf-spring suspension unit array. Sprocket's part definition
+  // gives the unit assembly length; wheels are attached later through local
+  // arm/bogie/axle transforms. Do not derive LSS unit spacing from roadwheel
+  // diameter, which collapses the suspension into a flat global wheel array.
   const direction = Math.sign(end - start) || 1;
   const arrayCenter = (start + end) / 2;
-  const firstGroupCenter = arrayCenter - direction * ((count - 1) * groupStepM / 2);
-  return Array.from({ length: count }, (_unused, group) =>
-    firstGroupCenter + direction * group * groupStepM
-  );
+  const offsets = [];
+  let cursor = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (index > 0) {
+      cursor += unitStepM;
+      if (perGroup > 0 && index % perGroup === 0) cursor += groupSpacingM;
+    }
+    offsets.push(cursor);
+  }
+  const blockLengthM = offsets[offsets.length - 1] || 0;
+  if (!Number.isFinite(blockLengthM)) return null;
+  const firstUnitCenter = arrayCenter - direction * (blockLengthM / 2);
+  return offsets.map((offset) => firstUnitCenter + direction * offset);
 }
 
 function torsionBarRoadwheelGroupPositions(entry, count, start, end) {
