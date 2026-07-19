@@ -610,6 +610,12 @@ const TORSION_BAR_WHEEL_MOUNT_GUIDS = new Set([
   '6b0a1425-3943-491b-ad87-f56d8b811e19'
 ]);
 
+const LSS_WHEEL_MOUNT_GUIDS = new Set([
+  // Verified from 43M Zrínyi II: this mount is a leaf-spring suspension unit,
+  // not a generic paired wheel mount. It needs LSS-specific array expansion.
+  'a5d242f0-ab76-4f51-b8c0-5ffd795c9130'
+]);
+
 const WHEEL_MOUNT_ASSEMBLY_LENGTH_M = new Map([
   ['b84298aa-f287-4752-aca5-fa2b78ce4f02', 1.3243],
   ['c9314baa-f287-4752-aca5-fa2b78ce4f02', 1],
@@ -621,6 +627,7 @@ function wheelMountSuspensionKind(mount) {
   if (VVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'vvss';
   if (HVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'hvss';
   if (TORSION_BAR_WHEEL_MOUNT_GUIDS.has(mountId)) return 'torsion_bar';
+  if (LSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'lss';
   return 'generic';
 }
 

@@ -617,6 +617,7 @@ function wheelLayoutEntry(wheel) {
 
 function runningGearLayout(instances) {
   const bySide = {};
+  const suspensionGroups = groupRoadwheelsForSuspension(instances || []);
   for (const side of ['left', 'right']) {
     const wheels = (instances || [])
       .filter((wheel) => wheel && wheel.side === side)
@@ -627,6 +628,25 @@ function runningGearLayout(instances) {
         Number(left.index || 0) - Number(right.index || 0)
       );
     const roadwheels = wheels.filter((wheel) => wheel.kind === 'roadwheel');
+    const units = (suspensionGroups[side] || []).map((group, index) => {
+      const entries = group.map(wheelLayoutEntry);
+      const centers = entries.map((wheel) => Number(wheel.sourcePosition[2]));
+      const unitCenterX = centers.reduce((sum, value) => sum + value, 0) / centers.length;
+      return {
+        index,
+        suspensionKind: entries[0] && entries[0].suspensionKind || 'generic',
+        centerX: Number(unitCenterX.toFixed(6)),
+        minWheelCenterX: Number(Math.min(...centers).toFixed(6)),
+        maxWheelCenterX: Number(Math.max(...centers).toFixed(6)),
+        distanceFromPreviousM: null,
+        wheelCount: entries.length,
+        wheelIndices: entries.map((wheel) => wheel.index),
+        wheels: entries
+      };
+    });
+    for (let index = 1; index < units.length; index += 1) {
+      units[index].distanceFromPreviousM = Number((units[index].centerX - units[index - 1].centerX).toFixed(6));
+    }
     bySide[side] = {
       wheelCount: wheels.length,
       roadwheelCount: roadwheels.length,
@@ -645,6 +665,7 @@ function runningGearLayout(instances) {
           zOffsetM: wheel.array ? Number(wheel.array.zOffsetM) : null
         }
       ])).values()],
+      suspensionUnits: units,
       wheels: wheels.map(wheelLayoutEntry)
     };
   }
@@ -653,6 +674,39 @@ function runningGearLayout(instances) {
     mapping: 'wheel centres are generated from Sprocket wheel arrays before GoH GEM conversion',
     sides: bySide
   };
+}
+
+function runningGearLayoutText(layout, suspensionKindFilter = null) {
+  const lines = ['RUNNING GEAR LAYOUT'];
+  const wanted = suspensionKindFilter ? String(suspensionKindFilter).toLowerCase() : null;
+  for (const sideName of ['left', 'right']) {
+    const side = layout && layout.sides && layout.sides[sideName];
+    if (!side) continue;
+    lines.push(`SIDE ${sideName.toUpperCase()}`);
+    for (const unit of side.suspensionUnits || []) {
+      const kind = String(unit.suspensionKind || 'generic').toLowerCase();
+      if (wanted && kind !== wanted) continue;
+      const label = `${kind.toUpperCase()} UNIT ${unit.index}`;
+      const dist = unit.distanceFromPreviousM === null ? 'n/a' : `${unit.distanceFromPreviousM.toFixed(3)}m`;
+      lines.push(`${label}: X=${unit.centerX.toFixed(3)} DIST_PREV=${dist} WHEELS=${unit.wheelCount}`);
+      for (const wheel of unit.wheels || []) {
+        const wheelX = Number(wheel.sourcePosition && wheel.sourcePosition[2]);
+        const localX = wheelX - Number(unit.centerX);
+        const placement = wheel.array && wheel.array.sourcePlacement || {};
+        lines.push([
+          `  RW${wheel.index}`,
+          `X=${wheelX.toFixed(3)}`,
+          `LOCAL_X=${localX.toFixed(3)}`,
+          `GROUP=${wheel.groupIndex}`,
+          `AXLE=${wheel.axleIndex}`,
+          `WHEEL=${wheel.wheelIndex}`,
+          `RAW_GROUP=${Number(placement.rawGroupCenterM).toFixed(3)}`,
+          `LONG_OFF=${Number(placement.longitudinalOffsetM).toFixed(3)}`
+        ].join(' '));
+      }
+    }
+  }
+  return lines.join('\n');
 }
 
 function validateRunningGearLayout(layout, tracks = null) {
@@ -1200,6 +1254,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     mesh.vertices.map((vertex) => vertex.position)
   ));
   const layout = runningGearLayout(instances);
+  const layoutText = runningGearLayoutText(layout);
   const layoutValidation = validateRunningGearLayout(layout, tracks);
   const trackFiles = { left: [], right: [] };
   for (const sideName of ['left', 'right']) {
@@ -1371,6 +1426,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       rollersEnabled: Boolean(ir.mobility.tracks[0].rollersEnabled),
       lateralPlacement,
       runningGearLayout: layout,
+      runningGearLayoutText: layoutText,
       validation: {
         runningGear: layoutValidation,
         boundary: boundaryValidation
@@ -1405,6 +1461,7 @@ module.exports = {
   sampleClosedPolyline,
   circlesFromWheelInstances,
   runningGearLayout,
+  runningGearLayoutText,
   validateRunningGearLayout,
   validateRunningGearBoundary,
   runningGearBoundaryErrorMessage,

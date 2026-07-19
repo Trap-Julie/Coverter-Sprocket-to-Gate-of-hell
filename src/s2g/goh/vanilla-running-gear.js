@@ -147,6 +147,9 @@ function roadwheelLongitudinalAxleStepM(definition) {
   if (suspensionKind === 'vvss' && spacingMode === 0 && diameterM > 0) {
     return diameterM + spacingM;
   }
+  if (suspensionKind === 'lss' && spacingMode === 0 && diameterM > 0) {
+    return diameterM + spacingM;
+  }
   const compactPairedStepM = compactPairedRoadwheelAxleStepM(definition);
   if (compactPairedStepM) return compactPairedStepM;
   if (mountScale > 0 && mountAssemblyLengthM > 0) {
@@ -333,6 +336,7 @@ function automaticWheelInstances(ir) {
             const height = definition.array
               ? wheelArrayHeightAtM(definition, finalLongitudinal)
               : fixedHeight;
+            const finalLateral = width + sideSign * lateralOffset;
             result.push({
               kind,
               objectVuid: definition.objectVuid,
@@ -349,7 +353,7 @@ function automaticWheelInstances(ir) {
               axleIndex,
               wheelIndex,
               perAxle,
-              sourcePosition: [width + sideSign * lateralOffset, height, finalLongitudinal],
+              sourcePosition: [finalLateral, height, finalLongitudinal],
               diameterM: Number(definition.diameterM),
               widthM: Number(definition.widthM),
               spacingOnAxleM: Number(definition.spacingOnAxleM || 0),
@@ -359,12 +363,35 @@ function automaticWheelInstances(ir) {
                 perGroup,
                 sourcePlacement: {
                   startM: wheelArrayStartM(definition),
+                  rawGroupCenterM: length,
+                  groupIndex,
+                  axleIndex,
+                  wheelIndex,
+                  longitudinalOffsetM: longitudinalOffset,
+                  finalLongitudinalM: finalLongitudinal,
                   heightBaseM: wheelArrayHeightM(definition),
+                  finalHeightM: height,
                   angleDeg: Number(definition.array.angleDeg),
+                  trackSideX: sideX,
+                  sideSign,
                   zOffsetM: arrayLateralOffsetM,
+                  wheelOffsetM,
+                  baseLateralM: width,
+                  axlePairOffsetM: axlePairOffset,
+                  interleavedLayerOffsetM: interleavedLayerOffset,
+                  lateralOffsetM: lateralOffset,
+                  finalLateralM: finalLateral,
+                  transformPositionM: Array.isArray(definition.transform && definition.transform.positionM)
+                    ? [...definition.transform.positionM]
+                    : null,
+                  mountOffsetM: Array.isArray(definition.mountOffsetM) ? [...definition.mountOffsetM] : [0, 0, 0],
+                  mountScale: Number(definition.mountScale === null ? 1 : definition.mountScale),
+                  mountAssemblyLengthM: Number(definition.mountAssemblyLengthM || 0),
                   spacingMode: Number(definition.array.spacingMode),
                   spacingM: Number(definition.array.spacingM),
-                  groupSpacingM: Number(definition.array.groupSpacingM)
+                  groupSpacingM: Number(definition.array.groupSpacingM),
+                  perGroup,
+                  perAxle
                 }
               } : null
             });

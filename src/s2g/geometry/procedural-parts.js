@@ -425,6 +425,43 @@ function genericPairedRoadwheelGroupPositions(entry, count, start, end) {
   );
 }
 
+function lssRoadwheelGroupPositions(entry, count, start, end) {
+  const array = entry && entry.array || {};
+  const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  if (
+    entry.kind !== 'roadwheel' ||
+    suspensionKind !== 'lss' ||
+    spacingMode !== 0 ||
+    perGroup <= 1 ||
+    count <= 1
+  ) return null;
+
+  const diameterM = Math.max(0, Number(entry.diameterM) || 0);
+  const spacingM = Math.max(0, Number(array.spacingM) || 0);
+  const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
+  const axleStepM = diameterM + spacingM;
+  const groupStepM = perGroup * axleStepM + groupSpacingM;
+  if (![diameterM, axleStepM, groupStepM, start, end].every(Number.isFinite) ||
+    diameterM <= 0 ||
+    axleStepM <= 0 ||
+    groupStepM <= 0
+  ) return null;
+
+  // LSS is a compact leaf-spring suspension array. The 43M Zrínyi II reference
+  // shows that xOrigin+xOffset+length must not be used as the group end; doing
+  // that shifts the two LSS units rearward and clusters all visible wheels.
+  // Use the active Sprocket array span (start..legacyEnd), preserve the
+  // authored wheel gap and group gap, and return suspension-unit centres.
+  const direction = Math.sign(end - start) || 1;
+  const arrayCenter = (start + end) / 2;
+  const firstGroupCenter = arrayCenter - direction * ((count - 1) * groupStepM / 2);
+  return Array.from({ length: count }, (_unused, group) =>
+    firstGroupCenter + direction * group * groupStepM
+  );
+}
+
 function torsionBarRoadwheelGroupPositions(entry, count, start, end) {
   const array = entry && entry.array || {};
   const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
@@ -497,6 +534,8 @@ function expandedArrayPositions(entry, contactLengthM) {
   if (centeredHvssRoadwheelGroups) return centeredHvssRoadwheelGroups;
   const uniformRoadwheelGroups = uniformRoadwheelGroupPositions(entry, count, start, legacyEnd);
   if (uniformRoadwheelGroups) return uniformRoadwheelGroups;
+  const lssRoadwheelGroups = lssRoadwheelGroupPositions(entry, count, start, legacyEnd);
+  if (lssRoadwheelGroups) return lssRoadwheelGroups;
   const genericPairedRoadwheelGroups = genericPairedRoadwheelGroupPositions(
     entry,
     count,

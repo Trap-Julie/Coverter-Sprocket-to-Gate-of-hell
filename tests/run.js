@@ -103,6 +103,7 @@ const {
   wheelMeshFromObj,
   groupRoadwheelsForSuspension,
   runningGearLayout,
+  runningGearLayoutText,
   validateRunningGearLayout,
   validateRunningGearBoundary,
   runningGearBoundaryErrorMessage,
@@ -2536,6 +2537,124 @@ test('keeps 38M Toldi I torsion-bar roadwheel extents inside sprocket-idler limi
   );
 });
 
+test('uses active Sprocket span for LSS grouped roadwheel units', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'lss',
+    diameterM: 0.35,
+    mountScale: 1.25,
+    mountAssemblyLengthM: 1.18,
+    transform: { positionM: [0, -0.09, -1.59200013] },
+    array: {
+      spacingMode: 0,
+      count: 2,
+      syncLengthEnabled: false,
+      perGroup: 2,
+      interleaveOverlapFraction: 0.5,
+      groupingOffset: 0,
+      spacingM: 0.154,
+      groupSpacingM: 0.25,
+      lengthM: 5.55,
+      xOriginM: -2.775,
+      xOffsetM: 1.183,
+      yOffsetM: -0.09,
+      zOffsetM: 0,
+      angleDeg: 0
+    }
+  }, 5.55);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.629, 0.629]);
+});
+
+test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 5.55, rollersEnabled: true }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.9405, 0, 0] } },
+          { transform: { positionM: [0.9405, 0, 0] } }
+        ],
+        sprockets: [{
+          kind: 'sprocket',
+          suspensionKind: 'generic',
+          transform: { positionM: [-0.1, 0.0590000041, -2.374] },
+          diameterM: 0.65,
+          widthM: 0.3255,
+          wheelOffsetM: 0.0550000072,
+          perAxle: 1
+        }],
+        idlers: [{
+          kind: 'idler',
+          suspensionKind: 'generic',
+          transform: { positionM: [-0.1, 0.352000028, 2.42500019] },
+          diameterM: 0.6,
+          widthM: 0.14,
+          wheelOffsetM: 0.03,
+          perAxle: 2
+        }],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'lss',
+          transform: { positionM: [0, -0.09, -1.59200013] },
+          diameterM: 0.35,
+          widthM: 0.099999994,
+          spacingOnAxleM: 0.0899999961,
+          wheelOffsetM: 0.049999997,
+          perAxle: 2,
+          mountScale: 1.25,
+          mountAssemblyLengthM: 1.18,
+          array: {
+            spacingMode: 0,
+            count: 2,
+            syncLengthEnabled: false,
+            perGroup: 2,
+            interleaveOverlapFraction: 0.5,
+            groupingOffset: 0,
+            spacingM: 0.154,
+            groupSpacingM: 0.25,
+            lengthM: 5.55,
+            xOriginM: -2.775,
+            xOffsetM: 1.183,
+            yOffsetM: -0.09,
+            zOffsetM: 0,
+            angleDeg: 0
+          }
+        }]
+      }
+    }
+  });
+  const left = wheels.filter((wheel) => wheel.side === 'left');
+  const roadwheelCenters = [...new Set(left
+    .filter((wheel) => wheel.kind === 'roadwheel')
+    .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
+  assert.deepStrictEqual(roadwheelCenters, [-0.881, -0.377, 0.377, 0.881]);
+  const groups = groupRoadwheelsForSuspension(left);
+  assert.deepStrictEqual(groups.left.map((group) =>
+    Number((group.reduce((sum, wheel) => sum + wheel.sourcePosition[2], 0) / group.length).toFixed(6))
+  ), [-0.629, 0.629]);
+  const layout = runningGearLayout(wheels);
+  assert.strictEqual(layout.sides.left.suspensionUnits[0].suspensionKind, 'lss');
+  assert.strictEqual(layout.sides.left.suspensionUnits[1].distanceFromPreviousM, 1.258);
+  assert.strictEqual(
+    Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.rawGroupCenterM.toFixed(6)),
+    -0.629
+  );
+  assert.strictEqual(
+    Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.longitudinalOffsetM.toFixed(3)),
+    -0.252
+  );
+  assert.deepStrictEqual(
+    layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.transformPositionM,
+    [0, -0.09, -1.59200013]
+  );
+  const text = runningGearLayoutText(layout, 'lss');
+  assert.ok(text.includes('LSS UNIT 0: X=-0.629 DIST_PREV=n/a WHEELS=4'));
+  assert.ok(text.includes('RW0 X=-0.881 LOCAL_X=-0.252 GROUP=0 AXLE=0 WHEEL=0 RAW_GROUP=-0.629 LONG_OFF=-0.252'));
+  assert.ok(text.includes('LSS UNIT 1: X=0.629 DIST_PREV=1.258m WHEELS=4'));
+  assert.strictEqual(validateRunningGearBoundary(wheels).ok, true);
+});
+
 test('places compact HVSS wheel-array groups inside the authored track span', () => {
   const positions = expandedArrayPositions({
     kind: 'roadwheel',
@@ -3017,7 +3136,7 @@ test('preserves Sprocket wheel dimensions and part GUIDs', () => {
   assert.strictEqual(wheel.mountRearFacing, true);
 });
 
-test('recognizes Sprocket HVSS wheel mounts separately from VVSS and generic mounts', () => {
+test('recognizes Sprocket HVSS and LSS wheel mounts separately from VVSS and generic mounts', () => {
   const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
   document.blueprints.push({
     id: 940,
@@ -3049,6 +3168,16 @@ test('recognizes Sprocket HVSS wheel mounts separately from VVSS and generic mou
   const wheel = convertV2(document, fixture).mobility.runningGear.sprockets[0];
   assert.strictEqual(wheel.suspensionKind, 'hvss');
   assert.strictEqual(wheel.mountAssemblyLengthM, 1.3243);
+
+  document.blueprints.push({
+    id: 942,
+    type: 'trackWheelMount',
+    blueprint: { mountID: 'a5d242f0-ab76-4f51-b8c0-5ffd795c9130', scale: 1.25, rearFacing: true }
+  });
+  document.objects[document.objects.length - 1].wheelMountBlueprintVuid = 942;
+  const lssWheel = convertV2(document, fixture).mobility.runningGear.sprockets[0];
+  assert.strictEqual(lssWheel.suspensionKind, 'lss');
+  assert.strictEqual(lssWheel.mountAssemblyLengthM, 1.18);
 });
 
 test('extracts placed Sprocket fuel tanks into the mobility IR', () => {
