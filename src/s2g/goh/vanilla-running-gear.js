@@ -247,6 +247,28 @@ function wheelArrayHeightM(definition) {
   return Number(definition && definition.transform && definition.transform.positionM[1]);
 }
 
+function wheelArrayStartM(definition) {
+  const start = Number(definition && definition.transform && definition.transform.positionM[2]);
+  return Number.isFinite(start) ? start : 0;
+}
+
+function wheelArrayHeightAtM(definition, longitudinalM) {
+  const baseHeight = wheelArrayHeightM(definition);
+  const angleDeg = Number(definition && definition.array && definition.array.angleDeg);
+  if (!definition || !definition.array || !Number.isFinite(angleDeg) || Math.abs(angleDeg) <= 1e-9) {
+    return baseHeight;
+  }
+  const longitudinal = Number(longitudinalM);
+  if (!Number.isFinite(longitudinal)) return baseHeight;
+  const angleRad = angleDeg * Math.PI / 180;
+  return baseHeight + (longitudinal - wheelArrayStartM(definition)) * Math.tan(angleRad);
+}
+
+function wheelArrayLateralOffsetM(definition) {
+  const lateralOffset = Number(definition && definition.array && definition.array.zOffsetM);
+  return Number.isFinite(lateralOffset) ? lateralOffset : 0;
+}
+
 function automaticWheelInstances(ir) {
   const gear = ir.mobility && ir.mobility.runningGear;
   const track = ir.mobility && ir.mobility.tracks && ir.mobility.tracks[0];
@@ -265,10 +287,13 @@ function automaticWheelInstances(ir) {
     for (const [kind, definition] of definitions) {
       if (!definition) continue;
       const wheelOffsetM = Math.max(0, Number(definition.wheelOffsetM) || 0);
+      const arrayLateralOffsetM = definition.array ? wheelArrayLateralOffsetM(definition) : 0;
       const width = sideX + sideSign * (
-        Math.abs(Number(definition.transform.positionM[0]) || 0) + wheelOffsetM
+        Math.abs(Number(definition.transform.positionM[0]) || 0) +
+        wheelOffsetM +
+        arrayLateralOffsetM
       );
-      const height = wheelArrayHeightM(definition);
+      const fixedHeight = wheelArrayHeightM(definition);
       const perGroup = definition.array
         ? effectiveWheelArrayPerGroup(definition, kind)
         : 1;
@@ -304,6 +329,10 @@ function automaticWheelInstances(ir) {
                 ? axlePairOffset
                 : groupOffset;
             const longitudinalOffset = kind === 'roadwheel' || kind === 'roller' ? groupOffset : 0;
+            const finalLongitudinal = length + longitudinalOffset;
+            const height = definition.array
+              ? wheelArrayHeightAtM(definition, finalLongitudinal)
+              : fixedHeight;
             result.push({
               kind,
               objectVuid: definition.objectVuid,
@@ -320,14 +349,23 @@ function automaticWheelInstances(ir) {
               axleIndex,
               wheelIndex,
               perAxle,
-              sourcePosition: [width + sideSign * lateralOffset, height, length + longitudinalOffset],
+              sourcePosition: [width + sideSign * lateralOffset, height, finalLongitudinal],
               diameterM: Number(definition.diameterM),
               widthM: Number(definition.widthM),
               spacingOnAxleM: Number(definition.spacingOnAxleM || 0),
               array: definition.array ? {
                 ...definition.array,
                 sourcePerGroup: Number(definition.array.perGroup),
-                perGroup
+                perGroup,
+                sourcePlacement: {
+                  startM: wheelArrayStartM(definition),
+                  heightBaseM: wheelArrayHeightM(definition),
+                  angleDeg: Number(definition.array.angleDeg),
+                  zOffsetM: arrayLateralOffsetM,
+                  spacingMode: Number(definition.array.spacingMode),
+                  spacingM: Number(definition.array.spacingM),
+                  groupSpacingM: Number(definition.array.groupSpacingM)
+                }
               } : null
             });
           }
@@ -531,6 +569,8 @@ module.exports = {
   referencedVolumeViews,
   roadwheelLongitudinalAxleStepM,
   roadwheelLateralAxleStepM,
+  wheelArrayHeightAtM,
+  wheelArrayLateralOffsetM,
   automaticWheelInstances,
   sprocketTrackEnvelope,
   buildVanillaRunningGearFragment,

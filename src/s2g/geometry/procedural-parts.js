@@ -350,19 +350,25 @@ function authoredArrayEnd(entry, fallbackEnd) {
   return origin + offset + length;
 }
 
-const COMPACT_PAIRED_ROADWHEEL_MOUNT_GUIDS = new Set([
-  // Used by 41M 44 and AV-8 B. This Sprocket mount is a compact paired bogie:
-  // wheel-to-wheel spacing comes from the wheel array, while mount scale
-  // controls the suspension mesh. Reusing the mount visual length as wheel
-  // spacing pushes the pairs into the sprocket/idler area.
-  'a5d242f0-ab76-4f51-b8c0-5ffd795c9130'
-]);
-
 function isCompactPairedRoadwheelMount(entry) {
+  const array = entry && entry.array || {};
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  const diameterM = Math.max(0, Number(entry && entry.diameterM) || 0);
+  const spacingM = Math.max(0, Number(array.spacingM) || 0);
+  const mountScale = Math.max(0, Number(entry && entry.mountScale) || 0);
+  const mountAssemblyLengthM = Math.max(0, Number(entry && entry.mountAssemblyLengthM) || 0);
+  const wheelAxleStepM = diameterM + spacingM;
+  const mountVisualStepM = mountAssemblyLengthM * mountScale;
   return Boolean(entry) &&
     entry.kind === 'roadwheel' &&
     String(entry.suspensionKind || '').toLowerCase() === 'generic' &&
-    COMPACT_PAIRED_ROADWHEEL_MOUNT_GUIDS.has(String(entry.mountPartGuid || '').toLowerCase());
+    spacingMode === 0 &&
+    perGroup > 1 &&
+    Number.isFinite(wheelAxleStepM) &&
+    wheelAxleStepM > 0 &&
+    Number.isFinite(mountVisualStepM) &&
+    mountVisualStepM > wheelAxleStepM * 1.25;
 }
 
 function compactPairedRoadwheelAxleStepM(entry) {

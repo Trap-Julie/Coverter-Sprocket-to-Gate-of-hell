@@ -45,6 +45,95 @@ function supportTrackPath(circles, sampleCount = 1440) {
   return points;
 }
 
+function appendUniquePoint(points, point, epsilon = 1e-7) {
+  const previous = points[points.length - 1];
+  if (!previous || Math.hypot(point[0] - previous[0], point[1] - previous[1]) > epsilon) {
+    points.push(point);
+  }
+}
+
+function arcPoints(circle, startAngle, endAngle, steps) {
+  return Array.from({ length: steps + 1 }, (_unused, index) => {
+    const fraction = index / steps;
+    const angle = startAngle + (endAngle - startAngle) * fraction;
+    return [
+      circle.center[0] + circle.radius * Math.cos(angle),
+      circle.center[1] + circle.radius * Math.sin(angle)
+    ];
+  });
+}
+
+function uniqueCircles(circles) {
+  const seen = new Set();
+  return circles.filter((circle) => {
+    const key = [
+      circle.kind || 'wheel',
+      circle.index === undefined ? '' : circle.index,
+      Number(circle.center && circle.center[0]).toFixed(6),
+      Number(circle.center && circle.center[1]).toFixed(6),
+      Number(circle.radius).toFixed(6)
+    ].join(':');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function wheelGuidedTrackPath(circles, arcSampleCount = 18) {
+  const valid = (circles || []).filter((circle) =>
+    circle &&
+    Array.isArray(circle.center) &&
+    circle.center.length >= 2 &&
+    circle.center.every((value) => Number.isFinite(Number(value))) &&
+    Number.isFinite(Number(circle.radius)) &&
+    Number(circle.radius) > 0
+  ).map((circle) => ({
+    ...circle,
+    center: [Number(circle.center[0]), Number(circle.center[1])],
+    radius: Number(circle.radius),
+    kind: String(circle.kind || '')
+  }));
+  if (valid.length < 2) return null;
+  if (!valid.some((circle) => ['sprocket', 'idler', 'roller', 'roadwheel'].includes(circle.kind))) return null;
+
+  const sortedByLength = [...valid].sort((left, right) => left.center[0] - right.center[0]);
+  const rear = sortedByLength[0];
+  const front = sortedByLength[sortedByLength.length - 1];
+  if (Math.abs(front.center[0] - rear.center[0]) <= 1e-6) return null;
+
+  const roadwheels = valid.filter((circle) => circle.kind === 'roadwheel');
+  const rollers = valid.filter((circle) => circle.kind === 'roller');
+  const lower = uniqueCircles([rear, ...(roadwheels.length ? roadwheels : []), front])
+    .sort((left, right) => left.center[0] - right.center[0]);
+  const upper = uniqueCircles([front, ...(rollers.length ? rollers : []), rear])
+    .sort((left, right) => right.center[0] - left.center[0]);
+  if (lower.length < 2 || upper.length < 2) return null;
+
+  const points = [];
+  for (const circle of lower) {
+    appendUniquePoint(points, [circle.center[0], circle.center[1] - circle.radius]);
+  }
+  for (const point of arcPoints(front, -Math.PI / 2, Math.PI / 2, arcSampleCount)) {
+    appendUniquePoint(points, point);
+  }
+  for (const circle of upper) {
+    appendUniquePoint(points, [circle.center[0], circle.center[1] + circle.radius]);
+  }
+  for (const point of arcPoints(rear, Math.PI / 2, Math.PI * 1.5, arcSampleCount)) {
+    appendUniquePoint(points, point);
+  }
+  const closingDistance = Math.hypot(
+    points[0][0] - points[points.length - 1][0],
+    points[0][1] - points[points.length - 1][1]
+  );
+  if (points.length < 4 || closingDistance > Math.max(rear.radius, front.radius) * 0.05) return null;
+  return points;
+}
+
+function sprocketTrackPath(circles, sampleCount = 1440) {
+  return wheelGuidedTrackPath(circles) || supportTrackPath(circles, sampleCount);
+}
+
 function closedPolylineMetrics(points) {
   const segments = [];
   let perimeter = 0;
@@ -117,13 +206,22 @@ function wheelMeshFromObj(source, wheel, partInfo, gemScale, material) {
 function groupRoadwheelsForSuspension(instances) {
   const result = { left: [], right: [] };
   for (const side of ['left', 'right']) {
+    const groups = new Map();
     const wheels = instances.filter((wheel) => wheel.side === side && wheel.kind === 'roadwheel');
-    const perGroup = Math.max(1, Number(wheels[0] && wheels[0].array && wheels[0].array.perGroup || 1));
-    const perAxle = Math.max(1, Number(wheels[0] && wheels[0].perAxle || 1));
-    const wheelsPerSuspension = perGroup * perAxle;
-    for (let start = 0; start < wheels.length; start += wheelsPerSuspension) {
-      result[side].push(wheels.slice(start, start + wheelsPerSuspension));
+    for (const [fallbackIndex, wheel] of wheels.entries()) {
+      const groupIndex = Number.isFinite(Number(wheel.groupIndex))
+        ? Number(wheel.groupIndex)
+        : fallbackIndex;
+      if (!groups.has(groupIndex)) groups.set(groupIndex, []);
+      groups.get(groupIndex).push(wheel);
     }
+    result[side] = [...groups.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([, group]) => group.sort((left, right) =>
+        Number(left.axleIndex || 0) - Number(right.axleIndex || 0) ||
+        Number(left.wheelIndex || 0) - Number(right.wheelIndex || 0) ||
+        Number(left.index || 0) - Number(right.index || 0)
+      ));
   }
   return result;
 }
@@ -394,13 +492,24 @@ function trackSkinInfluence(pointM, groups, pitchM) {
   };
 }
 
+function downsamplePoints(points, maximum = 96) {
+  if (!Array.isArray(points) || points.length <= maximum) {
+    return (points || []).map((point) => point.map((value) => Number(value.toFixed(6))));
+  }
+  const step = points.length / maximum;
+  return Array.from({ length: maximum }, (_unused, index) => {
+    const source = points[Math.min(points.length - 1, Math.floor(index * step))];
+    return source.map((value) => Number(value.toFixed(6)));
+  });
+}
+
 function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material, roadwheelGroups = []) {
   const scales = {
     width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
     thickness: Number(belt.heightM) / (Number(partInfo.thickness) / 1000),
     length: Number(belt.depthM) / (Number(partInfo.length) / 1000)
   };
-  const pathPoints = supportTrackPath(circles);
+  const pathPoints = sprocketTrackPath(circles);
   const metrics = closedPolylineMetrics(pathPoints);
   const requestedPitchM = Number(belt.pitchM);
   const linkCount = Math.max(8, Math.round(metrics.perimeter / requestedPitchM));
@@ -455,6 +564,7 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material,
     perimeterM: metrics.perimeter,
     scales,
     circles,
+    pathPoints: downsamplePoints(pathPoints),
     pathPointCount: pathPoints.length,
     skinGroups,
     skinStatistics,
@@ -474,6 +584,123 @@ function circlesFromWheelInstances(instances) {
     center: [wheel.sourcePosition[2], wheel.sourcePosition[1]],
     radius: wheel.diameterM / 2
   }));
+}
+
+function wheelLayoutEntry(wheel) {
+  return {
+    kind: wheel.kind,
+    side: wheel.side,
+    index: wheel.index,
+    groupIndex: Number.isFinite(Number(wheel.groupIndex)) ? Number(wheel.groupIndex) : null,
+    axleIndex: Number.isFinite(Number(wheel.axleIndex)) ? Number(wheel.axleIndex) : null,
+    wheelIndex: Number.isFinite(Number(wheel.wheelIndex)) ? Number(wheel.wheelIndex) : null,
+    suspensionKind: wheel.suspensionKind || 'generic',
+    diameterM: Number(wheel.diameterM),
+    widthM: Number(wheel.widthM),
+    sourcePosition: wheel.sourcePosition.map((value) => Number(Number(value).toFixed(6))),
+    array: wheel.array ? {
+      spacingMode: Number(wheel.array.spacingMode),
+      count: Number(wheel.array.count),
+      sourcePerGroup: Number(wheel.array.sourcePerGroup),
+      perGroup: Number(wheel.array.perGroup),
+      spacingM: Number(wheel.array.spacingM),
+      groupSpacingM: Number(wheel.array.groupSpacingM),
+      lengthM: Number(wheel.array.lengthM),
+      xOffsetM: Number(wheel.array.xOffsetM),
+      yOffsetM: Number(wheel.array.yOffsetM),
+      zOffsetM: Number(wheel.array.zOffsetM),
+      angleDeg: Number(wheel.array.angleDeg),
+      sourcePlacement: wheel.array.sourcePlacement || null
+    } : null
+  };
+}
+
+function runningGearLayout(instances) {
+  const bySide = {};
+  for (const side of ['left', 'right']) {
+    const wheels = (instances || [])
+      .filter((wheel) => wheel && wheel.side === side)
+      .sort((left, right) =>
+        Number(left.sourcePosition && left.sourcePosition[2] || 0) -
+        Number(right.sourcePosition && right.sourcePosition[2] || 0) ||
+        String(left.kind || '').localeCompare(String(right.kind || '')) ||
+        Number(left.index || 0) - Number(right.index || 0)
+      );
+    const roadwheels = wheels.filter((wheel) => wheel.kind === 'roadwheel');
+    bySide[side] = {
+      wheelCount: wheels.length,
+      roadwheelCount: roadwheels.length,
+      suspensionKinds: [...new Set(wheels.map((wheel) => wheel.suspensionKind || 'generic'))],
+      wheelArrays: [...new Map(roadwheels.map((wheel) => [
+        `${wheel.suspensionKind || 'generic'}:${wheel.array && wheel.array.spacingMode}:${wheel.array && wheel.array.perGroup}:${wheel.array && wheel.array.count}`,
+        {
+          suspensionKind: wheel.suspensionKind || 'generic',
+          spacingMode: wheel.array ? Number(wheel.array.spacingMode) : null,
+          count: wheel.array ? Number(wheel.array.count) : null,
+          sourcePerGroup: wheel.array ? Number(wheel.array.sourcePerGroup) : null,
+          perGroup: wheel.array ? Number(wheel.array.perGroup) : null,
+          spacingM: wheel.array ? Number(wheel.array.spacingM) : null,
+          groupSpacingM: wheel.array ? Number(wheel.array.groupSpacingM) : null,
+          angleDeg: wheel.array ? Number(wheel.array.angleDeg) : null,
+          zOffsetM: wheel.array ? Number(wheel.array.zOffsetM) : null
+        }
+      ])).values()],
+      wheels: wheels.map(wheelLayoutEntry)
+    };
+  }
+  return {
+    source: 'Sprocket running gear IR',
+    mapping: 'wheel centres are generated from Sprocket wheel arrays before GoH GEM conversion',
+    sides: bySide
+  };
+}
+
+function validateRunningGearLayout(layout, tracks = null) {
+  const warnings = [];
+  const errors = [];
+  for (const sideName of ['left', 'right']) {
+    const side = layout && layout.sides && layout.sides[sideName];
+    if (!side) {
+      errors.push(`missing running gear side: ${sideName}`);
+      continue;
+    }
+    const badWheel = side.wheels.find((wheel) =>
+      !Array.isArray(wheel.sourcePosition) ||
+      wheel.sourcePosition.length !== 3 ||
+      wheel.sourcePosition.some((value) => !Number.isFinite(Number(value))) ||
+      !Number.isFinite(Number(wheel.diameterM)) ||
+      Number(wheel.diameterM) <= 0
+    );
+    if (badWheel) errors.push(`invalid ${sideName} wheel placement for ${badWheel.kind} ${badWheel.index}`);
+    const sortedRoadwheels = side.wheels
+      .filter((wheel) => wheel.kind === 'roadwheel')
+      .sort((left, right) => Number(left.sourcePosition[2]) - Number(right.sourcePosition[2]));
+    for (let index = 1; index < sortedRoadwheels.length; index += 1) {
+      const previous = sortedRoadwheels[index - 1];
+      const current = sortedRoadwheels[index];
+      const dx = Number(current.sourcePosition[2]) - Number(previous.sourcePosition[2]);
+      const dz = Math.abs(Number(current.sourcePosition[1]) - Number(previous.sourcePosition[1]));
+      const sameLayer = dz < Math.min(Number(previous.diameterM), Number(current.diameterM)) * 0.2;
+      const minimumPitch = Math.min(Number(previous.diameterM), Number(current.diameterM)) * 0.35;
+      if (sameLayer && dx > 0 && dx < minimumPitch) {
+        warnings.push(`${sideName} roadwheels ${previous.index}/${current.index} are very close (${dx.toFixed(3)} m)`);
+      }
+    }
+  }
+  if (tracks) {
+    if (!Number.isFinite(Number(tracks.perimeterM)) || Number(tracks.perimeterM) <= 0) {
+      errors.push('track perimeter is invalid');
+    }
+    if (!Number.isFinite(Number(tracks.appliedPitchM)) || Number(tracks.appliedPitchM) <= 0) {
+      errors.push('track pitch is invalid');
+    }
+    if (Number(tracks.pathPointCount) < 3) errors.push('track path is degenerate');
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings
+  };
 }
 
 function median(values) {
@@ -773,6 +1000,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const trackLocalBounds = calculateBounds(tracks.chunks.flatMap((mesh) =>
     mesh.vertices.map((vertex) => vertex.position)
   ));
+  const layout = runningGearLayout(instances);
+  const layoutValidation = validateRunningGearLayout(layout, tracks);
   const trackFiles = { left: [], right: [] };
   for (const sideName of ['left', 'right']) {
     const sideCode = sideName === 'left' ? 'l' : 'r';
@@ -942,6 +1171,10 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       },
       rollersEnabled: Boolean(ir.mobility.tracks[0].rollersEnabled),
       lateralPlacement,
+      runningGearLayout: layout,
+      validation: {
+        runningGear: layoutValidation
+      },
       track: {
         segmentPartGuid: beltPart.guid,
         segmentPartName: beltPart.name,
@@ -952,6 +1185,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         chunkCountPerSide: tracks.chunks.length,
         files: trackFiles,
         localBounds: trackLocalBounds,
+        pathPoints: tracks.pathPoints,
+        pathPointCount: tracks.pathPointCount,
         scales: tracks.scales,
         widthCentering: tracks.widthCentering,
         skinGroups: tracks.skinGroups,
@@ -964,9 +1199,13 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
 
 module.exports = {
   supportTrackPath,
+  wheelGuidedTrackPath,
+  sprocketTrackPath,
   closedPolylineMetrics,
   sampleClosedPolyline,
   circlesFromWheelInstances,
+  runningGearLayout,
+  validateRunningGearLayout,
   wheelMeshFromObj,
   groupRoadwheelsForSuspension,
   sprocketSuspensionProfile,

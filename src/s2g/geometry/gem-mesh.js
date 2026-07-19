@@ -8,6 +8,7 @@ const {
 const { APPLIED_HUMAN_SCALE } = require('./human-scale');
 
 const SPROCKET_TO_GEM_SCALE = APPLIED_HUMAN_SCALE;
+const MAX_GEM_SOURCE_VERTICES = 250000;
 
 function sprocketToGem(point, scale = SPROCKET_TO_GEM_SCALE) {
   const lateral = -Number(point[0]) * scale;
@@ -239,8 +240,11 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
   }
 
   if (!vertices.length || !indices.length) throw new Error('Vehicle IR contains no exportable GEM geometry.');
-  if (vertices.length > 65535) {
-    throw new Error(`Vehicle GEM mesh has ${vertices.length} vertices; mesh splitting is required.`);
+  if (vertices.length > MAX_GEM_SOURCE_VERTICES) {
+    throw new Error(
+      `Vehicle GEM mesh has ${vertices.length} vertices; converter global budget is ${MAX_GEM_SOURCE_VERTICES}. ` +
+      'Reduce exported geometry or split generation before EPLY encoding.'
+    );
   }
   const bounds = calculateBounds(vertices.map((vertex) => vertex.position));
   return {
@@ -273,6 +277,7 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
 
 module.exports = {
   SPROCKET_TO_GEM_SCALE,
+  MAX_GEM_SOURCE_VERTICES,
   sprocketToGem,
   sourceHullHeight,
   resolveGemScale,

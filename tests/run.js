@@ -64,7 +64,11 @@ const {
   buildSprocketArmorVolumes
 } = require('../src/s2g/geometry/sprocket-armor-volumes');
 const { generateMeshSpike, validateMeshSpike } = require('../src/s2g/goh/mesh-spike');
-const { sprocketToGem, buildGemVehicleMesh } = require('../src/s2g/geometry/gem-mesh');
+const {
+  sprocketToGem,
+  buildGemVehicleMesh,
+  MAX_GEM_SOURCE_VERTICES
+} = require('../src/s2g/geometry/gem-mesh');
 const { decodeLz4Block } = require('../src/s2g/sprocket/unityfs');
 const {
   RAW_HUMAN_SCALE,
@@ -92,10 +96,14 @@ const { addMeshTangents } = require('../src/s2g/geometry/mesh-tangents');
 const { parseObj, ensureGemWinding } = require('../src/s2g/geometry/obj-mesh');
 const {
   supportTrackPath,
+  wheelGuidedTrackPath,
+  sprocketTrackPath,
   closedPolylineMetrics,
   resolveLateralPlacement,
   wheelMeshFromObj,
   groupRoadwheelsForSuspension,
+  runningGearLayout,
+  validateRunningGearLayout,
   trackMeshesFromObj,
   trackSkinGroups,
   trackSkinInfluence,
@@ -2244,6 +2252,36 @@ test('maps Sprocket plate structures into a clockwise GEM EPLY mesh', () => {
   assert.ok(resized.statistics.scale > 20);
 });
 
+test('allows high-detail vehicle geometry up to the converter global mesh budget before split', () => {
+  const faceCount = 8500;
+  const vertices = [];
+  const faces = [];
+  for (let index = 0; index < faceCount; index += 1) {
+    const base = vertices.length;
+    const x = index * 0.001;
+    vertices.push(
+      [x, 0, 0],
+      [x + 0.0005, 0, 0],
+      [x + 0.0005, 1, 0],
+      [x, 1, 0]
+    );
+    faces.push({ indices: [base, base + 1, base + 2, base + 3] });
+  }
+  const mesh = buildGemVehicleMesh({
+    scene: {
+      nodes: [{ objectVuid: 0, parentVuid: -1, transform: { positionM: [0, 0, 0], rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1] } }]
+    },
+    structures: [{
+      objectVuid: 0,
+      role: 'hull',
+      mesh: { vertices, faces }
+    }]
+  });
+  assert.ok(mesh.vertices.length > 65535);
+  assert.ok(mesh.vertices.length < MAX_GEM_SOURCE_VERTICES);
+  assert.strictEqual(mesh.statistics.vertexCount, faceCount * 8);
+});
+
 test('mirrors implicit Sprocket symmetric hull attachment structures', () => {
   const ir = analyzeBlueprint(fixture);
   const hull = ir.structures.find((structure) => structure.role === 'hull');
@@ -2642,6 +2680,92 @@ test('applies Sprocket wheel offset laterally away from the hull', () => {
   const right = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'right');
   assert.strictEqual(Number(left.sourcePosition[0].toFixed(6)), -0.55);
   assert.strictEqual(Number(right.sourcePosition[0].toFixed(6)), 0.55);
+});
+
+test('applies Sprocket wheel-array lateral offset symmetrically by side', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'generic',
+          transform: { positionM: [0.02, 0.1, -1] },
+          diameterM: 0.4,
+          widthM: 0.1,
+          spacingOnAxleM: 0,
+          wheelOffsetM: 0.05,
+          perAxle: 1,
+          array: {
+            spacingMode: 0,
+            count: 1,
+            perGroup: 1,
+            spacingM: 0,
+            lengthM: 3,
+            xOffsetM: 0,
+            zOffsetM: 0.03
+          }
+        }]
+      }
+    }
+  });
+  const left = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
+  const right = wheels.find((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'right');
+  assert.strictEqual(Number(left.sourcePosition[0].toFixed(6)), -0.6);
+  assert.strictEqual(Number(right.sourcePosition[0].toFixed(6)), 0.6);
+  assert.strictEqual(left.array.sourcePlacement.zOffsetM, 0.03);
+});
+
+test('applies Sprocket wheel-array angle to generated wheel heights', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 4, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.5, -2] },
+          diameterM: 0.4,
+          widthM: 0.1,
+          spacingOnAxleM: 0,
+          perAxle: 1,
+          mountScale: 1,
+          array: {
+            spacingMode: 0,
+            count: 3,
+            perGroup: 1,
+            spacingM: 0,
+            lengthM: 4,
+            xOffsetM: 0,
+            yOffsetM: 0.1,
+            angleDeg: 10
+          }
+        }]
+      }
+    }
+  }).filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
+  assert.deepStrictEqual(
+    wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))),
+    [-2, 0, 2]
+  );
+  assert.deepStrictEqual(
+    wheels.map((wheel) => Number(wheel.sourcePosition[1].toFixed(6))),
+    [0.1, 0.452654, 0.805308]
+  );
 });
 
 test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
@@ -3289,12 +3413,12 @@ test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
   assert.ok(Math.abs(visualGapM - runningGear.roadwheels[0].array.spacingM) < 1e-9);
 });
 
-test('uses Sprocket wheel spacing for 41M44/AV8B compact paired roadwheel mounts', () => {
+test('uses Sprocket wheel spacing for compact paired generic roadwheel mounts', () => {
   const roadwheel = {
     kind: 'roadwheel',
     objectVuid: 36,
     suspensionKind: 'generic',
-    mountPartGuid: 'a5d242f0-ab76-4f51-b8c0-5ffd795c9130',
+    mountPartGuid: 'unlisted-compact-paired-mount-guid',
     mountScale: 0.6,
     mountAssemblyLengthM: 1.18,
     mountRearFacing: true,
@@ -3422,6 +3546,47 @@ test('centres Sprocket track link meshes on the belt centreline', () => {
   assert.ok(Math.abs((before.min[1] + before.max[1]) / 2) > 0.1);
   assert.ok(Math.abs((after.min[1] + after.max[1]) / 2) < 1e-9);
   assert.ok(Math.abs(after.size[1] - 4) < 1e-9);
+});
+
+test('records running-gear layout diagnostics from generated wheel instances', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'torsion_bar',
+          transform: { positionM: [0, 0.1, -1] },
+          diameterM: 0.4,
+          widthM: 0.1,
+          perAxle: 1,
+          array: {
+            spacingMode: 2,
+            count: 2,
+            perGroup: 2,
+            spacingM: 0.2,
+            groupSpacingM: 0.3,
+            lengthM: 3,
+            xOriginM: -1.5,
+            xOffsetM: 0
+          }
+        }]
+      }
+    }
+  });
+  const layout = runningGearLayout(wheels);
+  const validation = validateRunningGearLayout(layout, { perimeterM: 4, appliedPitchM: 0.1, pathPointCount: 16 });
+  assert.strictEqual(layout.sides.left.roadwheelCount, 4);
+  assert.strictEqual(layout.sides.left.wheelArrays[0].suspensionKind, 'torsion_bar');
+  assert.strictEqual(validation.ok, true);
+  assert.deepStrictEqual(validation.errors, []);
 });
 
 test('writes generated cannon faces with GEM clockwise exterior winding', () => {
@@ -3604,6 +3769,52 @@ test('builds a closed taut-track envelope around wheel circles', () => {
   assert.ok(points.length > 100);
   assert.ok(metrics.perimeter > 8);
   assert.ok(Math.min(...points.map((point) => point[1])) <= -0.19);
+});
+
+test('builds a wheel-guided Sprocket track path through sloped return rollers', () => {
+  const circles = [
+    { kind: 'sprocket', index: 0, center: [-2.2, 0.42], radius: 0.42 },
+    { kind: 'roadwheel', index: 1, center: [-1.1, 0.25], radius: 0.25 },
+    { kind: 'roadwheel', index: 2, center: [0.1, 0.32], radius: 0.25 },
+    { kind: 'roadwheel', index: 3, center: [1.2, 0.39], radius: 0.25 },
+    { kind: 'roller', index: 4, center: [-1.1, 0.82], radius: 0.12 },
+    { kind: 'roller', index: 5, center: [0.1, 0.92], radius: 0.12 },
+    { kind: 'roller', index: 6, center: [1.2, 1.02], radius: 0.12 },
+    { kind: 'idler', index: 7, center: [2.3, 0.8], radius: 0.34 }
+  ];
+  const points = wheelGuidedTrackPath(circles);
+  const hasPoint = (x, z) => points.some((point) =>
+    Math.abs(point[0] - x) < 1e-9 &&
+    Math.abs(point[1] - z) < 1e-9
+  );
+  assert.ok(points.length > 20);
+  assert.ok(hasPoint(-1.1, 0.94));
+  assert.ok(hasPoint(0.1, 1.04));
+  assert.ok(hasPoint(1.2, 1.14));
+  assert.ok(hasPoint(-1.1, 0));
+  assert.ok(hasPoint(0.1, 0.07));
+  assert.ok(hasPoint(1.2, 0.14));
+  const metrics = closedPolylineMetrics(points);
+  assert.ok(metrics.perimeter > 8);
+});
+
+test('uses the wheel-guided path for Sprocket wheel circles and keeps generic fallback untouched', () => {
+  const sprocketPoints = sprocketTrackPath([
+    { kind: 'sprocket', center: [-1, 0.5], radius: 0.3 },
+    { kind: 'roller', center: [0, 0.9], radius: 0.1 },
+    { kind: 'idler', center: [1, 0.7], radius: 0.3 },
+    { kind: 'roadwheel', center: [0, 0.2], radius: 0.2 }
+  ]);
+  assert.ok(sprocketPoints.some((point) =>
+    Math.abs(point[0]) < 1e-9 &&
+    Math.abs(point[1] - 1) < 1e-9
+  ));
+  const fallbackPoints = sprocketTrackPath([
+    { center: [-1, 0.5], radius: 0.3 },
+    { center: [1, 0.7], radius: 0.3 },
+    { center: [0, 0.2], radius: 0.2 }
+  ], 360);
+  assert.ok(fallbackPoints.length > 100);
 });
 
 test('maps wheel meshes into the GoH revolute-bone frame without changing their pose', () => {
