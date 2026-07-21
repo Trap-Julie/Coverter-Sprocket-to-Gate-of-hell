@@ -6,7 +6,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { discoverGamePaths } = require('../s2g/path-discovery');
+const { analyzeBlueprint } = require('../s2g/sprocket');
 const { buildLoadoutAnalysis } = require('../s2g/loadout-editor');
+const { classificationProfile, normalizeVehicleType } = require('../s2g/goh/playable-vehicle');
 const { buildPreviewScene } = require('./preview');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -29,6 +31,18 @@ function slugify(value) {
     .replace(/^_+|_+$/g, '')
     .toLowerCase();
   return slug || 'vehicle';
+}
+
+function factionFromBlueprint(source, factionsRoot) {
+  const relative = path.relative(path.resolve(factionsRoot), path.resolve(source));
+  const first = relative.split(path.sep).find((segment) => segment && segment !== '.' && segment !== '..');
+  return first || 's2g';
+}
+
+function defaultVehicleFolderForFaction(faction, vehicleType) {
+  const factionSegment = slugify(faction || 's2g');
+  const profile = classificationProfile(normalizeVehicleType(vehicleType));
+  return ['s2g', factionSegment, profile.directory].join('/');
 }
 
 function isPathInside(root, candidate) {
@@ -239,8 +253,12 @@ function conversionRequest(body) {
     ? path.join(DEFAULT_JOB_ROOT, `${modName}-${stamp}.loadout.json`)
     : null;
   if (loadoutFile) fs.writeFileSync(loadoutFile, `${JSON.stringify(body.loadout, null, 2)}\n`, 'utf8');
-  const vehicleType = body.vehicleType == null ? '' : String(body.vehicleType).trim();
-  const vehicleFolder = body.vehicleFolder == null ? '' : String(body.vehicleFolder).trim();
+  const requestedVehicleType = body.vehicleType == null ? '' : String(body.vehicleType).trim();
+  const sourceFaction = factionFromBlueprint(source, factions);
+  const analyzed = requestedVehicleType ? null : analyzeBlueprint(source);
+  const resolvedVehicleType = requestedVehicleType || analyzed.classification.type;
+  const manualVehicleFolder = body.vehicleFolder == null ? '' : String(body.vehicleFolder).trim();
+  const vehicleFolder = manualVehicleFolder || defaultVehicleFolderForFaction(sourceFaction, resolvedVehicleType);
   const args = [
     'convert', source,
     '--sprocket', sprocket,
@@ -252,7 +270,7 @@ function conversionRequest(body) {
     '--progress-json'
   ];
   if (directLocalMod) args.push('--merge-local-mod');
-  if (vehicleType) args.push('--vehicle-type', vehicleType);
+  if (requestedVehicleType) args.push('--vehicle-type', requestedVehicleType);
   if (vehicleFolder) args.push('--vehicle-folder', vehicleFolder);
   if (loadoutFile) args.push('--loadout', loadoutFile);
   return {
@@ -263,8 +281,10 @@ function conversionRequest(body) {
       cancelFile,
       loadoutFile,
       goh,
-      vehicleType: vehicleType || null,
+      vehicleType: requestedVehicleType || null,
       vehicleFolder: vehicleFolder || null,
+      sourceFaction,
+      automaticVehicleFolder: !manualVehicleFolder,
       directLocalMod
     }
   };
@@ -380,11 +400,18 @@ function createRequestHandler(options = {}) {
         const sprocket = requireDirectory(body.sprocket, 'Installation Sprocket');
         const goh = requireDirectory(body.goh, 'Installation Gates of Hell');
         const source = requireBlueprint(body.source, factions);
-        return sendJson(response, 200, buildLoadoutAnalysis(source, {
+        const analysis = buildLoadoutAnalysis(source, {
           sprocketInstall: sprocket,
           gohInstall: goh,
           vehicleType: body.vehicleType || null
-        }));
+        });
+        const sourceFaction = factionFromBlueprint(source, factions);
+        analysis.vehicle.faction = sourceFaction;
+        analysis.destination = {
+          faction: sourceFaction,
+          vehicleFolder: defaultVehicleFolderForFaction(sourceFaction, analysis.vehicle.classification)
+        };
+        return sendJson(response, 200, analysis);
       }
       if (request.method === 'GET' && /^\/api\/jobs\/[a-f0-9]+$/.test(url.pathname)) {
         const id = url.pathname.split('/').pop();
@@ -487,6 +514,8 @@ module.exports = {
   PROJECT_ROOT,
   DEFAULT_OUTPUT_ROOT,
   slugify,
+  factionFromBlueprint,
+  defaultVehicleFolderForFaction,
   isPathInside,
   listBlueprints,
   conversionRequest,

@@ -1,8 +1,340 @@
 'use strict';
 
+const I18N = {
+  en: {
+    brandEyebrow: 'Native converter',
+    brandName: 'Sprocket → GoH',
+    navSetup: 'Setup',
+    navVehicle: 'Vehicle',
+    navLoadout: 'Loadout',
+    navPreview: 'Preview',
+    navExport: 'Export',
+    navLogs: 'Logs / Tools',
+    workflowTitle: 'Workflow',
+    workflowSetup: 'Detect paths',
+    workflowVehicle: 'Select vehicle',
+    workflowConfigure: 'Configure loadout',
+    workflowConvert: 'Convert and install',
+    appTitle: 'Sprocket to Gates of Hell Converter',
+    noVehicleSelected: 'No vehicle selected',
+    initializing: 'Initializing',
+    language: 'Language',
+    setupTitle: 'Setup',
+    detectPaths: 'Detect paths',
+    sprocket: 'Sprocket',
+    goh: 'Gates of Hell',
+    blueprints: 'Blueprints',
+    editPaths: 'Edit installation paths',
+    sprocketPath: 'Sprocket path',
+    gohPath: 'Gates of Hell path',
+    factionsPath: 'Sprocket factions path',
+    vehicleTitle: 'Vehicle',
+    loading: 'Loading…',
+    blueprint: 'Blueprint',
+    chooseVehicle: 'Choose a vehicle…',
+    selectedVehicle: 'Selected vehicle',
+    none: 'None',
+    faction: 'Faction',
+    vehicleType: 'Vehicle type',
+    blueprintState: 'Blueprint',
+    modName: 'Mod name',
+    scale: 'GEM scale',
+    autoSprocket: 'Auto Sprocket',
+    exportDestination: 'Export destination',
+    destinationHelp: 'Default destination is resolved from the Sprocket faction. Advanced settings can override it.',
+    advancedSettings: 'Advanced settings',
+    vehicleFolder: 'Folder under -vehicle',
+    vehicleFolderPlaceholder: 'example: s2g/hungary/tank_light',
+    localModPath: 'Existing local mod',
+    localModPathPlaceholder: 'example: E:\\SteamLibrary\\steamapps\\common\\Call to Arms - Gates of Hell\\mods\\my_local_mod',
+    convertVehicle: 'Convert vehicle',
+    cancel: 'Cancel',
+    loadoutTitle: 'Loadout',
+    analysis: 'Analysis',
+    loadoutSummaryIdle: 'Analyze a blueprint to configure armament, crew, ammunition and audio.',
+    tabArmament: 'Armament',
+    tabMgs: 'Machine guns',
+    tabCrew: 'Crew',
+    tabEngine: 'Engine / Audio',
+    cannonsAmmo: 'Cannons and ammunition',
+    mgPositions: '3D MG positions',
+    mgHelp: 'Each MG uses the Sprocket decoration position, orientation and calculated movement limits.',
+    visibleCrew: 'Visible crew',
+    crewHelp: 'Visible crew can be seen and exposed outside the vehicle. Internal crew remains protected inside.',
+    engineSound: 'Engine sound',
+    engineHelp: 'Auto keeps the current behavior. You can force a vanilla GoH engine profile.',
+    engineProfile: 'Engine profile',
+    previewTitle: '3D Preview',
+    noConversionLoaded: 'No conversion loaded',
+    previewIdle: 'Convert the vehicle to inspect the generated GoH mesh before installation.',
+    exportTitle: 'Export',
+    ready: 'Ready',
+    selectBlueprintStart: 'Select a blueprint to begin.',
+    openPreview: 'Open preview',
+    installToGoh: 'Install to Gates of Hell',
+    alreadyLocalMod: 'Already in local mod',
+    maintenance: 'Maintenance',
+    uninstall: 'Uninstall',
+    restoreBackup: 'Restore backup',
+    clearCache: 'Clear managed cache',
+    logsTitle: 'Logs and tools',
+    clearDisplay: 'Clear display',
+    noOperation: 'No operation running.',
+    detected: 'Detected',
+    missing: 'Missing',
+    incomplete: 'Incomplete',
+    detecting: 'Detecting…',
+    pathsDetected: 'Installations detected',
+    pathsIncomplete: 'Paths incomplete',
+    serverUnavailable: 'Server unavailable',
+    searching: 'Searching…',
+    invalidPath: 'Invalid path',
+    blueprintCount: '{count} blueprint{plural}',
+    selected: 'Selected',
+    autoDestination: 'Auto after analysis',
+    customDestination: 'Manual override',
+    destinationTemplate: '{mod} → resource/entity/-vehicle.pak/{folder}',
+    optionalShells: 'Optional: edit multiple shell types. Every enabled shell is saved, not only the open one.',
+    editShell: 'Edit {type}',
+    penetrationLabel: 'Penetration 0 / 100 / 500 / 1000 / 1500 m (mm)',
+    modifiedType: 'Modified type',
+    velocity: 'Velocity (m/s)',
+    mass: 'Mass (kg)',
+    explosiveFiller: 'Explosive filler (kg)',
+    shellInvalid: 'Invalid values or no shell of this type in inventory.',
+    crewNone: 'No occupied crew position found in the blueprint.',
+    visibleOutside: 'Visible outside',
+    unknownPlace: 'unknown place',
+    driver: 'Driver',
+    gunner: 'Gunner',
+    commander: 'Commander',
+    loader: 'Loader',
+    radio: 'Radio',
+    machine_gunner: 'Machine gunner',
+    crew: 'Crew',
+    auto: 'Auto',
+    recommended: 'Recommended · ',
+    otherEngineSounds: '──────── other sounds ────────',
+    engineOptionCount: '{count} engine option(s)',
+    unknownCaliber: 'unknown caliber',
+    autoGun: 'auto gun',
+    match: 'match',
+    capacity: 'capacity',
+    sharedInventory: 'Inventory shared with cannon {index}. Firing remains independent.',
+    noCompatibleAmmo: 'No compatible shell type detected.',
+    capacityExceeded: 'Quantity exceeds the Sprocket rack capacity.',
+    gohGunTop5: 'GoH gun (TOP 5)',
+    disabled: 'Disabled',
+    mgReserveTitle: 'MG reserve ammunition',
+    leftDeg: 'Left °',
+    rightDeg: 'Right °',
+    upDeg: 'Up °',
+    downDeg: 'Down °',
+    mgAnglesHelp: 'MG angles: default values keep current movement; you can only reduce them.',
+    mgAngleInvalid: 'MG angle outside calculated limits.',
+    noMgs: 'No compatible 3D MG part found on this vehicle.',
+    visibleCount: '{count} visible',
+    shellsLoaded: '{count} shells loaded',
+    mgRounds: '{count} reserve rounds',
+    analyzing: 'analyzing…',
+    analyzingDetails: 'Reading racks, GoH shells and 3D MG positions…',
+    error: 'error',
+    crewSummary: '{crew} crew, {cannons} cannon(s), {mgs} 3D MG position(s).{issues}',
+    diagnostics: ' Diagnostics: {issues}.',
+    webglUnavailable: 'WebGL is unavailable in this browser.',
+    shaderCompileFailed: 'Shader compilation failed.',
+    shaderLinkFailed: 'Shader link failed.',
+    previewLoading: 'Loading…',
+    previewReading: 'Reading generated GoH meshes in the staging folder.',
+    previewUnavailable: 'Preview unavailable',
+    previewMeta: '{meshCount} mesh(es), {triangleCount} triangles',
+    previewDetails: '{vehicleName} — preview from {entity}{limited}. Mouse wheel = zoom, left click = rotate.',
+    triangleLimit: ' — triangle limit reached',
+    generatedEntity: 'generated entity',
+    conversionComplete: 'Conversion complete.',
+    operationComplete: 'Operation complete.',
+    conversionCancelled: 'Conversion cancelled.',
+    operationFailed: 'Operation failed. Check logs.',
+    starting: 'Starting…',
+    selectBlueprint: 'Select a blueprint.',
+    displayCleared: 'Display cleared.',
+    light_tank: 'Light tank',
+    medium_tank: 'Medium tank',
+    heavy_tank: 'Heavy tank',
+    tank_destroyer: 'Tank destroyer',
+    spg: 'SPG / assault gun'
+  },
+  fr: {
+    brandEyebrow: 'Convertisseur natif',
+    brandName: 'Sprocket → GoH',
+    navSetup: 'Configuration',
+    navVehicle: 'Véhicule',
+    navLoadout: 'Armement',
+    navPreview: 'Aperçu',
+    navExport: 'Export',
+    navLogs: 'Logs / Outils',
+    workflowTitle: 'Flux',
+    workflowSetup: 'Détecter les chemins',
+    workflowVehicle: 'Choisir le véhicule',
+    workflowConfigure: 'Configurer',
+    workflowConvert: 'Convertir et installer',
+    appTitle: 'Convertisseur Sprocket vers Gates of Hell',
+    noVehicleSelected: 'Aucun véhicule sélectionné',
+    initializing: 'Initialisation',
+    language: 'Langue',
+    setupTitle: 'Configuration',
+    detectPaths: 'Détecter les chemins',
+    sprocket: 'Sprocket',
+    goh: 'Gates of Hell',
+    blueprints: 'Blueprints',
+    editPaths: 'Modifier les chemins',
+    sprocketPath: 'Chemin Sprocket',
+    gohPath: 'Chemin Gates of Hell',
+    factionsPath: 'Chemin factions Sprocket',
+    vehicleTitle: 'Véhicule',
+    loading: 'Chargement…',
+    blueprint: 'Blueprint',
+    chooseVehicle: 'Choisir un véhicule…',
+    selectedVehicle: 'Véhicule sélectionné',
+    none: 'Aucun',
+    faction: 'Faction',
+    vehicleType: 'Type de véhicule',
+    blueprintState: 'Blueprint',
+    modName: 'Nom du mod',
+    scale: 'Échelle GEM',
+    autoSprocket: 'Auto Sprocket',
+    exportDestination: 'Destination export',
+    destinationHelp: 'La destination par défaut vient de la faction Sprocket. Les réglages avancés peuvent la remplacer.',
+    advancedSettings: 'Réglages avancés',
+    vehicleFolder: 'Dossier sous -vehicle',
+    vehicleFolderPlaceholder: 'exemple : s2g/hungary/tank_light',
+    localModPath: 'Mod local existant',
+    localModPathPlaceholder: 'exemple : E:\\SteamLibrary\\steamapps\\common\\Call to Arms - Gates of Hell\\mods\\mon_mod_local',
+    convertVehicle: 'Convertir le véhicule',
+    cancel: 'Annuler',
+    loadoutTitle: 'Armement',
+    analysis: 'Analyse',
+    loadoutSummaryIdle: 'Analyse un blueprint pour configurer armement, équipage, munitions et audio.',
+    tabArmament: 'Armement',
+    tabMgs: 'Mitrailleuses',
+    tabCrew: 'Équipage',
+    tabEngine: 'Moteur / Audio',
+    cannonsAmmo: 'Canons et munitions',
+    mgPositions: 'Positions MG 3D',
+    mgHelp: 'Chaque MG utilise la position, l’orientation et les limites calculées de la décoration Sprocket.',
+    visibleCrew: 'Équipage visible',
+    crewHelp: 'L’équipage visible est exposé dehors. L’équipage interne reste protégé dans le véhicule.',
+    engineSound: 'Son moteur',
+    engineHelp: 'Auto conserve le comportement actuel. Tu peux forcer un profil moteur vanilla GoH.',
+    engineProfile: 'Profil moteur',
+    previewTitle: 'Aperçu 3D',
+    noConversionLoaded: 'Aucune conversion chargée',
+    previewIdle: 'Convertis le véhicule pour inspecter le mesh GoH généré avant installation.',
+    exportTitle: 'Export',
+    ready: 'Prêt',
+    selectBlueprintStart: 'Sélectionne un blueprint pour commencer.',
+    openPreview: 'Ouvrir l’aperçu',
+    installToGoh: 'Installer dans Gates of Hell',
+    alreadyLocalMod: 'Déjà dans le mod local',
+    maintenance: 'Maintenance',
+    uninstall: 'Désinstaller',
+    restoreBackup: 'Restaurer la sauvegarde',
+    clearCache: 'Vider le cache géré',
+    logsTitle: 'Logs et outils',
+    clearDisplay: 'Effacer l’affichage',
+    noOperation: 'Aucune opération en cours.',
+    detected: 'Détecté',
+    missing: 'Manquant',
+    incomplete: 'Incomplet',
+    detecting: 'Détection…',
+    pathsDetected: 'Installations détectées',
+    pathsIncomplete: 'Chemins incomplets',
+    serverUnavailable: 'Serveur indisponible',
+    searching: 'Recherche…',
+    invalidPath: 'Chemin invalide',
+    blueprintCount: '{count} blueprint{plural}',
+    selected: 'Sélectionné',
+    autoDestination: 'Auto après analyse',
+    customDestination: 'Remplacement manuel',
+    destinationTemplate: '{mod} → resource/entity/-vehicle.pak/{folder}',
+    optionalShells: 'Optionnel : modifie plusieurs types d’obus. Chaque obus coché est sauvegardé, pas seulement celui ouvert.',
+    editShell: 'Modifier {type}',
+    penetrationLabel: 'Pénétration 0 / 100 / 500 / 1000 / 1500 m (mm)',
+    modifiedType: 'Type modifié',
+    velocity: 'Vitesse (m/s)',
+    mass: 'Masse (kg)',
+    explosiveFiller: 'Charge explosive (kg)',
+    shellInvalid: 'Valeurs invalides ou aucun obus de ce type dans l’inventaire.',
+    crewNone: 'Aucun poste équipage occupé trouvé dans le blueprint.',
+    visibleOutside: 'Visible dehors',
+    unknownPlace: 'place inconnue',
+    driver: 'Conducteur',
+    gunner: 'Tireur',
+    commander: 'Chef de char',
+    loader: 'Chargeur',
+    radio: 'Radio',
+    machine_gunner: 'Mitrailleur',
+    crew: 'Équipage',
+    auto: 'Auto',
+    recommended: 'Recommandé · ',
+    otherEngineSounds: '──────── autres sons ────────',
+    engineOptionCount: '{count} option(s) moteur',
+    unknownCaliber: 'calibre inconnu',
+    autoGun: 'canon auto',
+    match: 'correspondance',
+    capacity: 'capacité',
+    sharedInventory: 'Inventaire partagé avec le canon {index}. Le tir reste indépendant.',
+    noCompatibleAmmo: 'Aucun type d’obus compatible détecté.',
+    capacityExceeded: 'La quantité dépasse la capacité du rack Sprocket.',
+    gohGunTop5: 'Canon GoH (TOP 5)',
+    disabled: 'Désactivée',
+    mgReserveTitle: 'Munitions MG en réserve',
+    leftDeg: 'Gauche °',
+    rightDeg: 'Droite °',
+    upDeg: 'Haut °',
+    downDeg: 'Bas °',
+    mgAnglesHelp: 'Angles MG : valeurs par défaut = mouvement actuel ; tu peux seulement réduire.',
+    mgAngleInvalid: 'Angle MG hors limites calculées.',
+    noMgs: 'Aucune pièce MG 3D compatible trouvée sur ce véhicule.',
+    visibleCount: '{count} visible(s)',
+    shellsLoaded: '{count} obus chargés',
+    mgRounds: '{count} cartouches en réserve',
+    analyzing: 'analyse…',
+    analyzingDetails: 'Lecture des racks, des obus GoH et des positions MG 3D…',
+    error: 'erreur',
+    crewSummary: '{crew} équipier(s), {cannons} canon(s), {mgs} position(s) MG 3D.{issues}',
+    diagnostics: ' Diagnostic : {issues}.',
+    webglUnavailable: 'WebGL indisponible dans ce navigateur.',
+    shaderCompileFailed: 'Compilation shader impossible.',
+    shaderLinkFailed: 'Link shader impossible.',
+    previewLoading: 'Chargement…',
+    previewReading: 'Lecture des meshes GoH générés dans le dossier de staging.',
+    previewUnavailable: 'Preview indisponible',
+    previewMeta: '{meshCount} mesh(es), {triangleCount} triangles',
+    previewDetails: '{vehicleName} — preview depuis {entity}{limited}. Molette = zoom, clic gauche = rotation.',
+    triangleLimit: ' — limite triangle atteinte',
+    generatedEntity: 'entité visuelle',
+    conversionComplete: 'Conversion terminée.',
+    operationComplete: 'Opération terminée.',
+    conversionCancelled: 'Conversion annulée.',
+    operationFailed: 'L’opération a échoué. Consulte le journal.',
+    starting: 'Démarrage…',
+    selectBlueprint: 'Sélectionne un blueprint.',
+    displayCleared: 'Affichage effacé.',
+    light_tank: 'Char léger',
+    medium_tank: 'Char moyen',
+    heavy_tank: 'Char lourd',
+    tank_destroyer: 'Chasseur de chars',
+    spg: 'SPG / canon d’assaut'
+  }
+};
+
 const elements = Object.fromEntries([
-  'connection', 'detectPaths', 'sprocketPath', 'gohPath', 'factionsPath',
+  'connection', 'languageSelect', 'detectPaths', 'sprocketPath', 'gohPath', 'factionsPath',
+  'sprocketStatus', 'gohStatus', 'factionsStatus', 'currentVehicle',
+  'setupScreen', 'vehicleScreen', 'exportScreen', 'logsScreen',
   'vehicleSelect', 'vehicleCount', 'modName', 'scale', 'vehicleType', 'vehicleFolder', 'localModPath', 'convertButton',
+  'selectedVehicleName', 'selectedVehicleFaction', 'selectedVehicleType', 'selectedBlueprintState', 'exportDestination',
   'cancelButton', 'previewButton', 'installButton', 'uninstallButton', 'restoreButton',
   'cacheButton', 'progressPercent', 'progressBar', 'progressStage',
   'progressMessage', 'log', 'clearLog', 'toast', 'loadoutPanel',
@@ -23,8 +355,115 @@ const state = {
   previewRenderer: null,
   directLocalMod: false,
   polling: null,
-  logKeys: new Set()
+  logKeys: new Set(),
+  language: I18N[window.localStorage.getItem('s2g-language')] ? window.localStorage.getItem('s2g-language') : 'en'
 };
+
+function t(key, params = {}) {
+  const table = I18N[state.language] || I18N.en;
+  const template = table[key] || I18N.en[key] || key;
+  return String(template).replace(/\{(\w+)\}/g, (_match, name) =>
+    params[name] === undefined ? '' : String(params[name])
+  );
+}
+
+function locale() {
+  return state.language === 'fr' ? 'fr-FR' : 'en-US';
+}
+
+function translateStatic() {
+  document.documentElement.lang = state.language;
+  if (elements.languageSelect) elements.languageSelect.value = state.language;
+  for (const node of document.querySelectorAll('[data-i18n]')) {
+    node.textContent = t(node.dataset.i18n);
+  }
+  for (const node of document.querySelectorAll('[data-i18n-placeholder]')) {
+    node.setAttribute('placeholder', t(node.dataset.i18nPlaceholder));
+  }
+}
+
+function setLanguage(language) {
+  state.language = I18N[language] ? language : 'en';
+  window.localStorage.setItem('s2g-language', state.language);
+  translateStatic();
+  updatePathStatuses();
+  updateVehicleSummary();
+  updateDestination();
+  updateControls(state.currentJob);
+}
+
+function slugify(value) {
+  return String(value || '')
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 's2g';
+}
+
+function typeDirectory(value) {
+  const normalized = String(value || '').trim();
+  if (normalized === 'light_tank') return 'tank_light';
+  if (normalized === 'heavy_tank') return 'tank_heavy';
+  if (normalized === 'tank_destroyer') return 'tank_destroyer';
+  if (normalized === 'spg') return 'spg';
+  return 'tank_medium';
+}
+
+function selectedVehicleOption() {
+  return elements.vehicleSelect && elements.vehicleSelect.selectedOptions
+    ? elements.vehicleSelect.selectedOptions[0] || null
+    : null;
+}
+
+function selectedOptionText() {
+  const option = selectedVehicleOption();
+  return option && option.value ? option.textContent || '' : '';
+}
+
+function updatePathStatuses(paths = null) {
+  const sprocket = paths ? paths.sprocket : elements.sprocketPath && elements.sprocketPath.value;
+  const goh = paths ? paths.goh : elements.gohPath && elements.gohPath.value;
+  const factions = paths ? paths.factions : elements.factionsPath && elements.factionsPath.value;
+  if (elements.sprocketStatus) elements.sprocketStatus.textContent = sprocket ? t('detected') : t('missing');
+  if (elements.gohStatus) elements.gohStatus.textContent = goh ? t('detected') : t('missing');
+  if (elements.factionsStatus) elements.factionsStatus.textContent = factions ? t('detected') : t('missing');
+}
+
+function updateVehicleSummary() {
+  const option = selectedVehicleOption();
+  const hasVehicle = Boolean(option && option.value);
+  const name = hasVehicle ? option.dataset.name || option.textContent : t('none');
+  const faction = hasVehicle ? option.dataset.faction || 's2g' : '—';
+  const analysisVehicle = state.loadoutAnalysis && state.loadoutAnalysis.vehicle || {};
+  const resolvedType = elements.vehicleType && elements.vehicleType.value
+    ? t(elements.vehicleType.value)
+    : analysisVehicle.classification
+      ? t(String(analysisVehicle.classification))
+      : t('autoSprocket');
+  if (elements.currentVehicle) elements.currentVehicle.textContent = hasVehicle ? `${name} · ${faction}` : t('noVehicleSelected');
+  if (elements.selectedVehicleName) elements.selectedVehicleName.textContent = name;
+  if (elements.selectedVehicleFaction) elements.selectedVehicleFaction.textContent = faction;
+  if (elements.selectedVehicleType) elements.selectedVehicleType.textContent = hasVehicle ? resolvedType : '—';
+  if (elements.selectedBlueprintState) elements.selectedBlueprintState.textContent = hasVehicle ? t('selected') : '—';
+}
+
+function updateDestination() {
+  if (!elements.exportDestination) return;
+  const manual = elements.vehicleFolder && elements.vehicleFolder.value.trim();
+  const option = selectedVehicleOption();
+  const faction = option && option.dataset.faction || state.loadoutAnalysis && state.loadoutAnalysis.destination && state.loadoutAnalysis.destination.faction;
+  const analyzedFolder = state.loadoutAnalysis && state.loadoutAnalysis.destination && state.loadoutAnalysis.destination.vehicleFolder;
+  const fallbackFolder = faction
+    ? `s2g/${slugify(faction)}/${typeDirectory(elements.vehicleType && elements.vehicleType.value)}`
+    : '';
+  const folder = manual || analyzedFolder || fallbackFolder;
+  if (!folder) {
+    elements.exportDestination.textContent = t('autoDestination');
+    return;
+  }
+  elements.exportDestination.textContent = `${manual ? t('customDestination') : t('exportDestination')}: ${t('destinationTemplate', {
+    mod: makeModName(elements.modName && elements.modName.value || state.modName || 'sprocket_vehicle'),
+    folder
+  })}`;
+}
 
 async function api(url, options = {}) {
   const response = await fetch(url, {
@@ -32,7 +471,7 @@ async function api(url, options = {}) {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
+  if (!response.ok) throw new Error(data.error || `HTTP error ${response.status}`);
   return data;
 }
 
@@ -59,16 +498,17 @@ function makeModName(value) {
 }
 
 async function detectPaths() {
-  setConnection('Détection…', 'waiting');
+  setConnection(t('detecting'), 'waiting');
   try {
     const paths = await api('/api/paths');
     elements.sprocketPath.value = paths.sprocket || '';
     elements.gohPath.value = paths.goh || '';
     elements.factionsPath.value = paths.factions || '';
-    setConnection(paths.complete ? 'Installations détectées' : 'Chemins incomplets', paths.complete ? 'ready' : 'error');
+    updatePathStatuses(paths);
+    setConnection(paths.complete ? t('pathsDetected') : t('pathsIncomplete'), paths.complete ? 'ready' : 'error');
     if (paths.factions) await loadVehicles();
   } catch (error) {
-    setConnection('Serveur indisponible', 'error');
+    setConnection(t('serverUnavailable'), 'error');
     toast(error.message, true);
   }
 }
@@ -78,19 +518,25 @@ async function loadVehicles() {
   state.loadoutValid = false;
   elements.loadoutPanel.classList.add('hidden');
   elements.vehicleSelect.disabled = true;
-  elements.vehicleCount.textContent = 'Recherche…';
+  elements.vehicleCount.textContent = t('searching');
   try {
     const data = await api(`/api/vehicles?factions=${encodeURIComponent(elements.factionsPath.value)}`);
-    elements.vehicleSelect.replaceChildren(new Option('Choisir un véhicule…', ''));
+    elements.vehicleSelect.replaceChildren(new Option(t('chooseVehicle'), ''));
     for (const vehicle of data.vehicles) {
-      elements.vehicleSelect.append(new Option(`${vehicle.faction} — ${vehicle.name}`, vehicle.path));
+      const option = new Option(`${vehicle.faction} — ${vehicle.name}`, vehicle.path);
+      option.dataset.faction = vehicle.faction || '';
+      option.dataset.name = vehicle.name || '';
+      option.dataset.relative = vehicle.relative || '';
+      elements.vehicleSelect.append(option);
     }
-    elements.vehicleCount.textContent = `${data.vehicles.length} blueprint${data.vehicles.length > 1 ? 's' : ''}`;
+    elements.vehicleCount.textContent = t('blueprintCount', { count: data.vehicles.length, plural: data.vehicles.length > 1 ? 's' : '' });
   } catch (error) {
-    elements.vehicleCount.textContent = 'Chemin invalide';
+    elements.vehicleCount.textContent = t('invalidPath');
     toast(error.message, true);
   } finally {
     elements.vehicleSelect.disabled = false;
+    updateVehicleSummary();
+    updateDestination();
   }
 }
 
@@ -102,9 +548,10 @@ function updateControls(job) {
   elements.cancelButton.disabled = !running || job.kind !== 'convert';
   elements.previewButton.disabled = running || !state.output || !state.conversionReady;
   elements.installButton.disabled = directLocalMod || running || !state.output || !state.conversionReady;
-  elements.installButton.textContent = directLocalMod ? 'Déjà dans le mod local' : 'Installer dans GoH';
+  elements.installButton.textContent = directLocalMod ? t('alreadyLocalMod') : t('installToGoh');
   elements.uninstallButton.disabled = directLocalMod || running || !state.modName || !state.managementReady;
   elements.restoreButton.disabled = directLocalMod || running || !state.modName || !state.managementReady;
+  updateDestination();
 }
 
 function createElement(tag, className, text) {
@@ -144,7 +591,7 @@ function fillCustomDefaults(section, defaults) {
 function appendCustomShellEditor(card, cannon) {
   if (!cannon.customDefaults || !cannon.customDefaults.length) return;
   const wrapper = createElement('div', 'custom-shells');
-  wrapper.append(createElement('p', 'editor-help', 'Optionnel: modifie plusieurs types d obus. Chaque obus coche est sauvegarde, pas seulement celui ouvert.'));
+  wrapper.append(createElement('p', 'editor-help', t('optionalShells')));
   for (const defaults of cannon.customDefaults) {
     const section = createElement('div', 'custom-shell');
     section.dataset.customType = defaults.type;
@@ -152,7 +599,7 @@ function appendCustomShellEditor(card, cannon) {
     const toggle = document.createElement('input');
     toggle.type = 'checkbox';
     toggle.className = 'custom-enable';
-    toggleLabel.append(toggle, document.createTextNode(` Modifier ${String(defaults.type).toUpperCase()}`));
+    toggleLabel.append(toggle, document.createTextNode(` ${t('editShell', { type: String(defaults.type).toUpperCase() })}`));
     const fields = createElement('div', 'custom-fields hidden');
     const type = document.createElement('input');
     type.className = 'custom-type';
@@ -162,19 +609,19 @@ function appendCustomShellEditor(card, cannon) {
     const mass = numberField('custom-mass', defaults.massKg, 0.01, 200, '0.01');
     const filler = numberField('custom-filler', defaults.fillerKg, 0, 50, '0.001');
     const penetrationWrap = createElement('div', 'full');
-    penetrationWrap.append(createElement('label', '', 'Penetration 0 / 100 / 500 / 1000 / 1500 m (mm)'));
+    penetrationWrap.append(createElement('label', '', t('penetrationLabel')));
     const penetrationGrid = createElement('div', 'penetration-grid');
     for (let index = 0; index < 5; index += 1) {
       penetrationGrid.append(numberField('custom-penetration', defaults.penetrationMm[index] || 0, 0, 2000));
     }
     penetrationWrap.append(penetrationGrid);
     fields.append(
-      labeledField('Type modifie', type, 'full'),
-      labeledField('Vitesse (m/s)', velocity),
-      labeledField('Masse (kg)', mass),
-      labeledField('Charge explosive (kg)', filler),
+      labeledField(t('modifiedType'), type, 'full'),
+      labeledField(t('velocity'), velocity),
+      labeledField(t('mass'), mass),
+      labeledField(t('explosiveFiller'), filler),
       penetrationWrap,
-      createElement('p', 'custom-error', 'Valeurs invalides ou aucun obus de ce type dans l inventaire.')
+      createElement('p', 'custom-error', t('shellInvalid'))
     );
     toggle.addEventListener('change', () => {
       fields.classList.toggle('hidden', !toggle.checked);
@@ -188,21 +635,14 @@ function appendCustomShellEditor(card, cannon) {
 }
 
 function roleLabel(role) {
-  const labels = {
-    driver: 'Conducteur',
-    gunner: 'Tireur',
-    commander: 'Chef de char',
-    loader: 'Chargeur',
-    radio: 'Radio',
-    machine_gunner: 'Mitrailleur'
-  };
-  return labels[String(role || '').toLowerCase()] || role || 'Equipage';
+  const key = String(role || '').toLowerCase();
+  return I18N.en[key] ? t(key) : role || t('crew');
 }
 
 function renderCrewVisibility(crew) {
   elements.crewEditor.textContent = '';
   if (!crew.length) {
-    elements.crewEditor.append(createElement('p', 'editor-help', 'Aucun poste equipage occupe trouve dans le blueprint.'));
+    elements.crewEditor.append(createElement('p', 'editor-help', t('crewNone')));
     return;
   }
   for (const member of crew) {
@@ -215,11 +655,11 @@ function renderCrewVisibility(crew) {
     visible.checked = member.defaultVisible === true;
     visible.addEventListener('change', refreshInventorySummary);
     const toggle = createElement('label', 'crew-toggle');
-    toggle.append(visible, document.createTextNode(' Visible dehors'));
+    toggle.append(visible, document.createTextNode(` ${t('visibleOutside')}`));
     const position = member.positionM || [0, 0, 0];
     card.append(
       createElement('h4', '', `${roleLabel(member.sourceRole)} #${member.objectVuid}`),
-      createElement('p', 'meta', `${member.gohPlace || 'place inconnue'} - X ${Number(position[0]).toFixed(2)} - Y ${Number(position[1]).toFixed(2)} - Z ${Number(position[2]).toFixed(2)} m`),
+      createElement('p', 'meta', `${member.gohPlace || t('unknownPlace')} · X ${Number(position[0]).toFixed(2)} · Y ${Number(position[1]).toFixed(2)} · Z ${Number(position[2]).toFixed(2)} m`),
       toggle
     );
     elements.crewEditor.append(card);
@@ -231,23 +671,23 @@ function renderEngineSound(analysis) {
   const options = Array.isArray(profile.options) ? profile.options : [];
   elements.engineSound.replaceChildren();
   const autoLabel = profile.defaultMacro
-    ? `Auto (${profile.defaultLabel || profile.defaultMacro} - ${profile.defaultMacro})`
-    : 'Auto';
+    ? `${t('auto')} (${profile.defaultLabel || profile.defaultMacro} - ${profile.defaultMacro})`
+    : t('auto');
   elements.engineSound.append(new Option(autoLabel, ''));
   const recommended = options.filter((entry) => entry.recommended);
   const others = options.filter((entry) => !entry.recommended);
   const addOption = (entry, prefix = '') => {
     elements.engineSound.append(new Option(`${prefix}${entry.label || entry.macro} - ${entry.macro}`, entry.macro));
   };
-  for (const entry of recommended) addOption(entry, 'Recommandé · ');
+  for (const entry of recommended) addOption(entry, t('recommended'));
   if (recommended.length && others.length) {
-    const separator = new Option('──────── autres sons ────────', '__separator');
+    const separator = new Option(t('otherEngineSounds'), '__separator');
     separator.disabled = true;
     elements.engineSound.append(separator);
   }
   for (const entry of others) addOption(entry);
   elements.engineSound.value = '';
-  elements.engineSoundHint.textContent = `${recommended.length || options.length} option(s) moteur`;
+  elements.engineSoundHint.textContent = t('engineOptionCount', { count: recommended.length || options.length });
 }
 
 function selectedCannonChoice(cannon, gunId) {
@@ -258,8 +698,8 @@ function selectedCannonChoice(cannon, gunId) {
 }
 
 function cannonChoiceLabel(choice) {
-  if (!choice) return 'Auto';
-  const caliber = Number.isFinite(Number(choice.caliberMm)) ? `${Number(choice.caliberMm).toFixed(0)} mm` : 'calibre inconnu';
+  if (!choice) return t('auto');
+  const caliber = Number.isFinite(Number(choice.caliberMm)) ? `${Number(choice.caliberMm).toFixed(0)} mm` : t('unknownCaliber');
   const length = Number.isFinite(Number(choice.barrelLengthInCalibers))
     ? ` L/${Number(choice.barrelLengthInCalibers).toFixed(1)}`
     : '';
@@ -277,13 +717,13 @@ function renderCannonLoadoutFields(card, cannon, choice) {
     ? Number(selected.score)
     : Number(cannon.matchScore);
   card.dataset.selectedGunId = selectedGunId || '';
-  meta.textContent = `${selectedGunId || 'canon auto'} - correspondance ${Math.round((selectedScore || 0) * 100)} % - capacite ${cannon.capacity}`;
+  meta.textContent = `${selectedGunId || t('autoGun')} · ${t('match')} ${Math.round((selectedScore || 0) * 100)} % · ${t('capacity')} ${cannon.capacity}`;
   body.textContent = '';
   if (selected && Array.isArray(selected.differences) && selected.differences.length) {
     body.append(createElement('p', 'editor-help', selected.differences.join(' ')));
   }
   if (cannon.sharedPoolWeaponIndex !== undefined) {
-    body.append(createElement('p', 'editor-help', `Inventaire partage avec le canon ${cannon.sharedPoolWeaponIndex + 1}. Le tir reste independant.`));
+    body.append(createElement('p', 'editor-help', t('sharedInventory', { index: cannon.sharedPoolWeaponIndex + 1 })));
     return;
   }
   const ammunition = selected && Array.isArray(selected.ammunition) && selected.ammunition.length
@@ -293,7 +733,7 @@ function renderCannonLoadoutFields(card, cannon, choice) {
     ? selected.customDefaults
     : cannon.customDefaults || [];
   if (!ammunition.length) {
-    body.append(createElement('p', 'editor-help', 'Aucun type d obus compatible detecte.'));
+    body.append(createElement('p', 'editor-help', t('noCompatibleAmmo')));
     return;
   }
   for (const ammo of ammunition) {
@@ -311,7 +751,7 @@ function renderCannonLoadoutFields(card, cannon, choice) {
     row.append(label, input);
     body.append(row);
   }
-  body.append(createElement('p', 'capacity-error', 'La quantite depasse la capacite du rack Sprocket.'));
+  body.append(createElement('p', 'capacity-error', t('capacityExceeded')));
   appendCustomShellEditor(body, { ...cannon, customDefaults });
 }
 
@@ -352,10 +792,18 @@ function updateMgAngleLimits(card, resetToMaximum = false) {
 
 function renderLoadout(analysis) {
   elements.loadoutPanel.classList.remove('hidden');
+  document.querySelector('[data-nav-target="loadout"]')?.classList.remove('locked');
   elements.auditStatus.textContent = analysis.audit.status;
   elements.auditStatus.className = `audit-badge ${analysis.audit.status}`;
   const issues = (analysis.audit.issues || []).map((issue) => issue.code).join(', ');
-  elements.loadoutSummary.textContent = `${analysis.vehicle.crewCount} équipier(s), ${analysis.cannons.length} canon(s), ${analysis.machineGuns.length} position(s) MG 3D.${issues ? ` Diagnostic : ${issues}.` : ''}`;
+  elements.loadoutSummary.textContent = t('crewSummary', {
+    crew: analysis.vehicle.crewCount,
+    cannons: analysis.cannons.length,
+    mgs: analysis.machineGuns.length,
+    issues: issues ? t('diagnostics', { issues }) : ''
+  });
+  updateVehicleSummary();
+  updateDestination();
   renderEngineSound(analysis);
   renderCrewVisibility(analysis.crew || []);
   elements.cannonEditor.textContent = '';
@@ -365,7 +813,7 @@ function renderLoadout(analysis) {
     card.dataset.capacity = String(cannon.capacity);
     card.dataset.selectedGunId = cannon.selectedGunId || '';
     card.append(
-      createElement('h4', '', `${cannon.name} · ${Number(cannon.caliberMm).toLocaleString('fr-FR')} mm`),
+      createElement('h4', '', `${cannon.name} · ${Number(cannon.caliberMm).toLocaleString(locale())} mm`),
       createElement('p', 'meta cannon-match-meta', '')
     );
     if (Array.isArray(cannon.choices) && cannon.choices.length) {
@@ -377,7 +825,7 @@ function renderLoadout(analysis) {
         renderCannonLoadoutFields(card, cannon, selectedCannonChoice(cannon, select.value));
         refreshInventorySummary();
       });
-      card.append(labeledField('Canon GoH (TOP 5)', select, 'full'));
+      card.append(labeledField(t('gohGunTop5'), select, 'full'));
     }
     card.append(createElement('div', 'cannon-loadout-body'));
     renderCannonLoadoutFields(card, cannon, selectedCannonChoice(cannon, cannon.selectedGunId));
@@ -395,7 +843,7 @@ function renderLoadout(analysis) {
     const fields = createElement('div', 'mg-fields');
     const select = document.createElement('select');
     select.className = 'mg-kind';
-    select.append(new Option('Désactivée', 'disabled'));
+    select.append(new Option(t('disabled'), 'disabled'));
     for (const candidate of analysis.machineGunCatalog) {
       select.append(new Option(candidate.label, candidate.kind));
     }
@@ -412,17 +860,17 @@ function renderLoadout(analysis) {
     reserve.max = '100000';
     reserve.step = '1';
     reserve.value = String(weapon.defaultReserveRounds);
-    reserve.title = 'Munitions MG en réserve';
+    reserve.title = t('mgReserveTitle');
     reserve.className = 'mg-reserve';
     reserve.addEventListener('input', refreshInventorySummary);
     fields.append(select, reserve);
     const limits = weapon.movementLimitsDeg || { leftDeg: 10, rightDeg: 10, upDeg: 12, downDeg: 8 };
     const angles = createElement('div', 'mg-angle-grid');
     for (const [label, className, value] of [
-      ['Gauche °', 'mg-left', limits.leftDeg],
-      ['Droite °', 'mg-right', limits.rightDeg],
-      ['Haut °', 'mg-up', limits.upDeg],
-      ['Bas °', 'mg-down', limits.downDeg]
+      [t('leftDeg'), 'mg-left', limits.leftDeg],
+      [t('rightDeg'), 'mg-right', limits.rightDeg],
+      [t('upDeg'), 'mg-up', limits.upDeg],
+      [t('downDeg'), 'mg-down', limits.downDeg]
     ]) {
       const input = document.createElement('input');
       input.type = 'number';
@@ -436,13 +884,13 @@ function renderLoadout(analysis) {
       });
       angles.append(labeledField(label, input));
     }
-    const angleError = createElement('p', 'mg-angle-error', 'Angle MG hors limites calculees.');
-    card.append(fields, createElement('p', 'editor-help', 'Angles MG: valeurs par defaut = mouvement actuel; tu peux seulement reduire.'), angles, angleError);
+    const angleError = createElement('p', 'mg-angle-error', t('mgAngleInvalid'));
+    card.append(fields, createElement('p', 'editor-help', t('mgAnglesHelp')), angles, angleError);
     updateMgAngleLimits(card, false);
     elements.mgEditor.append(card);
   }
   if (!analysis.machineGuns.length) {
-    elements.mgEditor.append(createElement('p', 'editor-help', 'Aucune pièce MG 3D compatible trouvée sur ce véhicule.'));
+    elements.mgEditor.append(createElement('p', 'editor-help', t('noMgs')));
   }
   refreshInventorySummary();
 }
@@ -502,9 +950,9 @@ function refreshInventorySummary() {
   }
   const visibleCrew = [...elements.crewEditor.querySelectorAll('.crew-visible')]
     .filter((input) => input.checked).length;
-  elements.crewTotal.textContent = `${visibleCrew} visible(s)`;
-  elements.ammoTotal.textContent = `${cannonRounds} obus chargés`;
-  elements.mgTotal.textContent = `${mgRounds} cartouches en réserve`;
+  elements.crewTotal.textContent = t('visibleCount', { count: visibleCrew });
+  elements.ammoTotal.textContent = t('shellsLoaded', { count: cannonRounds });
+  elements.mgTotal.textContent = t('mgRounds', { count: mgRounds });
   state.loadoutValid = valid;
   updateControls(state.currentJob);
 }
@@ -565,9 +1013,9 @@ async function analyzeLoadout() {
   state.loadoutAnalysis = null;
   state.loadoutValid = false;
   elements.loadoutPanel.classList.remove('hidden');
-  elements.auditStatus.textContent = 'analyse…';
+  elements.auditStatus.textContent = t('analyzing');
   elements.auditStatus.className = 'audit-badge';
-  elements.loadoutSummary.textContent = 'Lecture des racks, des obus GoH et des positions MG 3D…';
+  elements.loadoutSummary.textContent = t('analyzingDetails');
   elements.crewEditor.textContent = '';
   elements.crewTotal.textContent = '';
   elements.engineSound.replaceChildren();
@@ -587,7 +1035,7 @@ async function analyzeLoadout() {
     state.loadoutAnalysis = analysis;
     renderLoadout(analysis);
   } catch (error) {
-    elements.auditStatus.textContent = 'erreur';
+    elements.auditStatus.textContent = t('error');
     elements.auditStatus.className = 'audit-badge blocked';
     elements.loadoutSummary.textContent = error.message;
     toast(error.message, true);
@@ -643,7 +1091,7 @@ function compileShader(gl, type, source) {
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    throw new Error(gl.getShaderInfoLog(shader) || 'Compilation shader impossible.');
+    throw new Error(gl.getShaderInfoLog(shader) || t('shaderCompileFailed'));
   }
   return shader;
 }
@@ -673,7 +1121,7 @@ void main() {
   gl.attachShader(program, fragment);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(gl.getProgramInfoLog(program) || 'Link shader impossible.');
+    throw new Error(gl.getProgramInfoLog(program) || t('shaderLinkFailed'));
   }
   return {
     program,
@@ -704,7 +1152,7 @@ function previewRadius(bounds) {
 function createPreviewRenderer(scene) {
   const canvas = elements.previewCanvas;
   const gl = canvas.getContext('webgl', { antialias: true });
-  if (!gl) throw new Error('WebGL indisponible dans ce navigateur.');
+  if (!gl) throw new Error(t('webglUnavailable'));
   const shader = createPreviewProgram(gl);
   const buffers = scene.meshes.map((mesh) => {
     const vertexData = new Float32Array(mesh.positions.length + mesh.normals.length);
@@ -831,19 +1279,44 @@ function createPreviewRenderer(scene) {
 async function loadPreview() {
   if (!state.output) return;
   elements.previewPanel.classList.remove('hidden');
-  elements.previewStatus.textContent = 'Chargement...';
-  elements.previewMeta.textContent = 'Lecture des meshes GoH generes dans le dossier de staging.';
+  showScreen('preview');
+  elements.previewStatus.textContent = t('previewLoading');
+  elements.previewMeta.textContent = t('previewReading');
   try {
     const scene = await api(`/api/preview?output=${encodeURIComponent(state.output)}&goh=${encodeURIComponent(elements.gohPath.value)}`);
     if (state.previewRenderer) state.previewRenderer.dispose();
     state.preview = scene;
     state.previewRenderer = createPreviewRenderer(scene);
-    elements.previewStatus.textContent = `${scene.meshCount} mesh(es), ${scene.triangleCount} triangles`;
-    elements.previewMeta.textContent = `${scene.vehicleName} - preview depuis ${scene.entityId || 'entite visuelle'}${scene.limited ? ' - limite triangle atteinte' : ''}. Molette = zoom, clic gauche = rotation.`;
+    elements.previewStatus.textContent = t('previewMeta', { meshCount: scene.meshCount, triangleCount: scene.triangleCount });
+    elements.previewMeta.textContent = t('previewDetails', {
+      vehicleName: scene.vehicleName,
+      entity: scene.entityId || t('generatedEntity'),
+      limited: scene.limited ? t('triangleLimit') : ''
+    });
   } catch (error) {
-    elements.previewStatus.textContent = 'Preview indisponible';
+    elements.previewStatus.textContent = t('previewUnavailable');
     elements.previewMeta.textContent = error.message;
     toast(error.message, true);
+  }
+}
+
+function showScreen(target) {
+  const screen = String(target || 'setup');
+  for (const panel of document.querySelectorAll('.app-screen')) {
+    panel.classList.toggle('active', panel.dataset.screen === screen);
+  }
+  for (const button of document.querySelectorAll('.nav-item')) {
+    button.classList.toggle('active', button.dataset.navTarget === screen);
+  }
+}
+
+function showLoadoutTab(target) {
+  const tab = String(target || 'armament');
+  for (const button of document.querySelectorAll('[data-loadout-tab]')) {
+    button.classList.toggle('active', button.dataset.loadoutTab === tab);
+  }
+  for (const panel of document.querySelectorAll('[data-loadout-panel]')) {
+    panel.classList.toggle('active', panel.dataset.loadoutPanel === tab);
   }
 }
 
@@ -857,7 +1330,7 @@ function addLogs(logs) {
     const row = document.createElement('p');
     row.className = entry.stream;
     const time = document.createElement('time');
-    time.textContent = new Date(entry.at).toLocaleTimeString('fr-FR');
+    time.textContent = new Date(entry.at).toLocaleTimeString(locale());
     row.append(time, document.createTextNode(entry.text));
     elements.log.append(row);
   }
@@ -900,10 +1373,10 @@ async function pollJob(id) {
       if (job.kind === 'install' || job.kind === 'restore-mod') state.managementReady = true;
       if (job.kind === 'uninstall-mod') state.managementReady = true;
       updateControls(job);
-      toast(job.kind === 'convert' ? 'Conversion terminée.' : 'Opération terminée.');
+      toast(job.kind === 'convert' ? t('conversionComplete') : t('operationComplete'));
     }
-    else if (job.status === 'cancelled') toast('Conversion annulée.');
-    else toast('L’opération a échoué. Consultez le journal.', true);
+    else if (job.status === 'cancelled') toast(t('conversionCancelled'));
+    else toast(t('operationFailed'), true);
   } catch (error) {
     stopPolling();
     toast(error.message, true);
@@ -913,7 +1386,7 @@ async function pollJob(id) {
 async function startJob(route, body) {
   stopPolling();
   state.logKeys.clear();
-  elements.log.innerHTML = '<p class="muted">Démarrage…</p>';
+  elements.log.innerHTML = `<p class="muted">${t('starting')}</p>`;
   try {
     const job = await api(route, { method: 'POST', body: JSON.stringify(body || {}) });
     renderJob(job);
@@ -924,27 +1397,48 @@ async function startJob(route, body) {
   }
 }
 
+elements.languageSelect.addEventListener('change', () => setLanguage(elements.languageSelect.value));
+for (const button of document.querySelectorAll('.nav-item')) {
+  button.addEventListener('click', () => showScreen(button.dataset.navTarget));
+}
+for (const button of document.querySelectorAll('[data-loadout-tab]')) {
+  button.addEventListener('click', () => showLoadoutTab(button.dataset.loadoutTab));
+}
 elements.detectPaths.addEventListener('click', detectPaths);
-elements.factionsPath.addEventListener('change', loadVehicles);
+elements.factionsPath.addEventListener('change', () => {
+  updatePathStatuses();
+  loadVehicles();
+});
+for (const input of [elements.sprocketPath, elements.gohPath]) {
+  input.addEventListener('change', () => updatePathStatuses());
+}
 elements.localModPath.addEventListener('input', () => updateControls(state.currentJob));
+elements.modName.addEventListener('input', updateDestination);
+elements.vehicleFolder.addEventListener('input', updateDestination);
 elements.vehicleType.addEventListener('change', () => {
+  updateVehicleSummary();
+  updateDestination();
   if (elements.vehicleSelect.value) analyzeLoadout();
 });
 elements.vehicleSelect.addEventListener('change', () => {
   const option = elements.vehicleSelect.selectedOptions[0];
   if (option && option.value) {
-    const label = option.textContent.split(' — ').pop();
+    const label = option.dataset.name || option.textContent.split(' — ').pop();
     elements.modName.value = makeModName(label);
+    updateVehicleSummary();
+    updateDestination();
     analyzeLoadout();
   } else {
     state.loadoutAnalysis = null;
     state.loadoutValid = false;
     elements.loadoutPanel.classList.add('hidden');
+    updateVehicleSummary();
+    updateDestination();
     updateControls(state.currentJob);
   }
 });
 elements.convertButton.addEventListener('click', () => {
-  if (!elements.vehicleSelect.value) return toast('Sélectionnez un blueprint.', true);
+  if (!elements.vehicleSelect.value) return toast(t('selectBlueprint'), true);
   elements.modName.value = makeModName(elements.modName.value);
   state.output = null;
   state.conversionReady = false;
@@ -957,6 +1451,7 @@ elements.convertButton.addEventListener('click', () => {
   }
   elements.previewPanel.classList.add('hidden');
   state.modName = makeModName(elements.modName.value);
+  showScreen('export');
   startJob('/api/jobs/convert', {
     source: elements.vehicleSelect.value,
     factions: elements.factionsPath.value,
@@ -980,6 +1475,10 @@ elements.installButton.addEventListener('click', () => startJob('/api/jobs/insta
 elements.uninstallButton.addEventListener('click', () => startJob('/api/jobs/uninstall', { modName: state.modName, goh: elements.gohPath.value }));
 elements.restoreButton.addEventListener('click', () => startJob('/api/jobs/restore', { modName: state.modName, goh: elements.gohPath.value }));
 elements.cacheButton.addEventListener('click', () => startJob('/api/jobs/clear-cache', {}));
-elements.clearLog.addEventListener('click', () => { elements.log.innerHTML = '<p class="muted">Affichage effacé.</p>'; state.logKeys.clear(); });
+elements.clearLog.addEventListener('click', () => { elements.log.innerHTML = `<p class="muted">${t('displayCleared')}</p>`; state.logKeys.clear(); });
 
+translateStatic();
+updatePathStatuses();
+updateVehicleSummary();
+updateDestination();
 detectPaths();

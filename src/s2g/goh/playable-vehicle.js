@@ -415,6 +415,33 @@ function mergeInterfaceScenePakEntries(modRoot, entries, removeNames = []) {
   };
 }
 
+function mergeStoredZipEntries(archivePath, entries, removeNames = []) {
+  const cleanEntries = (entries || []).filter((entry) => entry && entry.name && entry.data);
+  const cleanRemoveNames = [...new Set((removeNames || [])
+    .filter(Boolean)
+    .map((name) => String(name).replace(/\\/g, '/').replace(/^\/+/, '')))];
+  if (!cleanEntries.length && !cleanRemoveNames.length) return null;
+  const byName = new Map();
+  if (fs.existsSync(archivePath)) {
+    const archive = new PakArchive(archivePath);
+    try {
+      for (const entry of archive.list('').filter((candidate) => !candidate.isDirectory)) {
+        byName.set(entry.name, archive.read(entry.name));
+      }
+    } finally {
+      archive.close();
+    }
+  }
+  for (const name of cleanRemoveNames) byName.delete(name);
+  for (const entry of cleanEntries) {
+    byName.set(String(entry.name).replace(/\\/g, '/').replace(/^\/+/, ''), Buffer.from(entry.data));
+  }
+  return writeStoredZip(
+    archivePath,
+    [...byName.entries()].map(([name, data]) => ({ name, data }))
+  );
+}
+
 function stagePlayableUnitIcons(paths, ir, aliases = []) {
   const profile = findSprocketProfileIcon(ir);
   if (!profile) {
@@ -2707,7 +2734,10 @@ function writeDamageReportSet(modRoot, gohInstall, targets) {
     .map((target) => String(target || '').trim())
     .filter(Boolean))];
   if (!uniqueTargets.length) return null;
-  let source = readVanillaDamageReportSet(gohInstall).trimEnd();
+  const outputPath = path.join(path.resolve(modRoot), 'resource', 'set', 'damage_report.set');
+  let source = fs.existsSync(outputPath)
+    ? fs.readFileSync(outputPath, 'utf8').trimEnd()
+    : readVanillaDamageReportSet(gohInstall).trimEnd();
   let insertAt = source.lastIndexOf('}');
   if (insertAt < 0 || !source.includes('{damage_reports')) {
     source = '{damage_reports\n}';
@@ -2720,7 +2750,6 @@ function writeDamageReportSet(modRoot, gohInstall, targets) {
   const output = additions.length
     ? `${source.slice(0, insertAt).trimEnd()}\n${additions.join('\n')}\n${source.slice(insertAt)}\n`
     : `${source}\n`;
-  const outputPath = path.join(path.resolve(modRoot), 'resource', 'set', 'damage_report.set');
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, normalizeSdlNumbers(output), 'utf8');
   return {
@@ -3494,7 +3523,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   }
   for (const [archivePath, entries] of localizationArchives) {
     fs.mkdirSync(path.dirname(archivePath), { recursive: true });
-    writeStoredZip(archivePath, entries);
+    mergeStoredZipEntries(archivePath, entries);
   }
   const damageInterface = options.gohInstall
     ? generateVehicleDamageInterface(

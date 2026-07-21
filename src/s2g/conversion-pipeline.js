@@ -169,7 +169,9 @@ function initializeNativeMod(ir, gohInstall, modRoot, options = {}) {
       'utf8'
     );
   }
-  const cleaned = clearManagedGeneratedOutput(paths.root);
+  const cleaned = options.clearExistingGeneratedOutput === true
+    ? clearManagedGeneratedOutput(paths.root)
+    : [];
   return { ...paths, modName, mergeLocalMod: Boolean(options.mergeLocalMod), preservedModInfo, cleaned };
 }
 

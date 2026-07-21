@@ -38,6 +38,7 @@ const {
   isPathInside,
   listBlueprints,
   conversionRequest,
+  defaultVehicleFolderForFaction,
   safeTokenMatch
 } = require('../src/gui/server');
 const { buildPreviewScene } = require('../src/gui/preview');
@@ -475,6 +476,11 @@ test('GUI builds a shell-free conversion command with managed output and cancell
   assert.strictEqual(direct.metadata.output, localMod);
   assert.strictEqual(direct.metadata.modName, 'existing_local_mod');
   assert.strictEqual(direct.metadata.directLocalMod, true);
+  assert.strictEqual(direct.metadata.sourceFaction, 'Nova');
+  assert.strictEqual(direct.metadata.automaticVehicleFolder, true);
+  assert.strictEqual(direct.metadata.vehicleFolder, defaultVehicleFolderForFaction('Nova', analyzeBlueprint(source).classification.type));
+  assert.ok(direct.args.includes('--vehicle-folder'));
+  assert.ok(direct.args.includes(direct.metadata.vehicleFolder));
   assert.ok(direct.args.includes('--merge-local-mod'));
   assert.throws(() => conversionRequest({
     factions,
@@ -1886,7 +1892,7 @@ test('initializes a native converter-managed mod without a vanilla proxy profile
   assert.strictEqual(fs.existsSync(path.join(modRoot, 's2g-proxy-manifest.json')), false);
 });
 
-test('merges into an existing local GoH mod without replacing its mod.info', () => {
+test('merges into an existing local GoH mod without replacing existing generated vehicles by default', () => {
   const gohRoot = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-local-merge-'));
   const modRoot = path.join(gohRoot, 'mods', 'existing_local_mod');
   fs.mkdirSync(modRoot, { recursive: true });
@@ -1925,11 +1931,20 @@ test('merges into an existing local GoH mod without replacing its mod.info', () 
   assert.strictEqual(initialized.mergeLocalMod, true);
   assert.strictEqual(initialized.preservedModInfo, true);
   assert.strictEqual(fs.readFileSync(path.join(modRoot, 'mod.info'), 'utf8'), originalInfo);
+  assert.strictEqual(fs.existsSync(path.join(modRoot, 'resource', 'entity', '-vehicle', 's2g')), true);
+  assert.strictEqual(fs.existsSync(staleCustomPlayable), true);
+  assert.strictEqual(fs.existsSync(path.join(modRoot, 'resource', 'interface', 's2g_vehicle_view.pak')), true);
+  assert.deepStrictEqual(initialized.cleaned, []);
+  const cleaned = initializeNativeMod(analyzeBlueprint(fixture), gohRoot, modRoot, {
+    mergeLocalMod: true,
+    clearExistingGeneratedOutput: true
+  });
+  assert.strictEqual(cleaned.preservedModInfo, true);
   assert.strictEqual(fs.existsSync(path.join(modRoot, 'resource', 'entity', '-vehicle', 's2g')), false);
   assert.strictEqual(fs.existsSync(staleCustomPlayable), false);
   assert.strictEqual(fs.existsSync(path.join(modRoot, 'resource', 'interface', 's2g_vehicle_view.pak')), false);
-  assert.ok(initialized.cleaned.includes('resource/entity/-vehicle/s2g'));
-  assert.ok(initialized.cleaned.some((entry) => entry.includes('s2g_stale_playable')));
+  assert.ok(cleaned.cleaned.includes('resource/entity/-vehicle/s2g'));
+  assert.ok(cleaned.cleaned.some((entry) => entry.includes('s2g_stale_playable')));
   assert.throws(() => initializeNativeMod(analyzeBlueprint(fixture), gohRoot, path.join(gohRoot, 'workshop', 'bad'), {
     mergeLocalMod: true
   }), (error) => error.code === 'GOH_LOCAL_MOD_TARGET_INVALID');
