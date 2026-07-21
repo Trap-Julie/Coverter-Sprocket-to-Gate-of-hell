@@ -631,56 +631,81 @@ function createDestroyedVisualModels(entityDirectory, modelFileName) {
   return variants;
 }
 
-function resolvePlayableGun(ir, proxy = {}, referenceIndex = null) {
+function playableGunProfileFromMatch(match, referenceIndex = null, rank = 1, fallbackMethod = 'direct native gun match without a vanilla vehicle proxy') {
+  if (!match || !match.reference) return null;
+  const filling = match.reference.filling;
+  const indexedShellIds = referenceIndex
+    ? (referenceIndex.shells || [])
+      .map((shell) => shell.id)
+      .filter((id) => filling && String(id).startsWith(`${filling}.`))
+    : [];
+  const shellIds = match.reference.shellIds && match.reference.shellIds.length
+    ? match.reference.shellIds
+    : indexedShellIds;
+  const ammunitionTypes = shellIds.length
+    ? [...new Set(shellIds.map((id) => String(id).split('.').pop()))]
+    : match.reference.ammunitionTypes;
+  return {
+    matchedGunId: match.gunId,
+    matchedGun: {
+      id: match.reference.id,
+      filling,
+      ammunitionTypes,
+      shellIds
+    },
+    gunMatchScore: match.score,
+    gunMatchRank: rank,
+    fallbackMethod
+  };
+}
+
+function selectedGunOverride(overrides, weaponIndex) {
+  const entries = overrides && Array.isArray(overrides.cannons) ? overrides.cannons : [];
+  const entry = entries.find((candidate) => Number(candidate.weaponIndex) === Number(weaponIndex));
+  if (!entry) return null;
+  const selected = entry.selectedGunId || entry.gunId || entry.matchedGunId;
+  return selected ? String(selected) : null;
+}
+
+function selectPlayableGunMatch(weaponReport, weaponIndex, selectedGunId = null) {
+  const matches = weaponReport && Array.isArray(weaponReport.matches) ? weaponReport.matches : [];
+  if (!matches.length) throw new Error(`No GoH gun match for Sprocket cannon ${weaponIndex + 1}.`);
+  if (!selectedGunId) return { match: matches[0], rank: 1 };
+  const rank = matches.findIndex((match) => String(match.gunId) === String(selectedGunId));
+  if (rank >= 0) return { match: matches[rank], rank: rank + 1 };
+  const error = new Error(
+    `Selected GoH gun ${selectedGunId} is not in the current top ${matches.length} matches for Sprocket cannon ${weaponIndex + 1}.`
+  );
+  error.code = 'S2G_GUN_SELECTION_INVALID';
+  error.availableGunIds = matches.map((match) => match.gunId);
+  throw error;
+}
+
+function resolvePlayableGun(ir, proxy = {}, referenceIndex = null, override = null) {
   if (referenceIndex) {
-    const report = matchVehicleGuns(ir, referenceIndex, 1);
-    const match = report.weapons[0] && report.weapons[0].matches[0] || null;
-    if (match) {
-      return {
-        ...proxy,
-        matchedGunId: match.gunId,
-        matchedGun: {
-          id: match.reference.id,
-          filling: match.reference.filling,
-          ammunitionTypes: match.reference.ammunitionTypes,
-          shellIds: match.reference.shellIds
-        },
-        gunMatchScore: match.score,
-        fallbackMethod: proxy.fallbackMethod || 'direct native gun match without a vanilla vehicle proxy'
-      };
-    }
+    const selectedGunId = override && (override.selectedGunId || override.gunId || override.matchedGunId) || null;
+    const report = matchVehicleGuns(ir, referenceIndex, selectedGunId ? 5 : 1);
+    const selected = selectPlayableGunMatch(report.weapons[0], 0, selectedGunId);
+    return {
+      ...proxy,
+      ...playableGunProfileFromMatch(
+        selected.match,
+        referenceIndex,
+        selected.rank,
+        proxy.fallbackMethod || 'direct native gun match without a vanilla vehicle proxy'
+      )
+    };
   }
   if (proxy.matchedGunId && proxy.matchedGun) return proxy;
   throw new Error('Playable generation requires a matched GoH gun reference or a current GoH reference index.');
 }
 
-function resolvePlayableGuns(ir, proxy = {}, referenceIndex = null) {
+function resolvePlayableGuns(ir, proxy = {}, referenceIndex = null, overrides = {}) {
   if (!referenceIndex) return [resolvePlayableGun(ir, proxy, null)];
-  const report = matchVehicleGuns(ir, referenceIndex, 1);
+  const report = matchVehicleGuns(ir, referenceIndex, 5);
   return report.weapons.map((weaponReport, index) => {
-    const match = weaponReport.matches[0];
-    if (!match) throw new Error(`No GoH gun match for Sprocket cannon ${index + 1}.`);
-    const filling = match.reference.filling;
-    const indexedShellIds = (referenceIndex.shells || [])
-      .map((shell) => shell.id)
-      .filter((id) => filling && String(id).startsWith(`${filling}.`));
-    const shellIds = match.reference.shellIds && match.reference.shellIds.length
-      ? match.reference.shellIds
-      : indexedShellIds;
-    const ammunitionTypes = shellIds.length
-      ? [...new Set(shellIds.map((id) => String(id).split('.').pop()))]
-      : match.reference.ammunitionTypes;
-    return {
-      matchedGunId: match.gunId,
-      matchedGun: {
-        id: match.reference.id,
-        filling,
-        ammunitionTypes,
-        shellIds
-      },
-      gunMatchScore: match.score,
-      fallbackMethod: 'direct native gun match without a vanilla vehicle proxy'
-    };
+    const selected = selectPlayableGunMatch(weaponReport, index, selectedGunOverride(overrides, index));
+    return playableGunProfileFromMatch(selected.match, referenceIndex, selected.rank);
   });
 }
 
@@ -2205,7 +2230,13 @@ function applyCannonAmmunitionOverrides(profiles, guns, overrides = {}) {
   return profiles.map((profile, index) => {
     const override = requested.get(index);
     if (!override) return profile;
+    const hasAmmunitionLoadout = Array.isArray(override.ammunition) && override.ammunition.some((entry) =>
+      Math.max(0, Math.floor(Number(entry.rounds) || 0)) > 0
+    );
+    const hasCustomShells = override.customShell && override.customShell.enabled === true ||
+      (Array.isArray(override.customShells) && override.customShells.some((entry) => entry && entry.enabled === true));
     if (profile.sharedPoolWeaponIndex !== undefined) {
+      if (!hasAmmunitionLoadout && !hasCustomShells) return profile;
       const error = new Error(`Cannon ${index + 1} uses the shared ammunition pool of cannon ${profile.sharedPoolWeaponIndex + 1}.`);
       error.code = 'S2G_SHARED_AMMUNITION_OVERRIDE';
       throw error;
@@ -2250,6 +2281,52 @@ function applyCannonAmmunitionOverrides(profiles, guns, overrides = {}) {
   });
 }
 
+function finiteLimit(value, fallback) {
+  return Number.isFinite(Number(value)) ? Number(value) : fallback;
+}
+
+function normalizeSecondaryMovementOverride(raw = {}) {
+  const source = raw.movementLimitsDeg || raw.movementLimits || raw.limits || raw;
+  return {
+    leftDeg: source.leftDeg ?? source.left ?? source.yawLeftDeg,
+    rightDeg: source.rightDeg ?? source.right ?? source.yawRightDeg,
+    upDeg: source.upDeg ?? source.up ?? source.elevationUpDeg,
+    downDeg: source.downDeg ?? source.down ?? source.depressionDownDeg
+  };
+}
+
+function constrainedSecondaryMovementLimits(weapon, override = {}) {
+  const maxYaw = Array.isArray(weapon.yawLimitsDeg) ? weapon.yawLimitsDeg : [-10, 10];
+  const maxPitch = Array.isArray(weapon.pitchLimitsDeg) ? weapon.pitchLimitsDeg : [-8, 12];
+  const maximum = {
+    leftDeg: Math.max(0, -finiteLimit(maxYaw[0], -10)),
+    rightDeg: Math.max(0, finiteLimit(maxYaw[1], 10)),
+    upDeg: Math.max(0, finiteLimit(maxPitch[1], 12)),
+    downDeg: Math.max(0, -finiteLimit(maxPitch[0], -8))
+  };
+  const requested = normalizeSecondaryMovementOverride(override);
+  const resolve = (name) => {
+    if (requested[name] === null || requested[name] === undefined || requested[name] === '') return maximum[name];
+    const value = Number(requested[name]);
+    if (!Number.isFinite(value) || value < 0 || value > maximum[name]) {
+      const error = new Error(`Machine-gun ${name} limit must be between 0 and ${maximum[name]} degrees.`);
+      error.code = 'S2G_MACHINE_GUN_LIMIT_INVALID';
+      throw error;
+    }
+    return value;
+  };
+  const left = resolve('leftDeg');
+  const right = resolve('rightDeg');
+  const up = resolve('upDeg');
+  const down = resolve('downDeg');
+  return {
+    maximum,
+    requested: { leftDeg: left, rightDeg: right, upDeg: up, downDeg: down },
+    yawLimitsDeg: [-left, right],
+    pitchLimitsDeg: [-down, up]
+  };
+}
+
 function applySecondaryWeaponOverrides(profile, overrides = {}, crew = null) {
   const requested = new Map((overrides.machineGuns || []).map((entry) => [Number(entry.sourceObjectVuid), entry]));
   return {
@@ -2271,7 +2348,7 @@ function applySecondaryWeaponOverrides(profile, overrides = {}, crew = null) {
       const operator = isSelectedFlame
         ? preferredVehicleFlameOperator(weapon, crew)
         : weapon.operator;
-      return {
+      const resolvedWeapon = {
         ...weapon,
         ...selected,
         sourceObjectVuid: weapon.sourceObjectVuid,
@@ -2289,6 +2366,14 @@ function applySecondaryWeaponOverrides(profile, overrides = {}, crew = null) {
         reserveRounds,
         selectedKind: selected.kind,
         userConfigured: true
+      };
+      const movement = constrainedSecondaryMovementLimits(resolvedWeapon, override);
+      return {
+        ...resolvedWeapon,
+        yawLimitsDeg: movement.yawLimitsDeg,
+        pitchLimitsDeg: movement.pitchLimitsDeg,
+        movementLimitsDeg: movement.requested,
+        movementMaximumDeg: movement.maximum
       };
     })
   };
@@ -3326,7 +3411,12 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   if (!visual.riggedVisual || !visual.riggedVisual.primaryRig) {
     throw new Error('Playable generation requires a rigged visual manifest.');
   }
-  const automaticGuns = resolvePlayableGuns(ir, proxyManifest.proxy || {}, options.referenceIndex);
+  const automaticGuns = resolvePlayableGuns(
+    ir,
+    proxyManifest.proxy || {},
+    options.referenceIndex,
+    options.loadoutOverrides || {}
+  );
   const customAmmunition = generateCustomAmmunition(
     ir,
     paths.root,
@@ -3514,6 +3604,7 @@ module.exports = {
   findSprocketProfileIcon,
   resizeImageFit,
   stagePlayableUnitIcons,
+  playableGunProfileFromMatch,
   resolvePlayableGun,
   resolvePlayableGuns,
   sharedMountCannonProfile,
@@ -3547,6 +3638,7 @@ module.exports = {
   ensureS2gInteractionInclude,
   writePlayableInteractionEntity,
   secondaryWeaponDefinition,
+  constrainedSecondaryMovementLimits,
   secondaryWeaponControllerDefinition,
   secondaryAmmoInventory,
   selectGohAmmoType,

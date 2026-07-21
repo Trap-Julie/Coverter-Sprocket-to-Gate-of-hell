@@ -3,6 +3,7 @@
 const { calculateBounds } = require('../sprocket/geometry');
 const { applyWorldTransform } = require('./coordinate-system');
 const { sprocketToGem } = require('./gem-mesh');
+const { lssAxleLongitudinalExtentsM } = require('./lss-part-layout');
 
 function subtract(a, b) {
   return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -350,6 +351,85 @@ function authoredArrayEnd(entry, fallbackEnd) {
   return origin + offset + length;
 }
 
+function finitePositive(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+}
+
+function wheelArrayElementStepM(entry) {
+  const array = entry && entry.array || {};
+  const spacingM = Math.max(0, Number(array.spacingM) || 0);
+  const diameterM = Math.max(0, Number(entry && entry.diameterM) || 0);
+  const mountScale = Math.max(0, Number(entry && entry.mountScale) || 0);
+  const mountAssemblyLengthM = Math.max(0, Number(entry && entry.mountAssemblyLengthM) || 0);
+  const suspensionKind = String(entry && entry.suspensionKind || '').toLowerCase();
+  if (entry && entry.kind === 'roller') return finitePositive(spacingM) || finitePositive(diameterM);
+  if (suspensionKind === 'torsion_bar') return finitePositive(spacingM);
+  if (suspensionKind === 'lss') {
+    const lssExtents = lssAxleLongitudinalExtentsM({
+      mountScale,
+      mountRearFacing: Boolean(entry && entry.mountRearFacing)
+    });
+    const exactSpanM = lssExtents && finitePositive(lssExtents.spanM);
+    const fallbackSpanM = mountScale > 0 && mountAssemblyLengthM > 0
+      ? mountAssemblyLengthM * mountScale
+      : null;
+    const spanM = exactSpanM || finitePositive(fallbackSpanM);
+    return spanM ? spanM + spacingM : null;
+  }
+  if (suspensionKind === 'vvss') return diameterM > 0 ? diameterM + spacingM : null;
+  if (mountScale > 0 && mountAssemblyLengthM > 0) return mountAssemblyLengthM * mountScale;
+  if (diameterM > 0) return diameterM + spacingM;
+  return finitePositive(spacingM);
+}
+
+function groupedArrayPositions(entry, count, start, end, elementStepM = null, options = {}) {
+  const array = entry && entry.array || {};
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  const stepM = finitePositive(elementStepM) || wheelArrayElementStepM(entry);
+  if (
+    spacingMode !== 2 ||
+    count <= 1 ||
+    perGroup <= 0 ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    !stepM
+  ) return null;
+
+  const direction = Math.sign(end - start) || 1;
+  const arrayCenter = (start + end) / 2;
+  const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
+  const groupStepMultiplier = Number.isFinite(Number(options.groupStepMultiplier))
+    ? Math.max(1, Number(options.groupStepMultiplier))
+    : perGroup;
+  const groupStepM = groupStepMultiplier * stepM + groupSpacingM;
+  if (!Number.isFinite(groupStepM) || groupStepM <= 0) return null;
+  const groupingOffset = Number(array.groupingOffset);
+  const offsetM = Number.isFinite(groupingOffset) ? groupingOffset * stepM : 0;
+  const firstGroupCenter = arrayCenter + direction * offsetM -
+    direction * ((count - 1) * groupStepM / 2);
+  return Array.from({ length: count }, (_unused, group) =>
+    firstGroupCenter + direction * group * groupStepM
+  );
+}
+
+function interleavedArrayPositions(entry, count, start, end) {
+  const array = entry && entry.array || {};
+  const spacingMode = Number(array.spacingMode);
+  if (
+    spacingMode !== 1 ||
+    count <= 1 ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end)
+  ) return null;
+  // In Sprocket's Interleaved mode the longitudinal stations still fill the
+  // authored active span; the interleave value is consumed by the lateral layer
+  // split later in automaticWheelInstances().
+  const groupStep = (end - start) / (count - 1);
+  return Array.from({ length: count }, (_unused, group) => start + group * groupStep);
+}
+
 function isCompactPairedRoadwheelMount(entry) {
   const array = entry && entry.array || {};
   const spacingMode = Number(array.spacingMode);
@@ -433,7 +513,7 @@ function lssRoadwheelGroupPositions(entry, count, start, end) {
   if (
     entry.kind !== 'roadwheel' ||
     suspensionKind !== 'lss' ||
-    spacingMode !== 0 ||
+    ![0, 1, 2].includes(spacingMode) ||
     count <= 1
   ) return null;
 
@@ -441,17 +521,21 @@ function lssRoadwheelGroupPositions(entry, count, start, end) {
   const mountAssemblyLengthM = Math.max(0, Number(entry.mountAssemblyLengthM) || 0);
   const spacingM = Math.max(0, Number(array.spacingM) || 0);
   const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
-  const unitStepM = mountAssemblyLengthM * mountScale + spacingM;
+  const unitStepM = wheelArrayElementStepM(entry);
   if (![mountScale, mountAssemblyLengthM, unitStepM, start, end].every(Number.isFinite) ||
     mountScale <= 0 ||
     mountAssemblyLengthM <= 0 ||
     unitStepM <= 0
   ) return null;
 
-  // LSS is a leaf-spring suspension unit array. Sprocket's part definition
-  // gives the unit assembly length; wheels are attached later through local
-  // arm/bogie/axle transforms. Do not derive LSS unit spacing from roadwheel
-  // diameter, which collapses the suspension into a flat global wheel array.
+  if (spacingMode === 2) return groupedArrayPositions(entry, count, start, end, unitStepM);
+  if (spacingMode === 1) return interleavedArrayPositions(entry, count, start, end);
+
+  // LSS is a leaf-spring suspension unit array. The exact visual span comes
+  // from Sprocket's leafSpringSuspensionPart bogie+axle transform chain; the
+  // blueprint spacing is then applied between those complete LSS units.  Do not
+  // derive LSS unit spacing from roadwheel diameter, which collapses the
+  // suspension into a flat global wheel array.
   const direction = Math.sign(end - start) || 1;
   const arrayCenter = (start + end) / 2;
   const offsets = [];
@@ -504,21 +588,8 @@ function torsionBarRoadwheelGroupPositions(entry, count, start, end) {
   }
 
   if (spacingMode === 2) {
-    const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
-    const spacingM = Math.max(0, Number(array.spacingM) || 0);
-    const groupSpacingM = Math.max(0, Number(array.groupSpacingM) || 0);
-    const groupStepM = perGroup * spacingM + groupSpacingM;
-    if (perGroup > 1 && groupStepM > 0) {
-      const direction = Math.sign(end - start) || 1;
-      const arrayCenter = (start + end) / 2;
-      const groupingOffset = Number(array.groupingOffset);
-      const offsetM = Number.isFinite(groupingOffset) ? groupingOffset * spacingM : 0;
-      const firstGroupCenter = arrayCenter + direction * offsetM -
-        direction * ((count - 1) * groupStepM / 2);
-      return Array.from({ length: count }, (_unused, group) =>
-        firstGroupCenter + direction * group * groupStepM
-      );
-    }
+    const grouped = groupedArrayPositions(entry, count, start, end, Math.max(0, Number(array.spacingM) || 0));
+    if (grouped) return grouped;
   }
 
   // Non-VVSS torsion-bar arrays are authored directly by the Sprocket wheel
@@ -552,6 +623,17 @@ function expandedArrayPositions(entry, contactLengthM) {
   if (genericPairedRoadwheelGroups) return genericPairedRoadwheelGroups;
   const torsionBarRoadwheelGroups = torsionBarRoadwheelGroupPositions(entry, count, start, authoredArrayEnd(entry, legacyEnd));
   if (torsionBarRoadwheelGroups) return torsionBarRoadwheelGroups;
+  const groupedWheelArrayGroups = groupedArrayPositions(
+    entry,
+    count,
+    start,
+    legacyEnd,
+    null,
+    { groupStepMultiplier: String(entry.suspensionKind || '').toLowerCase() === 'torsion_bar' ? undefined : 1 }
+  );
+  if (groupedWheelArrayGroups) return groupedWheelArrayGroups;
+  const interleavedWheelArrayGroups = interleavedArrayPositions(entry, count, start, legacyEnd);
+  if (interleavedWheelArrayGroups) return interleavedWheelArrayGroups;
   const groupStep = count > 1 ? (legacyEnd - start) / (count - 1) : 0;
   const positions = [];
   for (let group = 0; group < count; group += 1) {

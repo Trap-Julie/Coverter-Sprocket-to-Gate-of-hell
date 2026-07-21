@@ -250,6 +250,106 @@ function renderEngineSound(analysis) {
   elements.engineSoundHint.textContent = `${recommended.length || options.length} option(s) moteur`;
 }
 
+function selectedCannonChoice(cannon, gunId) {
+  const choices = Array.isArray(cannon.choices) ? cannon.choices : [];
+  return choices.find((choice) => String(choice.gunId) === String(gunId)) ||
+    choices.find((choice) => String(choice.gunId) === String(cannon.selectedGunId)) ||
+    choices[0] || null;
+}
+
+function cannonChoiceLabel(choice) {
+  if (!choice) return 'Auto';
+  const caliber = Number.isFinite(Number(choice.caliberMm)) ? `${Number(choice.caliberMm).toFixed(0)} mm` : 'calibre inconnu';
+  const length = Number.isFinite(Number(choice.barrelLengthInCalibers))
+    ? ` L/${Number(choice.barrelLengthInCalibers).toFixed(1)}`
+    : '';
+  const score = Number.isFinite(Number(choice.score)) ? ` - ${Math.round(Number(choice.score) * 100)} %` : '';
+  return `${choice.rank}. ${choice.name || choice.gunId} - ${caliber}${length}${score}`;
+}
+
+function renderCannonLoadoutFields(card, cannon, choice) {
+  const body = card.querySelector('.cannon-loadout-body');
+  const meta = card.querySelector('.cannon-match-meta');
+  if (!body || !meta) return;
+  const selected = choice || selectedCannonChoice(cannon, cannon.selectedGunId);
+  const selectedGunId = selected && selected.gunId || cannon.selectedGunId;
+  const selectedScore = selected && Number.isFinite(Number(selected.score))
+    ? Number(selected.score)
+    : Number(cannon.matchScore);
+  card.dataset.selectedGunId = selectedGunId || '';
+  meta.textContent = `${selectedGunId || 'canon auto'} - correspondance ${Math.round((selectedScore || 0) * 100)} % - capacite ${cannon.capacity}`;
+  body.textContent = '';
+  if (selected && Array.isArray(selected.differences) && selected.differences.length) {
+    body.append(createElement('p', 'editor-help', selected.differences.join(' ')));
+  }
+  if (cannon.sharedPoolWeaponIndex !== undefined) {
+    body.append(createElement('p', 'editor-help', `Inventaire partage avec le canon ${cannon.sharedPoolWeaponIndex + 1}. Le tir reste independant.`));
+    return;
+  }
+  const ammunition = selected && Array.isArray(selected.ammunition) && selected.ammunition.length
+    ? selected.ammunition
+    : cannon.ammunition || [];
+  const customDefaults = selected && Array.isArray(selected.customDefaults)
+    ? selected.customDefaults
+    : cannon.customDefaults || [];
+  if (!ammunition.length) {
+    body.append(createElement('p', 'editor-help', 'Aucun type d obus compatible detecte.'));
+    return;
+  }
+  for (const ammo of ammunition) {
+    const row = createElement('div', 'ammo-row');
+    const label = createElement('label', '', ammo.type);
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.max = String(cannon.capacity);
+    input.step = '1';
+    input.value = String(ammo.rounds);
+    input.className = 'ammo-rounds';
+    input.dataset.ammoType = ammo.type;
+    input.addEventListener('input', refreshInventorySummary);
+    row.append(label, input);
+    body.append(row);
+  }
+  body.append(createElement('p', 'capacity-error', 'La quantite depasse la capacite du rack Sprocket.'));
+  appendCustomShellEditor(body, { ...cannon, customDefaults });
+}
+
+function movementLimitsForMg(card) {
+  const analysis = state.loadoutAnalysis || {};
+  const kind = card.querySelector('.mg-kind') && card.querySelector('.mg-kind').value;
+  const role = card.dataset.rigRole || 'turret';
+  const weapon = (analysis.machineGuns || []).find((entry) =>
+    String(entry.sourceObjectVuid) === String(card.dataset.objectVuid)
+  );
+  const fallback = weapon && weapon.movementLimitsDeg || { leftDeg: 10, rightDeg: 10, upDeg: 12, downDeg: 8 };
+  const catalog = (analysis.machineGunCatalog || []).find((entry) => entry.kind === kind);
+  return catalog && catalog.movementLimitsByRigRole && catalog.movementLimitsByRigRole[role] || fallback;
+}
+
+function clampAngleInput(input, maximum) {
+  const max = Math.max(0, Number(maximum) || 0);
+  input.max = String(max);
+  const value = Number(input.value);
+  if (!Number.isFinite(value) || value < 0) input.value = '0';
+  else if (value > max) input.value = String(max);
+}
+
+function updateMgAngleLimits(card, resetToMaximum = false) {
+  const limits = movementLimitsForMg(card);
+  for (const [name, selector] of [
+    ['leftDeg', '.mg-left'],
+    ['rightDeg', '.mg-right'],
+    ['upDeg', '.mg-up'],
+    ['downDeg', '.mg-down']
+  ]) {
+    const input = card.querySelector(selector);
+    if (!input) continue;
+    if (resetToMaximum) input.value = String(limits[name]);
+    clampAngleInput(input, limits[name]);
+  }
+}
+
 function renderLoadout(analysis) {
   elements.loadoutPanel.classList.remove('hidden');
   elements.auditStatus.textContent = analysis.audit.status;
@@ -263,39 +363,31 @@ function renderLoadout(analysis) {
     const card = createElement('article', 'editor-card cannon-card');
     card.dataset.weaponIndex = String(cannon.weaponIndex);
     card.dataset.capacity = String(cannon.capacity);
+    card.dataset.selectedGunId = cannon.selectedGunId || '';
     card.append(
       createElement('h4', '', `${cannon.name} · ${Number(cannon.caliberMm).toLocaleString('fr-FR')} mm`),
-      createElement('p', 'meta', `${cannon.selectedGunId} · correspondance ${Math.round(cannon.matchScore * 100)} % · capacité ${cannon.capacity}`)
+      createElement('p', 'meta cannon-match-meta', '')
     );
-    if (cannon.sharedPoolWeaponIndex !== undefined) {
-      card.append(createElement('p', 'editor-help', `Inventaire partagé avec le canon ${cannon.sharedPoolWeaponIndex + 1}. Le tir reste indépendant.`));
-    } else if (!cannon.ammunition.length) {
-      card.append(createElement('p', 'editor-help', 'Aucun type d’obus compatible détecté.'));
-    } else {
-      for (const ammunition of cannon.ammunition) {
-        const row = createElement('div', 'ammo-row');
-        const label = createElement('label', '', ammunition.type);
-        const input = document.createElement('input');
-        input.type = 'number';
-        input.min = '0';
-        input.max = String(cannon.capacity);
-        input.step = '1';
-        input.value = String(ammunition.rounds);
-        input.className = 'ammo-rounds';
-        input.dataset.ammoType = ammunition.type;
-        input.addEventListener('input', refreshInventorySummary);
-        row.append(label, input);
-        card.append(row);
-      }
-      card.append(createElement('p', 'capacity-error', 'La quantité dépasse la capacité du rack Sprocket.'));
-      appendCustomShellEditor(card, cannon);
+    if (Array.isArray(cannon.choices) && cannon.choices.length) {
+      const select = document.createElement('select');
+      select.className = 'gun-choice';
+      for (const choice of cannon.choices) select.append(new Option(cannonChoiceLabel(choice), choice.gunId));
+      select.value = cannon.selectedGunId || cannon.choices[0].gunId;
+      select.addEventListener('change', () => {
+        renderCannonLoadoutFields(card, cannon, selectedCannonChoice(cannon, select.value));
+        refreshInventorySummary();
+      });
+      card.append(labeledField('Canon GoH (TOP 5)', select, 'full'));
     }
+    card.append(createElement('div', 'cannon-loadout-body'));
+    renderCannonLoadoutFields(card, cannon, selectedCannonChoice(cannon, cannon.selectedGunId));
     elements.cannonEditor.append(card);
   }
   elements.mgEditor.textContent = '';
   for (const weapon of analysis.machineGuns) {
     const card = createElement('article', 'editor-card mg-card');
     card.dataset.objectVuid = String(weapon.sourceObjectVuid);
+    card.dataset.rigRole = weapon.rigRole || 'turret';
     card.append(
       createElement('h4', '', `${weapon.partName} · position #${weapon.sourceObjectVuid}`),
       createElement('p', 'meta', `${weapon.mount} · X ${weapon.positionM[0].toFixed(2)} · Y ${weapon.positionM[1].toFixed(2)} · Z ${weapon.positionM[2].toFixed(2)} m`)
@@ -311,6 +403,7 @@ function renderLoadout(analysis) {
     select.addEventListener('change', () => {
       const selected = analysis.machineGunCatalog.find((entry) => entry.kind === select.value);
       if (selected) reserve.value = String(selected.reserveRounds);
+      updateMgAngleLimits(card, true);
       refreshInventorySummary();
     });
     const reserve = document.createElement('input');
@@ -323,7 +416,29 @@ function renderLoadout(analysis) {
     reserve.className = 'mg-reserve';
     reserve.addEventListener('input', refreshInventorySummary);
     fields.append(select, reserve);
-    card.append(fields);
+    const limits = weapon.movementLimitsDeg || { leftDeg: 10, rightDeg: 10, upDeg: 12, downDeg: 8 };
+    const angles = createElement('div', 'mg-angle-grid');
+    for (const [label, className, value] of [
+      ['Gauche °', 'mg-left', limits.leftDeg],
+      ['Droite °', 'mg-right', limits.rightDeg],
+      ['Haut °', 'mg-up', limits.upDeg],
+      ['Bas °', 'mg-down', limits.downDeg]
+    ]) {
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = '0';
+      input.step = '0.5';
+      input.value = String(value);
+      input.className = className;
+      input.addEventListener('input', () => {
+        updateMgAngleLimits(card, false);
+        refreshInventorySummary();
+      });
+      angles.append(labeledField(label, input));
+    }
+    const angleError = createElement('p', 'mg-angle-error', 'Angle MG hors limites calculees.');
+    card.append(fields, createElement('p', 'editor-help', 'Angles MG: valeurs par defaut = mouvement actuel; tu peux seulement reduire.'), angles, angleError);
+    updateMgAngleLimits(card, false);
     elements.mgEditor.append(card);
   }
   if (!analysis.machineGuns.length) {
@@ -370,6 +485,20 @@ function refreshInventorySummary() {
   for (const card of elements.mgEditor.querySelectorAll('.mg-card')) {
     if (card.querySelector('.mg-kind').value === 'disabled') continue;
     mgRounds += Math.max(0, Math.floor(Number(card.querySelector('.mg-reserve').value) || 0));
+    updateMgAngleLimits(card, false);
+    const limits = movementLimitsForMg(card);
+    const angleValid = [
+      ['.mg-left', limits.leftDeg],
+      ['.mg-right', limits.rightDeg],
+      ['.mg-up', limits.upDeg],
+      ['.mg-down', limits.downDeg]
+    ].every(([selector, maximum]) => {
+      const input = card.querySelector(selector);
+      const value = Number(input && input.value);
+      return Number.isFinite(value) && value >= 0 && value <= Number(maximum);
+    });
+    card.classList.toggle('mg-angle-invalid', !angleValid);
+    if (!angleValid) valid = false;
   }
   const visibleCrew = [...elements.crewEditor.querySelectorAll('.crew-visible')]
     .filter((input) => input.checked).length;
@@ -396,11 +525,13 @@ function serializeLoadout() {
     schemaVersion: '1.0.0',
     engineSound: elements.engineSound.value ? { macro: elements.engineSound.value } : null,
     cannons: [...elements.cannonEditor.querySelectorAll('.cannon-card')]
-      .filter((card) => card.querySelector('.ammo-rounds'))
       .map((card) => {
         const customShells = customShellPayloads(card);
         return {
           weaponIndex: Number(card.dataset.weaponIndex),
+          selectedGunId: card.querySelector('.gun-choice')
+            ? card.querySelector('.gun-choice').value
+            : card.dataset.selectedGunId || undefined,
           ammunition: [...card.querySelectorAll('.ammo-rounds')].map((input) => ({
             type: input.dataset.ammoType,
             rounds: Math.max(0, Math.floor(Number(input.value) || 0))
@@ -412,7 +543,13 @@ function serializeLoadout() {
     machineGuns: [...elements.mgEditor.querySelectorAll('.mg-card')].map((card) => ({
       sourceObjectVuid: Number(card.dataset.objectVuid),
       kind: card.querySelector('.mg-kind').value,
-      reserveRounds: Math.max(0, Math.floor(Number(card.querySelector('.mg-reserve').value) || 0))
+      reserveRounds: Math.max(0, Math.floor(Number(card.querySelector('.mg-reserve').value) || 0)),
+      movementLimitsDeg: {
+        leftDeg: Number(card.querySelector('.mg-left').value),
+        rightDeg: Number(card.querySelector('.mg-right').value),
+        upDeg: Number(card.querySelector('.mg-up').value),
+        downDeg: Number(card.querySelector('.mg-down').value)
+      }
     })),
     crewVisibility: [...elements.crewEditor.querySelectorAll('.crew-card')].map((card) => ({
       objectVuid: Number(card.dataset.objectVuid),

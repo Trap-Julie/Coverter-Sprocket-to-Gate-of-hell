@@ -90,6 +90,12 @@ select option { background: #111516; }
 .ammo-row input { min-height: 35px; padding: 6px 8px; text-align: right; }
 .mg-fields { display: grid; grid-template-columns: 1fr 105px; gap: 8px; margin-top: 9px; }
 .mg-fields input, .mg-fields select { min-height: 37px; padding: 6px 8px; }
+.mg-angle-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.mg-angle-grid label { font-size: 10px; }
+.mg-angle-grid input { min-height: 34px; padding: 5px 7px; text-align: right; }
+.mg-angle-error { display: none; color: #ff9c94; font-size: 11px; margin: 8px 0 0; }
+.editor-card.mg-angle-invalid { border-color: var(--red); }
+.editor-card.mg-angle-invalid .mg-angle-error { display: block; }
 .capacity-error { display: none; color: #ff9c94; font-size: 11px; margin-top: 7px; }
 .editor-card.invalid .capacity-error { display: block; }
 .custom-shell { border-top: 1px solid #283033; margin-top: 12px; padding-top: 11px; }

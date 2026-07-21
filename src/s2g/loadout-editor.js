@@ -10,10 +10,12 @@ const { applyWorldTransform } = require('./geometry/coordinate-system');
 const {
   SECONDARY_WEAPON_PARTS,
   accessoryRigRole,
-  secondaryWeaponPartProfile
+  secondaryWeaponPartProfile,
+  secondaryWeaponProfileByKind
 } = require('./geometry/sprocket-accessories');
 const {
   resolvePlayableGuns,
+  playableGunProfileFromMatch,
   sprocketMainAmmunitionProfile,
   shareEmptyCannonAmmunition,
   sprocketCrewProfile,
@@ -44,6 +46,12 @@ function machineGunCatalog() {
   const byKind = new Map();
   for (const profile of Object.values(SECONDARY_WEAPON_PARTS)) {
     if (byKind.has(profile.kind)) continue;
+    const movementLimitsByRigRole = {};
+    for (const role of ['body', 'turret', 'gun']) {
+      const resolved = secondaryWeaponProfileByKind(profile.kind, role);
+      if (!resolved) continue;
+      movementLimitsByRigRole[role] = secondaryMovementLimits(resolved);
+    }
     byKind.set(profile.kind, {
       kind: profile.kind,
       label: MACHINE_GUN_LABELS[profile.kind] || profile.kind,
@@ -52,10 +60,22 @@ function machineGunCatalog() {
       mounting: profile.mounting,
       beltRounds: profile.beltRounds,
       reserveRounds: profile.reserveRounds,
-      ammoInventoryItem: profile.ammoInventoryItem
+      ammoInventoryItem: profile.ammoInventoryItem,
+      movementLimitsByRigRole
     });
   }
   return [...byKind.values()];
+}
+
+function secondaryMovementLimits(profile) {
+  const yaw = Array.isArray(profile && profile.yawLimitsDeg) ? profile.yawLimitsDeg : [-10, 10];
+  const pitch = Array.isArray(profile && profile.pitchLimitsDeg) ? profile.pitchLimitsDeg : [-8, 12];
+  return {
+    leftDeg: Math.max(0, -Number(yaw[0]) || 0),
+    rightDeg: Math.max(0, Number(yaw[1]) || 0),
+    upDeg: Math.max(0, Number(pitch[1]) || 0),
+    downDeg: Math.max(0, -Number(pitch[0]) || 0)
+  };
 }
 
 function machineGunPositions(ir, sprocketInstall) {
@@ -77,7 +97,8 @@ function machineGunPositions(ir, sprocketInstall) {
       positionM: applyWorldTransform([0, 0, 0], node.objectVuid, nodesById),
       defaultKind: profile.kind,
       defaultGohWeaponId: profile.gohWeaponId,
-      defaultReserveRounds: profile.reserveRounds
+      defaultReserveRounds: profile.reserveRounds,
+      movementLimitsDeg: secondaryMovementLimits(profile)
     });
   }
   return positions.sort((left, right) => Number(left.sourceObjectVuid) - Number(right.sourceObjectVuid));
@@ -131,6 +152,35 @@ function customShellDefaults(referenceIndex, match, ammunitionTypes, caliberMm) 
   });
 }
 
+function gunChoiceRow(ir, referenceIndex, match, weaponIndex, rank) {
+  const gun = playableGunProfileFromMatch(match, referenceIndex, rank);
+  const ammunition = ammunitionRows(sprocketMainAmmunitionProfile(ir, gun, weaponIndex));
+  const reference = match.reference || {};
+  return {
+    rank,
+    gunId: match.gunId,
+    name: reference.id || match.gunId,
+    caliberMm: reference.caliberMm,
+    barrelLengthInCalibers: reference.barrelLengthInCalibers,
+    role: reference.role || 'gun',
+    score: match.score,
+    scorePercent: Math.round(Number(match.score || 0) * 1000) / 10,
+    caliberDeltaMm: match.caliberDeltaMm,
+    lengthDeltaCalibers: match.lengthDeltaCalibers,
+    ammunitionTypes: reference.ammunitionTypes || [],
+    filling: reference.filling,
+    reasons: match.reasons || [],
+    differences: (match.reasons || []).slice(0, 3),
+    ammunition,
+    customDefaults: customShellDefaults(
+      referenceIndex,
+      match,
+      ammunition.map((entry) => entry.type),
+      ir.weapons[weaponIndex] && ir.weapons[weaponIndex].caliberMm
+    )
+  };
+}
+
 function crewVisibilityRows(ir) {
   const profile = sprocketCrewProfile(ir);
   const byObjectVuid = new Map(profile.assignments.map((assignment) => [Number(assignment.objectVuid), assignment]));
@@ -179,6 +229,9 @@ function buildLoadoutAnalysis(source, options = {}) {
     crew: crewVisibilityRows(ir),
     cannons: ir.weapons.map((weapon, index) => {
       const matches = matchReport.weapons[index] && matchReport.weapons[index].matches || [];
+      const choices = matches.slice(0, 5).map((match, choiceIndex) =>
+        gunChoiceRow(ir, reference.index, match, index, choiceIndex + 1)
+      );
       const ammunitionTypes = ammunitionRows(ammunition[index]);
       return {
         weaponIndex: index,
@@ -192,14 +245,7 @@ function buildLoadoutAnalysis(source, options = {}) {
         sharedPoolWeaponIndex: ammunition[index].sharedPoolWeaponIndex,
         ammunition: ammunitionTypes,
         customDefaults: customShellDefaults(reference.index, matches[0], ammunitionTypes.map((entry) => entry.type), weapon.caliberMm),
-        choices: matches.map((match) => ({
-        gunId: match.gunId,
-        score: match.score,
-        caliberDeltaMm: match.caliberDeltaMm,
-        lengthDeltaCalibers: match.lengthDeltaCalibers,
-        ammunitionTypes: match.reference.ammunitionTypes || [],
-        filling: match.reference.filling
-        }))
+        choices
       };
     }),
     machineGuns: machineGunPositions(ir, options.sprocketInstall),

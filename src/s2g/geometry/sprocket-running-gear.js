@@ -1036,7 +1036,7 @@ function representativeWheelTrackCenterM(instances) {
 }
 
 function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelInstances = null) {
-  const requestedOutwardClearanceM = 0.20;
+  const requestedOutwardClearanceM = 0.17;
   const sidePositions = ir.mobility.runningGear.trackSides.map((side) =>
     Math.abs(Number(side.transform.positionM[0]))
   );
@@ -1086,7 +1086,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     outwardShiftM,
     trackOutwardCorrectionM,
     exactSourcePlacement: Math.abs(outwardShiftM) <= 1e-6,
-    placementMethod: 'Sprocket track-side transform / separation is the belt centreline; converter applies the requested 0.20 m outward clearance to the belt/roadwheel running gear while sprocket/idler endpoints keep their authored Sprocket lateral positions',
+    placementMethod: 'Sprocket track-side transform / separation is the belt centreline; converter applies the requested 0.17 m outward clearance to the belt/roadwheel running gear while sprocket/idler endpoints keep their authored Sprocket lateral positions',
     innerEdgeM,
     hullOverlapM,
     possibleHullIntersection: hullOverlapM > Number(clearanceM),
@@ -1108,6 +1108,14 @@ function runningGearWheelPositionGem(wheel, lateralPlacement, gemScale, groundOf
     -(wheel.sourcePosition[0] + endpointPreserveShiftM) * gemScale,
     wheel.sourcePosition[1] * gemScale + groundOffsetGem
   ];
+}
+
+function mirrorSprocketRunningGearMeshSide(side) {
+  // After Unity -> GEM handedness conversion the authored Sprocket running-gear
+  // mesh must be mirrored on the left side, not the right side.  This keeps
+  // the detailed inner wheel/suspension faces turned toward the hull on both
+  // vehicle sides without moving the generated wheel-array positions.
+  return side === 'left';
 }
 
 function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
@@ -1169,14 +1177,14 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     for (const side of ['left', 'right']) {
       const sideWheel = instances.find((candidate) => candidate.kind === kind && candidate.side === side) || wheel;
       const converted = wheelMeshFromObj(source, sideWheel, info, gemScale, materialAsset.materialName, {
-        mirrorLateral: side === 'right'
+        mirrorLateral: mirrorSprocketRunningGearMeshSide(side)
       });
       const fileName = `s2g_${kind}_${side}.ply`;
       fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(converted.mesh));
       wheelAssets[kind][side] = {
         fileName,
         side,
-        sideMirrored: side === 'right',
+        sideMirrored: mirrorSprocketRunningGearMeshSide(side),
         partGuid: part.guid,
         partName: part.name,
         meshGuid: info.meshGuid,
@@ -1243,7 +1251,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           partScale: sideWheel.mountScale || 1,
           rearFacing: hvssRoadwheelMount ? false : sideWheel.mountRearFacing,
           rearFacingAxis,
-          mirrorLateral: side === 'right',
+          mirrorLateral: mirrorSprocketRunningGearMeshSide(side),
           material: wheelMaterialName,
           sourceBounds,
           sourceAxisScale,
@@ -1588,5 +1596,6 @@ module.exports = {
   addMeshTangents,
   resolveLateralPlacement,
   runningGearWheelPositionGem,
+  mirrorSprocketRunningGearMeshSide,
   buildSprocketRunningGearAssets
 };

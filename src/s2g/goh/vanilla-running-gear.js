@@ -6,6 +6,7 @@ const {
   expandedArrayPositions,
   compactPairedRoadwheelAxleStepM
 } = require('../geometry/procedural-parts');
+const { LSS_PART_LAYOUT } = require('../geometry/lss-part-layout');
 
 const AUTOMATIC_RUNNING_GEAR_PROFILES = {
   t35auto: {
@@ -48,40 +49,6 @@ const RUNNING_GEAR_PROFILES = {
     directWheelNames: [1, 2, 11, 12, 13, 14, 15, 16, 17],
     outboardOffset: 8
   }
-};
-
-const LSS_PART_LAYOUT = {
-  source: 'Sprocket_Data/StreamingAssets/Parts/leafSpringSuspensionPart.json',
-  arms: [
-    {
-      index: 0,
-      name: 'rearArm',
-      forwardFacing: false,
-      localPositionM: [0, 0, -0.115],
-      bogie: {
-        name: 'rearBogie',
-        localPositionM: [0, -0.086419, -0.393],
-        axles: [
-          { index: 0, name: 'rearBogieRearAxle', localPositionM: [0, -0.090581, -0.198297] },
-          { index: 1, name: 'rearBogieFrontAxle', localPositionM: [0, -0.090581, 0.198297] }
-        ]
-      }
-    },
-    {
-      index: 1,
-      name: 'frontArm',
-      forwardFacing: true,
-      localPositionM: [0, 0, 0.115],
-      bogie: {
-        name: 'frontBogie',
-        localPositionM: [0, -0.086419, 0.393],
-        axles: [
-          { index: 2, name: 'frontBogieRearAxle', localPositionM: [0, -0.090581, -0.198297] },
-          { index: 3, name: 'frontBogieFrontAxle', localPositionM: [0, -0.090581, 0.198297] }
-        ]
-      }
-    }
-  ]
 };
 
 function extractBraceBlock(source, startIndex) {

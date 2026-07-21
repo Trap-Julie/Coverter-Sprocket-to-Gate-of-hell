@@ -114,6 +114,7 @@ const {
   wheelMountSourceAxisScale,
   roadwheelSuspensionVisualOffsetGem,
   runningGearWheelPositionGem,
+  mirrorSprocketRunningGearMeshSide,
   alignAxleRodInward,
   centerMountBetweenPairedRoadwheels,
   mountHasVisibleSuspension
@@ -225,6 +226,7 @@ const {
   secondaryAmmoInventory,
   applyCannonAmmunitionOverrides,
   applySecondaryWeaponOverrides,
+  constrainedSecondaryMovementLimits,
   secondaryWeaponControllerDefinition,
   selectGohAmmoType,
   sprocketMainAmmunitionProfile,
@@ -1086,6 +1088,33 @@ test('applies constrained ammunition and 3D machine-gun position overrides', () 
   assert.strictEqual(mg.weapons[0].gohWeaponId, 'mg34_tank');
   assert.strictEqual(mg.weapons[0].reserveRounds, 420);
   assert.deepStrictEqual(mg.weapons[0].sourcePositionM, [1, 2, 3]);
+  assert.deepStrictEqual(mg.weapons[0].yawLimitsDeg, [-10, 10]);
+  assert.deepStrictEqual(mg.weapons[0].pitchLimitsDeg, [-8, 12]);
+  const narrowedMg = applySecondaryWeaponOverrides({ weapons: [{
+    sourceObjectVuid: 177, rigRole: 'turret', sourcePartGuid: 'x', sourcePartName: 'port',
+    place: 's2g_mgun7', foresightBone: 'f7', yawBone: 'y7', pitchBone: 'p7',
+    sourcePositionM: [1, 2, 3], operator: { gohPlace: 'gunner' }, operable: true
+  }] }, { machineGuns: [{
+    sourceObjectVuid: 177,
+    kind: 'mg34_port',
+    reserveRounds: 420,
+    movementLimitsDeg: { leftDeg: 4, rightDeg: 6, upDeg: 7, downDeg: 3 }
+  }] });
+  assert.deepStrictEqual(narrowedMg.weapons[0].yawLimitsDeg, [-4, 6]);
+  assert.deepStrictEqual(narrowedMg.weapons[0].pitchLimitsDeg, [-3, 7]);
+  assert.deepStrictEqual(constrainedSecondaryMovementLimits({
+    yawLimitsDeg: [-30, 30],
+    pitchLimitsDeg: [-10, 20]
+  }, { movementLimitsDeg: { leftDeg: 15, rightDeg: 20, upDeg: 10, downDeg: 5 } }).yawLimitsDeg, [-15, 20]);
+  assert.throws(() => applySecondaryWeaponOverrides({ weapons: [{
+    sourceObjectVuid: 178, rigRole: 'turret', sourcePartGuid: 'x', sourcePartName: 'port',
+    place: 's2g_mgun8', foresightBone: 'f8', yawBone: 'y8', pitchBone: 'p8',
+    sourcePositionM: [1, 2, 3], operator: { gohPlace: 'gunner' }, operable: true
+  }] }, { machineGuns: [{
+    sourceObjectVuid: 178,
+    kind: 'mg34_port',
+    movementLimitsDeg: { leftDeg: 11, rightDeg: 10, upDeg: 12, downDeg: 8 }
+  }] }), (error) => error.code === 'S2G_MACHINE_GUN_LIMIT_INVALID');
   const maxim = applySecondaryWeaponOverrides({ weapons: [{
     sourceObjectVuid: 78, rigRole: 'turret', sourcePartGuid: 'x', sourcePartName: 'port',
     place: 's2g_mgun2', foresightBone: 'f2', yawBone: 'y2', pitchBone: 'p2',
@@ -1793,6 +1822,38 @@ test('parses and matches a GoH gun definition', () => {
   assert.ok(result.matches[0].score > 0.9);
 });
 
+test('allows selecting a GoH cannon from the current top five matches only', () => {
+  const ir = analyzeBlueprint(fixture);
+  const referenceIndex = { guns: [
+    {
+      id: '75mm_exact', caliberMm: 75, barrelLengthInCalibers: 40,
+      role: 'tank_gun', filling: 'bullet_exact',
+      ammunitionTypes: ['ap', 'he'], shellIds: ['bullet_exact.ap', 'bullet_exact.he']
+    },
+    {
+      id: '76mm_manual_choice', caliberMm: 76, barrelLengthInCalibers: 40,
+      role: 'tank_gun', filling: 'bullet_manual',
+      ammunitionTypes: ['ap', 'he'], shellIds: ['bullet_manual.ap', 'bullet_manual.he']
+    },
+    {
+      id: '90mm_far', caliberMm: 90, barrelLengthInCalibers: 50,
+      role: 'tank_gun', filling: 'bullet_far',
+      ammunitionTypes: ['ap'], shellIds: ['bullet_far.ap']
+    }
+  ], shells: [] };
+  const automatic = resolvePlayableGuns(ir, {}, referenceIndex);
+  assert.strictEqual(automatic[0].matchedGunId, '75mm_exact');
+  const manual = resolvePlayableGuns(ir, {}, referenceIndex, {
+    cannons: [{ weaponIndex: 0, selectedGunId: '76mm_manual_choice' }]
+  });
+  assert.strictEqual(manual[0].matchedGunId, '76mm_manual_choice');
+  assert.strictEqual(manual[0].gunMatchRank, 2);
+  assert.deepStrictEqual(manual[0].matchedGun.shellIds, ['bullet_manual.ap', 'bullet_manual.he']);
+  assert.throws(() => resolvePlayableGuns(ir, {}, referenceIndex, {
+    cannons: [{ weaponIndex: 0, selectedGunId: 'missing_gun' }]
+  }), (error) => error.code === 'S2G_GUN_SELECTION_INVALID');
+});
+
 test('patches a proxy definition without copying model assets', () => {
   const source = '{game_entity {extension "base.mdl"} (include "base.ext") {Weaponry {place "gun" {weapon "75mm_m3" filled}}} {mass 30000} {Chassis ("mobility_tank" weight(30) power(400))}}';
   const result = patchProxyDefinition(source, {
@@ -2400,6 +2461,26 @@ test('does not apply VVSS wheel-array placement to generic suspensions', () => {
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.14, -0.546667, 1.046667, 2.64]);
 });
 
+test('uses explicit Sprocket Interleaved wheel-array stations without changing the active span', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'torsion_bar',
+    diameterM: 0.5,
+    transform: { positionM: [0, 0.1, -2] },
+    array: {
+      spacingMode: 1,
+      count: 4,
+      perGroup: 2,
+      spacingM: 0.135,
+      groupSpacingM: 0.25,
+      interleaveOverlapFraction: 0.5,
+      lengthM: 4,
+      xOffsetM: 0
+    }
+  }, 4);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2, -0.666667, 0.666667, 2]);
+});
+
 test('uses compact grouped wheel-array spacing for torsion-bar roadwheels', () => {
   const positions = expandedArrayPositions({
     kind: 'roadwheel',
@@ -2420,6 +2501,33 @@ test('uses compact grouped wheel-array spacing for torsion-bar roadwheels', () =
     }
   }, 2.577);
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.6875, -0.1675, 0.3525, 0.8725]);
+});
+
+test('uses Sprocket Grouped spacing for non-torsion suspension wheel arrays', () => {
+  const positions = expandedArrayPositions({
+    kind: 'roadwheel',
+    suspensionKind: 'hvss',
+    diameterM: 0.471999973,
+    mountScale: 0.59,
+    mountAssemblyLengthM: 1.3243,
+    transform: { positionM: [0, 0.025, -4.2510004] },
+    array: {
+      spacingMode: 2,
+      count: 6,
+      syncLengthEnabled: false,
+      perGroup: 2,
+      spacingM: 0.086,
+      groupSpacingM: 0.028,
+      groupingOffset: 0,
+      xOriginM: -4.5,
+      xOffsetM: 0.249,
+      lengthM: 9
+    }
+  }, 9);
+  assert.deepStrictEqual(
+    positions.map((value) => Number(value.toFixed(6))),
+    [-2.023343, -1.214006, -0.404669, 0.404668, 1.214005, 2.023342]
+  );
 });
 
 test('uses authored compact pattern for torsion-bar uniform grouped roadwheels', () => {
@@ -2570,7 +2678,7 @@ test('uses active Sprocket span for LSS grouped roadwheel units', () => {
       angleDeg: 0
     }
   }, 5.55);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.8145, 0.8145]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.816121, 0.816121]);
 });
 
 test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres', () => {
@@ -2638,25 +2746,25 @@ test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres',
     .filter((wheel) => wheel.kind === 'roadwheel')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
   assert.deepStrictEqual(roadwheelCenters, [
-    -1.553621,
-    -1.057879,
-    -0.571121,
-    -0.075379,
-    0.075379,
-    0.571121,
-    1.057879,
-    1.553621
+    -1.555243,
+    -1.0595,
+    -0.572743,
+    -0.077,
+    0.077,
+    0.572742,
+    1.0595,
+    1.555242
   ]);
   const groups = groupRoadwheelsForSuspension(left);
   assert.deepStrictEqual(groups.left.map((group) =>
     Number((group.reduce((sum, wheel) => sum + wheel.sourcePosition[2], 0) / group.length).toFixed(6))
-  ), [-0.8145, 0.8145]);
+  ), [-0.816121, 0.816121]);
   const layout = runningGearLayout(wheels);
   assert.strictEqual(layout.sides.left.suspensionUnits[0].suspensionKind, 'lss');
-  assert.strictEqual(layout.sides.left.suspensionUnits[1].distanceFromPreviousM, 1.629);
+  assert.strictEqual(layout.sides.left.suspensionUnits[1].distanceFromPreviousM, 1.632242);
   assert.strictEqual(
     Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.rawGroupCenterM.toFixed(4)),
-    -0.8145
+    -0.8161
   );
   assert.strictEqual(
     Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.longitudinalOffsetM.toFixed(3)),
@@ -2675,12 +2783,12 @@ test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres',
     [0, -0.09, -1.59200013]
   );
   const text = runningGearLayoutText(layout, 'lss');
-  assert.ok(text.includes('LSS UNIT 0: X=-0.815 DIST_PREV=n/a WHEELS=8'));
+  assert.ok(text.includes('LSS UNIT 0: X=-0.816 DIST_PREV=n/a WHEELS=8'));
   assert.ok(text.includes('ARM=rearArm'));
   assert.ok(text.includes('AXLE_NAME=rearBogieRearAxle'));
   assert.ok(text.includes('WHEEL_LAYER=inner'));
   assert.ok(text.includes('WHEEL_LAYER=outer'));
-  assert.ok(text.includes('LSS UNIT 1: X=0.815 DIST_PREV=1.629m WHEELS=8'));
+  assert.ok(text.includes('LSS UNIT 1: X=0.816 DIST_PREV=1.632m WHEELS=8'));
   assert.strictEqual(validateRunningGearBoundary(wheels).ok, true);
 });
 
@@ -3648,20 +3756,20 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.ok(Math.abs(lateral.trackSideDatumM - 0.731) < 1e-9);
   assert.ok(Math.abs(lateral.separationHalfM - 0.731) < 1e-9);
   assert.ok(Math.abs(lateral.wheelTrackCenterM - 0.831) < 1e-9);
-  assert.ok(Math.abs(lateral.innerEdgeM - 0.743) < 1e-9);
-  assert.ok(Math.abs(lateral.trackCenterM - 0.931) < 1e-9);
-  assert.ok(Math.abs(lateral.outwardShiftM - 0.20) < 1e-9);
+  assert.ok(Math.abs(lateral.innerEdgeM - 0.713) < 1e-9);
+  assert.ok(Math.abs(lateral.trackCenterM - 0.901) < 1e-9);
+  assert.ok(Math.abs(lateral.outwardShiftM - 0.17) < 1e-9);
   assert.ok(Math.abs(lateral.trackOutwardCorrectionM) < 1e-9);
-  assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.20) < 1e-9);
+  assert.ok(Math.abs(lateral.visualOutwardClearanceM - 0.17) < 1e-9);
   assert.strictEqual(lateral.exactSourcePlacement, false);
   const torsionIr = JSON.parse(JSON.stringify(ir));
   torsionIr.mobility.runningGear.roadwheels[0].suspensionKind = 'torsion_bar';
   const torsionLateral = resolveLateralPlacement(torsionIr, 0.831, 0.02);
-  assert.ok(Math.abs(torsionLateral.visualOutwardClearanceM - 0.20) < 1e-9);
-  assert.ok(Math.abs(torsionLateral.outwardShiftM - 0.20) < 1e-9);
+  assert.ok(Math.abs(torsionLateral.visualOutwardClearanceM - 0.17) < 1e-9);
+  assert.ok(Math.abs(torsionLateral.outwardShiftM - 0.17) < 1e-9);
   const wideHull = resolveLateralPlacement(ir, 1.4, 0.02);
-  assert.ok(Math.abs(wideHull.trackCenterM - 0.931) < 1e-9);
-  assert.ok(Math.abs(wideHull.outwardShiftM - 0.20) < 1e-9);
+  assert.ok(Math.abs(wideHull.trackCenterM - 0.901) < 1e-9);
+  assert.ok(Math.abs(wideHull.outwardShiftM - 0.17) < 1e-9);
   assert.strictEqual(wideHull.exactSourcePlacement, false);
   assert.strictEqual(wideHull.possibleHullIntersection, true);
 
@@ -3686,6 +3794,8 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
     Number(runningGearWheelPositionGem(rightRoadwheel, lateral, gemScale, 0)[1].toFixed(6)),
     Number((-(rightRoadwheel.sourcePosition[0] + lateral.outwardShiftM) * gemScale).toFixed(6))
   );
+  assert.strictEqual(mirrorSprocketRunningGearMeshSide('left'), true);
+  assert.strictEqual(mirrorSprocketRunningGearMeshSide('right'), false);
 });
 
 test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
