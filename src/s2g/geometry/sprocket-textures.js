@@ -10,6 +10,7 @@ const { bodyMeshToGunLocal, mirrorTurretLocalPoint } = require('./sprocket-rig')
 const { addMeshTangents } = require('./mesh-tangents');
 const {
   decodePng,
+  encodePng,
   encodeTga,
   encodeDdsBc3,
   applyPaintJob,
@@ -18,6 +19,8 @@ const {
 } = require('./raster');
 const { loadPartRegistry } = require('../sprocket/part-registry');
 const { extractAddressableTextures } = require('../sprocket/assetstudio-extractor');
+
+const DEFAULT_CUSTOM_SKIN_TEMPLATE_SIZE = 2048;
 
 function slug(value) {
   return String(value || 'texture').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
@@ -128,6 +131,71 @@ function atlasImage(size, colour = [0, 0, 0, 0]) {
     rgba[offset + 3] = colour[3];
   }
   return { width: size, height: size, rgba };
+}
+
+function nearestResizedImage(source, width, height) {
+  const target = { width, height, rgba: Buffer.alloc(width * height * 4) };
+  for (let y = 0; y < height; y += 1) {
+    const sourceY = Math.min(source.height - 1, Math.floor(y * source.height / height));
+    for (let x = 0; x < width; x += 1) {
+      const sourceX = Math.min(source.width - 1, Math.floor(x * source.width / width));
+      const from = (sourceY * source.width + sourceX) * 4;
+      const to = (y * width + x) * 4;
+      source.rgba.copy(target.rgba, to, from, from + 4);
+    }
+  }
+  return target;
+}
+
+function transparentImage(width, height) {
+  return { width, height, rgba: Buffer.alloc(width * height * 4) };
+}
+
+function blendPixel(image, x, y, colour) {
+  const px = Math.round(Number(x));
+  const py = Math.round(Number(y));
+  if (px < 0 || py < 0 || px >= image.width || py >= image.height) return;
+  const offset = (py * image.width + px) * 4;
+  const alpha = Math.max(0, Math.min(255, Number(colour[3]) || 0)) / 255;
+  for (let channel = 0; channel < 3; channel += 1) {
+    image.rgba[offset + channel] = Math.round(
+      image.rgba[offset + channel] * (1 - alpha) + Number(colour[channel]) * alpha
+    );
+  }
+  image.rgba[offset + 3] = Math.max(image.rgba[offset + 3], Math.round(alpha * 255));
+}
+
+function drawLine(image, from, to, colour, width = 1) {
+  const x0 = Number(from[0]);
+  const y0 = Number(from[1]);
+  const x1 = Number(to[0]);
+  const y1 = Number(to[1]);
+  if (![x0, y0, x1, y1].every(Number.isFinite)) return;
+  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
+  const radius = Math.max(0, Math.floor(width / 2));
+  for (let step = 0; step <= steps; step += 1) {
+    const t = step / steps;
+    const x = x0 + (x1 - x0) * t;
+    const y = y0 + (y1 - y0) * t;
+    for (let dy = -radius; dy <= radius; dy += 1) {
+      for (let dx = -radius; dx <= radius; dx += 1) {
+        blendPixel(image, x + dx, y + dy, colour);
+      }
+    }
+  }
+}
+
+function normalizedUv(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 0;
+  return ((number % 1) + 1) % 1;
+}
+
+function uvToTemplatePixel(uv, size) {
+  return [
+    normalizedUv(uv[0]) * (size - 1),
+    (1 - normalizedUv(uv[1])) * (size - 1)
+  ];
 }
 
 function blitScaled(source, target, rect, paddingPixels = 0) {
@@ -244,6 +312,180 @@ function remapMeshUvToAtlas(mesh, rect, atlasSize, paddingPixels = 4) {
     ];
   }
   return mesh;
+}
+
+function skinTemplateFileStem(groupName, turretGroupCount) {
+  if (groupName === 'chassis') return 'vehicle_chassis';
+  const turretMatch = /^turret_(\d+)$/i.exec(String(groupName || ''));
+  if (turretMatch) {
+    return turretGroupCount === 1
+      ? 'vehicle_turret'
+      : `vehicle_turret_${turretMatch[1].padStart(2, '0')}`;
+  }
+  return `vehicle_${slug(groupName)}`;
+}
+
+function skinTemplateGroups(sources) {
+  const groups = new Map();
+  for (const source of Array.isArray(sources) ? sources : []) {
+    if (!source || !source.mesh) continue;
+    const group = source.group || 'chassis';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(source);
+  }
+  if (!groups.has('chassis')) groups.set('chassis', []);
+  return groups;
+}
+
+function meshUvStatistics(mesh) {
+  const stats = {
+    vertexCount: 0,
+    triangleCount: 0,
+    outside01VertexCount: 0,
+    nonFiniteUvCount: 0,
+    min: [Infinity, Infinity],
+    max: [-Infinity, -Infinity]
+  };
+  const vertices = mesh && mesh.vertices || [];
+  const indices = mesh && mesh.indices || [];
+  stats.vertexCount = vertices.length;
+  stats.triangleCount = Math.floor(indices.length / 3);
+  for (const vertex of vertices) {
+    const uv = Array.isArray(vertex.uv) ? vertex.uv : [NaN, NaN];
+    const u = Number(uv[0]);
+    const v = Number(uv[1]);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      stats.nonFiniteUvCount += 1;
+      continue;
+    }
+    stats.min[0] = Math.min(stats.min[0], u);
+    stats.min[1] = Math.min(stats.min[1], v);
+    stats.max[0] = Math.max(stats.max[0], u);
+    stats.max[1] = Math.max(stats.max[1], v);
+    if (u < 0 || u > 1 || v < 0 || v > 1) stats.outside01VertexCount += 1;
+  }
+  if (!Number.isFinite(stats.min[0]) || !Number.isFinite(stats.min[1])) {
+    stats.min = null;
+    stats.max = null;
+  }
+  return stats;
+}
+
+function drawMeshUvGuide(image, mesh, colour) {
+  const vertices = mesh && mesh.vertices || [];
+  const indices = mesh && mesh.indices || [];
+  for (let index = 0; index + 2 < indices.length; index += 3) {
+    const a = vertices[indices[index]];
+    const b = vertices[indices[index + 1]];
+    const c = vertices[indices[index + 2]];
+    if (!a || !b || !c || !a.uv || !b.uv || !c.uv) continue;
+    const pa = uvToTemplatePixel(a.uv, image.width);
+    const pb = uvToTemplatePixel(b.uv, image.width);
+    const pc = uvToTemplatePixel(c.uv, image.width);
+    drawLine(image, pa, pb, colour, 2);
+    drawLine(image, pb, pc, colour, 2);
+    drawLine(image, pc, pa, colour, 2);
+  }
+}
+
+function customSkinTemplateReadme(metadata) {
+  const groups = (metadata.groups || []).map((group) =>
+    `- ${group.label}: edit ${group.templateFile}; use ${group.uvGuideFile} as an overlay/reference.`
+  ).join('\n');
+  return [
+    'Sprocket -> Gates of Hell custom skin templates',
+    '',
+    'These files are editing resources only.',
+    'The converted vehicle does NOT use them automatically.',
+    'The active in-game material still uses textures/runtime/s2g_vehicle_diffuse.* exactly as before.',
+    '',
+    'Workflow:',
+    '1. Open a *_template.png file in Photoshop, GIMP, Paint.NET, etc.',
+    '2. Use the matching *_uv_guide.png as a reference layer if needed.',
+    '3. Save your edited custom texture under a new name.',
+    '4. Manually change the desired Gates of Hell material diffuse path to your custom texture.',
+    '',
+    'Generated groups:',
+    groups || '- vehicle_chassis: no UV source mesh was available, but the base template was still written.',
+    '',
+    'Notes:',
+    '- The templates use the current native Sprocket UVs. No atlas remap is applied.',
+    '- UVs outside 0..1 are wrapped in the guide because Gates of Hell samples tiled texture coordinates that way.',
+    '- If you keep UV guide lines visible in your final custom texture, they will appear in game.'
+  ].join('\n');
+}
+
+function generateCustomSkinTemplates(entityDirectory, bakedPaint, options = {}) {
+  const size = Math.max(64, Math.min(4096, Math.floor(Number(options.size) || DEFAULT_CUSTOM_SKIN_TEMPLATE_SIZE)));
+  const directory = path.join(entityDirectory, 'textures', 'custom_skin_templates');
+  fs.mkdirSync(directory, { recursive: true });
+  const groups = skinTemplateGroups(options.sources);
+  const turretGroupCount = [...groups.keys()].filter((group) => /^turret_\d+$/i.test(group)).length;
+  const base = nearestResizedImage(bakedPaint, size, size);
+  const references = [];
+  const metadata = {
+    schemaVersion: '1.0.0',
+    directory: 'textures/custom_skin_templates',
+    activation: 'manual_only',
+    defaultRuntimeTexturesUnchanged: true,
+    uvMode: 'native Sprocket UVs; no atlas remap; no automatic material path changes',
+    size,
+    groups: []
+  };
+  const guideColours = [
+    [90, 210, 255, 235],
+    [255, 222, 70, 235],
+    [255, 142, 70, 235],
+    [190, 255, 110, 235]
+  ];
+  let groupIndex = 0;
+  for (const [groupName, entries] of groups.entries()) {
+    const stem = skinTemplateFileStem(groupName, turretGroupCount);
+    const templateFile = `${stem}_template.png`;
+    const uvGuideFile = `${stem}_uv_guide.png`;
+    const templateRelative = `textures/custom_skin_templates/${templateFile}`;
+    const guideRelative = `textures/custom_skin_templates/${uvGuideFile}`;
+    fs.writeFileSync(path.join(directory, templateFile), encodePng(base));
+    const guide = transparentImage(size, size);
+    const entryStats = [];
+    for (const entry of entries) {
+      const colour = guideColours[groupIndex % guideColours.length];
+      drawMeshUvGuide(guide, entry.mesh, colour);
+      entryStats.push({
+        label: entry.label || groupName,
+        fileName: entry.fileName || null,
+        role: entry.role || null,
+        uv: meshUvStatistics(entry.mesh)
+      });
+    }
+    fs.writeFileSync(path.join(directory, uvGuideFile), encodePng(guide));
+    references.push(templateRelative, guideRelative);
+    metadata.groups.push({
+      group: groupName,
+      label: groupName === 'chassis'
+        ? 'CHASSIS / HULL'
+        : groupName.replace(/^turret_0*/i, 'TURRET '),
+      templateFile,
+      uvGuideFile,
+      templateVfs: templateRelative.replace(/\.png$/i, ''),
+      uvGuideVfs: guideRelative.replace(/\.png$/i, ''),
+      sourceMeshCount: entries.length,
+      sources: entryStats
+    });
+    groupIndex += 1;
+  }
+  const manifestFile = 'custom_skin_templates.json';
+  const readmeFile = 'README_custom_skin_templates.txt';
+  fs.writeFileSync(path.join(directory, manifestFile), `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(path.join(directory, readmeFile), customSkinTemplateReadme(metadata), 'utf8');
+  references.push(
+    `textures/custom_skin_templates/${manifestFile}`,
+    `textures/custom_skin_templates/${readmeFile}`
+  );
+  return {
+    ...metadata,
+    references
+  };
 }
 
 function textureMaterial(diffuse, blend = 'test', options = {}) {
@@ -409,6 +651,20 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     } : null,
     fallback: 'procedural soot when a mask is missing'
   };
+  const customSkinTemplates = options.generateCustomSkinTemplates === false
+    ? null
+    : generateCustomSkinTemplates(entityDirectory, bakedPaint, {
+      size: options.skinTemplateSize,
+      sources: options.skinTemplateMeshes
+    });
+  textureMetadata.customSkinTemplates = customSkinTemplates ? {
+    directory: customSkinTemplates.directory,
+    activation: customSkinTemplates.activation,
+    defaultRuntimeTexturesUnchanged: customSkinTemplates.defaultRuntimeTexturesUnchanged,
+    uvMode: customSkinTemplates.uvMode,
+    size: customSkinTemplates.size,
+    groupCount: customSkinTemplates.groups.length
+  } : null;
   references.push(
     `textures/runtime/${runtimeName}`,
     `textures/runtime/${specularName}`,
@@ -418,6 +674,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     `textures/runtime/${xxRuntimeName}`,
     `textures/runtime/${xxSpecularName}`
   );
+  if (customSkinTemplates) references.push(...customSkinTemplates.references);
   const vehicleDiffuse = 'textures/runtime/s2g_vehicle_diffuse';
   const vehicleSpecular = 'textures/runtime/s2g_vehicle_specular';
   const vehicleNormal = 'textures/runtime/s2g_vehicle_normal_bc3';
@@ -515,6 +772,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     paintSource,
     paintResolution,
     atlas: null,
+    customSkinTemplates,
     textureMetadata,
     uniqueEmblemCount: assetsByImage.size,
     decalCount: instances.length,

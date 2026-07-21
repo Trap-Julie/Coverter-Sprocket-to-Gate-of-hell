@@ -8,6 +8,8 @@ const { loadPartRegistry, requirePart, sprocketDataDirectory } = require('../spr
 const { extractAddressableMesh } = require('../sprocket/assetstudio-extractor');
 const { parseObjFile, normalize, ensureGemWinding } = require('./obj-mesh');
 const {
+  applyLocalTransform,
+  applyLocalTransformUnityEuler,
   applyWorldTransform,
   applyWorldTransformUnityEuler,
   eulerDegreesToUnityQuaternion,
@@ -236,7 +238,13 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
         if (ancestors.has(Number(gun.trunnionsObjectVuid)) || ancestors.has(Number(gun.weaponObjectVuid))) {
           return {
             role: `gun_${gun.globalIndex}`,
-            rig: { gunPivotGem: gun.pivotGem, gunLocalAxes: GUN_LOCAL_AXES }
+            rig: {
+              gunPivotGem: gun.pivotGem,
+              gunLocalAxes: GUN_LOCAL_AXES,
+              weaponObjectVuid: gun.weaponObjectVuid,
+              trunnionsObjectVuid: gun.trunnionsObjectVuid,
+              barrelLengthM: gun.barrelLengthM || (Number(gun.barrelLengthMm) > 0 ? Number(gun.barrelLengthMm) / 1000 : null)
+            }
           };
         }
       }
@@ -295,6 +303,120 @@ function roleTransform(position, normal, role, rig) {
   return { position, normal };
 }
 
+function isGunRole(role) {
+  return role === 'gun' || String(role || '').startsWith('gun_');
+}
+
+function transformPointToAncestorLocal(point, objectVuid, ancestorVuid, nodesById, unityEuler = true) {
+  if (!Number.isInteger(Number(objectVuid)) || !Number.isInteger(Number(ancestorVuid))) return null;
+  let result = [...point].map(Number);
+  let node = nodesById.get(Number(objectVuid));
+  const visited = new Set();
+  const localTransform = unityEuler ? applyLocalTransformUnityEuler : applyLocalTransform;
+  while (node && !visited.has(node.objectVuid)) {
+    if (Number(node.objectVuid) === Number(ancestorVuid)) return result;
+    visited.add(node.objectVuid);
+    result = localTransform(result, node.transform);
+    node = nodesById.get(node.parentVuid);
+  }
+  return null;
+}
+
+function vectorToAncestorLocal(vector, objectVuid, ancestorVuid, nodesById, unityEuler = true) {
+  const origin = transformPointToAncestorLocal([0, 0, 0], objectVuid, ancestorVuid, nodesById, unityEuler);
+  const endpoint = transformPointToAncestorLocal(vector, objectVuid, ancestorVuid, nodesById, unityEuler);
+  if (!origin || !endpoint) return null;
+  return subtract(endpoint, origin);
+}
+
+function barrelForwardMapping(localZ, rig, weaponNode) {
+  const sourceZ = Number(localZ);
+  const barrelLengthM = Number(rig && rig.barrelLengthM);
+  const scale = Array.isArray(weaponNode && weaponNode.transform && weaponNode.transform.scale)
+    ? weaponNode.transform.scale.map((value) => Number(value))
+    : [];
+  const scaleZ = Number(scale[2]);
+  const hasRealBarrelLength = Number.isFinite(barrelLengthM) && barrelLengthM > 0;
+  const scaleAlreadyLooksLikeLength = hasRealBarrelLength &&
+    Number.isFinite(scaleZ) &&
+    scaleZ > 0 &&
+    Math.abs(scaleZ - barrelLengthM) / barrelLengthM < 0.15;
+  if (hasRealBarrelLength && Number.isFinite(sourceZ) && Math.abs(sourceZ) <= 1.25 && !scaleAlreadyLooksLikeLength) {
+    return {
+      forwardM: sourceZ * barrelLengthM,
+      method: 'weapon_local_z_fraction_to_barrel_length',
+      barrelLengthM,
+      weaponScale: scale
+    };
+  }
+  return {
+    forwardM: Number.isFinite(sourceZ) ? sourceZ : 0,
+    method: 'weapon_local_z_meters',
+    barrelLengthM: hasRealBarrelLength ? barrelLengthM : null,
+    weaponScale: scale
+  };
+}
+
+function weaponLocalPointToGeneratedGunLocal(point, rig, gemScale, weaponNode) {
+  const mapping = barrelForwardMapping(point[2], rig, weaponNode);
+  return {
+    position: [
+      mapping.forwardM * gemScale,
+      Number(point[1]) * gemScale,
+      -Number(point[0]) * gemScale
+    ],
+    mapping
+  };
+}
+
+function weaponLocalVectorToGeneratedGunLocal(vector) {
+  return normalize([
+    Number(vector[2]),
+    Number(vector[1]),
+    -Number(vector[0])
+  ]);
+}
+
+function gunLocalPointFromNodeLocal(point, node, nodesById, rig, gemScale, unityEuler = true) {
+  if (!node || !rig || !Number.isInteger(Number(rig.weaponObjectVuid))) return null;
+  const weaponVuid = Number(rig.weaponObjectVuid);
+  const weaponLocal = transformPointToAncestorLocal(point, node.objectVuid, weaponVuid, nodesById, unityEuler);
+  if (!weaponLocal) return null;
+  const weaponNode = nodesById.get(weaponVuid);
+  const converted = weaponLocalPointToGeneratedGunLocal(weaponLocal, rig, gemScale, weaponNode);
+  return {
+    position: converted.position,
+    weaponLocalPositionM: weaponLocal.map(Number),
+    mapping: converted.mapping
+  };
+}
+
+function gunLocalNormalFromNodeLocal(localNormal, node, nodesById, rig, unityEuler = true) {
+  if (!node || !rig || !Number.isInteger(Number(rig.weaponObjectVuid))) return null;
+  const vector = vectorToAncestorLocal(localNormal, node.objectVuid, Number(rig.weaponObjectVuid), nodesById, unityEuler);
+  return vector ? weaponLocalVectorToGeneratedGunLocal(vector) : null;
+}
+
+function gunAttachmentDebug(node, nodesById, rig, gemScale, unityEuler = true) {
+  const origin = gunLocalPointFromNodeLocal([0, 0, 0], node, nodesById, rig, gemScale, unityEuler);
+  if (!origin) return null;
+  return {
+    method: 'weapon-local attachment transformed into generated cannon local space',
+    objectVuid: node.objectVuid,
+    parentVuid: node.parentVuid,
+    weaponObjectVuid: rig.weaponObjectVuid,
+    trunnionsObjectVuid: rig.trunnionsObjectVuid || null,
+    sourceLocalPositionM: origin.weaponLocalPositionM,
+    finalPositionGem: origin.position,
+    longitudinalPlacement: {
+      method: origin.mapping.method,
+      barrelLengthM: origin.mapping.barrelLengthM,
+      weaponScale: origin.mapping.weaponScale,
+      finalForwardGem: origin.position[0]
+    }
+  };
+}
+
 function secondaryWeaponPartProfile(part, role) {
   const profile = part && SECONDARY_WEAPON_PARTS[String(part.guid)];
   if (!profile) return null;
@@ -326,6 +448,20 @@ function secondaryWeaponProfileByKind(kind, role) {
 }
 
 function placedPartAnchor(node, nodesById, role, rig, gemScale, unityEuler = false) {
+  if (isGunRole(role)) {
+    const gunOrigin = gunLocalPointFromNodeLocal([0, 0, 0], node, nodesById, rig, gemScale, unityEuler);
+    const gunForward = gunLocalPointFromNodeLocal([0, 0, 1], node, nodesById, rig, gemScale, unityEuler);
+    if (gunOrigin && gunForward) {
+      const worldTransformForDebug = unityEuler ? applyWorldTransformUnityEuler : applyWorldTransform;
+      const originForDebug = worldTransformForDebug([0, 0, 0], node.objectVuid, nodesById);
+      return {
+        worldPositionM: originForDebug,
+        positionGem: gunOrigin.position,
+        forwardGem: normalize(subtract(gunForward.position, gunOrigin.position)),
+        cannonAttachment: gunAttachmentDebug(node, nodesById, rig, gemScale, unityEuler)
+      };
+    }
+  }
   const worldTransform = unityEuler ? applyWorldTransformUnityEuler : applyWorldTransform;
   const origin = worldTransform([0, 0, 0], node.objectVuid, nodesById);
   const forwardPoint = worldTransform([0, 0, 1], node.objectVuid, nodesById);
@@ -582,12 +718,23 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
         sourceNormal[0] *= -1;
       }
       const localPosition = applyChain(sourcePosition, model.transformChain);
-      const worldPosition = worldTransform(localPosition, node.objectVuid, nodesById);
       const localNormal = normalize(transformDirection(
         sourceNormal,
         model.transformChain,
         false
       ));
+      if (isGunRole(role)) {
+        const gunPosition = gunLocalPointFromNodeLocal(localPosition, node, nodesById, rig, gemScale, options.unityEuler !== false);
+        const gunNormal = gunLocalNormalFromNodeLocal(localNormal, node, nodesById, rig, options.unityEuler !== false);
+        if (gunPosition && gunNormal) {
+          return {
+            position: gunPosition.position,
+            normal: gunNormal,
+            uv: [...vertex.uv]
+          };
+        }
+      }
+      const worldPosition = worldTransform(localPosition, node.objectVuid, nodesById);
       const normalEndpoint = worldTransform(localNormal, node.objectVuid, nodesById);
       const worldNormal = normalize(subtract(normalEndpoint, objectOrigin));
       const bodyPosition = sprocketToGem(worldPosition, gemScale);
@@ -624,6 +771,17 @@ function transformPlacedUnityLocalMesh(source, node, nodesById, options) {
   const mesh = {
     material: options.material || source.material,
     vertices: source.vertices.map((vertex) => {
+      if (isGunRole(role)) {
+        const gunPosition = gunLocalPointFromNodeLocal(vertex.position, node, nodesById, rig, gemScale, options.unityEuler !== false);
+        const gunNormal = gunLocalNormalFromNodeLocal(vertex.normal, node, nodesById, rig, options.unityEuler !== false);
+        if (gunPosition && gunNormal) {
+          return {
+            position: gunPosition.position,
+            normal: gunNormal,
+            uv: [...vertex.uv]
+          };
+        }
+      }
       const worldPosition = worldTransform(vertex.position, node.objectVuid, nodesById);
       const normalEndpoint = worldTransform(vertex.normal, node.objectVuid, nodesById);
       const worldNormal = normalize(subtract(normalEndpoint, objectOrigin));
@@ -991,7 +1149,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
             parentVuid: node.parentVuid,
             worldPositionM: surfaceAnchor.worldPositionM,
             positionGem: surfaceAnchor.positionGem,
-            surfaceNormalGem: surfaceAnchor.forwardGem
+            surfaceNormalGem: surfaceAnchor.forwardGem,
+            cannonAttachment: surfaceAnchor.cannonAttachment || null
           }
         };
         spareArmorAssets.push({
@@ -1102,7 +1261,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           bundleName: extracted.bundleName,
           rotationConvention: unityEuler ? 'Unity Z-X-Y' : 'legacy validated XYZ',
           dynamicScale,
-          bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position))
+          bounds: calculateBounds(mesh.vertices.map((vertex) => vertex.position)),
+          cannonAttachment: surfaceAnchor.cannonAttachment || null
         });
       } catch (error) {
         skipped.push({
@@ -1168,7 +1328,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         parentVuid: node.parentVuid,
         worldPositionM: surfaceAnchor.worldPositionM,
         positionGem: surfaceAnchor.positionGem,
-        surfaceNormalGem: surfaceAnchor.forwardGem
+        surfaceNormalGem: surfaceAnchor.forwardGem,
+        cannonAttachment: surfaceAnchor.cannonAttachment || null
       },
       secondaryWeapon: secondaryWeapon ? { ...secondaryWeapon, ...weaponAnchor } : null,
       exhaust: exhaustOutlet,

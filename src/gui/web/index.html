@@ -121,10 +121,6 @@
                   <label class="wide"><span data-i18n="localModPath">Existing local mod</span><input id="localModPath" type="text" data-i18n-placeholder="localModPathPlaceholder" placeholder="example: E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\mods\my_local_mod" spellcheck="false"></label>
                 </div>
               </details>
-              <div class="actions primary-actions">
-                <button id="convertButton" class="button primary" type="button" data-i18n="convertVehicle">Convert vehicle</button>
-                <button id="cancelButton" class="button danger" type="button" disabled data-i18n="cancel">Cancel</button>
-              </div>
             </div>
           </div>
         </section>
@@ -180,6 +176,30 @@
           <div class="section-heading compact">
             <div><span class="step">05</span><h2 data-i18n="exportTitle">Export</h2></div>
             <strong id="progressPercent">0 %</strong>
+          </div>
+          <div class="review-card">
+            <div class="editor-title">
+              <div>
+                <p class="eyebrow" data-i18n="reviewTitle">Final review</p>
+                <h3 data-i18n="reviewHeading">Ready to convert</h3>
+              </div>
+            </div>
+            <p class="editor-help" data-i18n="reviewHelp">Check the selected configuration before generating the Gates of Hell files.</p>
+            <dl class="review-grid">
+              <div><dt data-i18n="reviewVehicle">Vehicle</dt><dd id="reviewVehicle">—</dd></div>
+              <div><dt data-i18n="reviewFaction">Faction</dt><dd id="reviewFaction">—</dd></div>
+              <div><dt data-i18n="reviewTargetMod">Target mod</dt><dd id="reviewMod">—</dd></div>
+              <div><dt data-i18n="reviewDestination">Destination</dt><dd id="reviewDestination">—</dd></div>
+              <div><dt data-i18n="reviewCannon">Cannon</dt><dd id="reviewCannon">—</dd></div>
+              <div><dt data-i18n="reviewAmmo">Ammunition</dt><dd id="reviewAmmo">—</dd></div>
+              <div><dt data-i18n="reviewMgs">MGs</dt><dd id="reviewMgs">—</dd></div>
+              <div><dt data-i18n="reviewCrew">Visible crew</dt><dd id="reviewCrew">—</dd></div>
+              <div><dt data-i18n="reviewEngine">Engine</dt><dd id="reviewEngine">—</dd></div>
+            </dl>
+            <div class="actions review-actions">
+              <button id="convertButton" class="button primary final-convert" type="button" data-i18n="convertVehicle">Convert vehicle</button>
+              <button id="cancelButton" class="button danger" type="button" disabled data-i18n="cancel">Cancel</button>
+            </div>
           </div>
           <div class="progress-card">
             <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>

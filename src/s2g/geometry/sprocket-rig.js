@@ -134,6 +134,8 @@ function resolveWeaponRigPlan(ir, gemScale = 1) {
         weaponObjectVuid: weapon.objectVuid,
         name: weapon.name,
         caliberMm: weapon.caliberMm,
+        barrelLengthMm: weapon.barrelLengthMm,
+        barrelLengthM: Number(weapon.barrelLengthMm) > 0 ? Number(weapon.barrelLengthMm) / 1000 : null,
         mountProfile: weapon.mountProfile,
         trunnionsObjectVuid: trunnions && trunnions.objectVuid || null,
         pivotGem: pivot,
@@ -304,6 +306,8 @@ function resolvePrimaryTurretRig(ir, gemScale) {
     turretStructureVuids,
     gunMountStructureVuids,
     pivotSource: trunnions.objectVuid === weapon.objectVuid ? 'fixed cannon origin fallback' : 'trunnions',
+    barrelLengthMm: weapon.barrelLengthMm,
+    barrelLengthM: Number(weapon.barrelLengthMm) > 0 ? Number(weapon.barrelLengthMm) / 1000 : null,
     turretPivotGem,
     gunPivotGem,
     gunPositionInTurretGem: casemate

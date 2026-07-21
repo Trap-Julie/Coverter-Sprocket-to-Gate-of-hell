@@ -1405,6 +1405,38 @@ function atlasZoneForRigPart(part) {
   return 'hull';
 }
 
+function skinTemplateGroupForRigPart(part) {
+  if (!part) return 'chassis';
+  if (/^turret(?:_|$)/.test(part.id)) {
+    const index = Number(part.turretIndex) > 0 ? Number(part.turretIndex) : 1;
+    return `turret_${String(index).padStart(2, '0')}`;
+  }
+  if (/^gun_mount(?:_|$)/.test(part.id)) {
+    const index = Number(part.turretIndex) > 0 ? Number(part.turretIndex) : 1;
+    return `turret_${String(index).padStart(2, '0')}`;
+  }
+  return 'chassis';
+}
+
+function skinTemplateMeshesForVisual(mesh, riggedGeometry) {
+  if (riggedGeometry && Array.isArray(riggedGeometry.parts) && riggedGeometry.parts.length) {
+    return riggedGeometry.parts.map((part) => ({
+      group: skinTemplateGroupForRigPart(part),
+      label: part.id,
+      role: part.bone,
+      fileName: part.fileName,
+      mesh: part.mesh
+    }));
+  }
+  return [{
+    group: 'chassis',
+    label: 'body',
+    role: 'body',
+    fileName: 'body.ply',
+    mesh
+  }];
+}
+
 function parsedEplyMesh(parsed, material = null) {
   return {
     material: material || parsed.materials[0].name,
@@ -2140,7 +2172,9 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       sprocketInstall: options.sprocketInstall,
       cacheDirectory: options.sprocketCacheDirectory,
       includeDecals: options.includeSprocketDecals === true || options.includeDecals === true,
-      enableAtlas: options.enableAtlas === true || options.enableVehicleAtlas === true
+      enableAtlas: options.enableAtlas === true || options.enableVehicleAtlas === true,
+      skinTemplateMeshes: skinTemplateMeshesForVisual(mesh, riggedGeometry),
+      skinTemplateSize: options.skinTemplateSize
     })
     : null;
   const vehicleAtlasUv = sprocketTextures && sprocketTextures.atlas
@@ -2374,7 +2408,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       'Track-link meshes recentered on their Sprocket belt centreline before left/right placement.',
       'Placed 3D parts transformed with Unity Quaternion.Euler Z-X-Y surface frames.',
       'Sprocket paint, condition, grime, roughness, metallic and normal data baked into source-UV runtime textures.',
-      'Only runtime textures are exported; no editable texture sidecar is written.'
+      'Editable custom-skin PNG templates are exported as manual sidecars; active runtime texture paths are unchanged.'
     ],
     filesModified: [...new Set([
       path.relative(paths.root, paths.mdlPath),

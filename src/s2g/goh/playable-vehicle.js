@@ -19,6 +19,8 @@ const SPROCKET_FUEL_LITERS_PER_KG_METRE = 7.211538388673944e-8;
 const GOH_FUEL_CONSUMPTION_MULTIPLIER = 4;
 const NEWTON_METRE_RPM_PER_MECHANICAL_HP = 7120.909;
 const MAX_PLAYABLE_ENTITY_ID_LENGTH = 36;
+const GEM_UNSAFE_SDL_VFS_PATH_LENGTH = 127;
+const GEM_SAFE_SDL_VFS_PATH_LENGTH = GEM_UNSAFE_SDL_VFS_PATH_LENGTH - 1;
 const DEFAULT_VEHICLE_EXPLOSIVE_CHARGE_ITEM = 'satchel_charge_usa';
 const UNIT_ICON_WIDTH = 144;
 const UNIT_ICON_HEIGHT = 72;
@@ -153,15 +155,70 @@ const ENGINE_SOUND_OPTIONS = Object.freeze([
 
 const ENGINE_SOUND_BY_MACRO = new Map(ENGINE_SOUND_OPTIONS.map((entry) => [entry.macro, entry]));
 
-function playableEntityId(vehicleName) {
+function playableEntityIdWithinLimit(vehicleName, maxLength = MAX_PLAYABLE_ENTITY_ID_LENGTH) {
+  const limit = Math.max(1, Math.floor(Number(maxLength) || MAX_PLAYABLE_ENTITY_ID_LENGTH));
   const full = `${entitySlug(vehicleName)}_native_playable`;
-  if (full.length <= MAX_PLAYABLE_ENTITY_ID_LENGTH) return full;
-  const readable = entitySlug(vehicleName)
-    .replace(/^s2g_/, '')
-    .slice(0, 16)
-    .replace(/_+$/, '');
-  const hash = crypto.createHash('sha256').update(full).digest('hex').slice(0, 6);
-  return `s2g_${readable}_${hash}_playable`;
+  if (full.length <= limit) return full;
+  const baseSlug = entitySlug(vehicleName).replace(/^s2g_/, '');
+  const hash = crypto.createHash('sha256').update(full).digest('hex').slice(0, 8);
+  const prefix = 's2g_';
+  const suffix = '_playable';
+  const readableBudget = limit - prefix.length - 1 - 6 - suffix.length;
+  if (readableBudget > 0) {
+    const readable = baseSlug
+      .slice(0, readableBudget)
+      .replace(/_+$/, '') || 'v';
+    return `${prefix}${readable}_${hash.slice(0, 6)}${suffix}`;
+  }
+  const compactSuffix = '_p';
+  const compactReadableBudget = limit - prefix.length - 1 - 6 - compactSuffix.length;
+  if (compactReadableBudget > 0) {
+    const readable = baseSlug
+      .slice(0, compactReadableBudget)
+      .replace(/_+$/, '') || 'v';
+    return `${prefix}${readable}_${hash.slice(0, 6)}${compactSuffix}`;
+  }
+  const hashBudget = limit - prefix.length;
+  if (hashBudget >= 4) return `${prefix}${hash.slice(0, hashBudget)}`;
+  throw new Error(`Vehicle folder path is too long for a safe GEM entity id budget (${limit} characters).`);
+}
+
+function playableEntityId(vehicleName) {
+  return playableEntityIdWithinLimit(vehicleName, MAX_PLAYABLE_ENTITY_ID_LENGTH);
+}
+
+function playableEntityIdForFolder(vehicleName, folderSegments) {
+  const vehicleFolder = (folderSegments || []).join('/');
+  const folderLength = vehicleFolder.length;
+  // Primary path:
+  // /entity/-vehicle/<folder>/<id>/<id>.def
+  const primaryBudget = Math.floor((GEM_SAFE_SDL_VFS_PATH_LENGTH - 23 - folderLength) / 2);
+  // Destroyed variant path, suffix "_xx" is the longest:
+  // /entity/-vehicle/<folder>/x/<id>_xx/<id>_xx.def
+  const destroyedVariantBudget = Math.floor((GEM_SAFE_SDL_VFS_PATH_LENGTH - 31 - folderLength) / 2);
+  const budget = Math.min(MAX_PLAYABLE_ENTITY_ID_LENGTH, primaryBudget, destroyedVariantBudget);
+  return playableEntityIdWithinLimit(vehicleName, budget);
+}
+
+function playableVfsPathLength(vehicleFolder, entityId, variantSuffix = null) {
+  const folder = String(vehicleFolder || '');
+  if (variantSuffix) {
+    const variantId = `${entityId}_${variantSuffix}`;
+    return `/entity/-vehicle/${folder}/x/${variantId}/${variantId}.def`.length;
+  }
+  return `/entity/-vehicle/${folder}/${entityId}/${entityId}.def`.length;
+}
+
+function assertSafePlayableVfsBudget(vehicleFolder, entityId) {
+  const lengths = [
+    playableVfsPathLength(vehicleFolder, entityId),
+    playableVfsPathLength(vehicleFolder, entityId, 'x'),
+    playableVfsPathLength(vehicleFolder, entityId, 'xx')
+  ];
+  const longest = Math.max(...lengths);
+  if (longest >= GEM_UNSAFE_SDL_VFS_PATH_LENGTH) {
+    throw new Error(`Playable entity VFS path still exceeds GEM's safe SDL limit after shortening: ${longest} characters.`);
+  }
 }
 
 function normalizeVehicleType(type) {
@@ -214,10 +271,12 @@ function vehicleFolderSegments(value, profile) {
 
 function playablePaths(modRoot, vehicleName, classification, options = {}) {
   const root = path.resolve(modRoot);
-  const entityId = playableEntityId(vehicleName);
   const vehicleType = normalizeVehicleType(classification);
   const profile = classificationProfile(vehicleType);
   const folderSegments = vehicleFolderSegments(options.vehicleFolder, profile);
+  const entityId = playableEntityIdForFolder(vehicleName, folderSegments);
+  const vehicleFolder = folderSegments.join('/');
+  assertSafePlayableVfsBudget(vehicleFolder, entityId);
   const vehicleRoot = path.join(root, 'resource', 'entity', '-vehicle', ...folderSegments);
   const entityDirectory = path.join(vehicleRoot, entityId);
   const destroyedRoot = path.join(vehicleRoot, 'x');
@@ -237,7 +296,7 @@ function playablePaths(modRoot, vehicleName, classification, options = {}) {
     entityId,
     vehicleType,
     profile,
-    vehicleFolder: folderSegments.join('/'),
+    vehicleFolder,
     vehicleFolderSegments: folderSegments,
     vehicleRoot,
     entityDirectory,
@@ -2863,8 +2922,14 @@ function validatePlayableVehicle(modRoot) {
     vehicleFolder: manifest.paths && manifest.paths.vehicleFolder
   });
   const defVfsPath = `/${path.relative(path.join(root, 'resource'), paths.defPath).replace(/\\/g, '/')}`;
-  if (defVfsPath.length >= 127) {
+  if (defVfsPath.length >= GEM_UNSAFE_SDL_VFS_PATH_LENGTH) {
     errors.push(`Playable entity VFS path exceeds GEM's safe SDL limit: ${defVfsPath.length} characters.`);
+  }
+  for (const variant of paths.destroyedVariants || []) {
+    const variantVfsPath = `/${path.relative(path.join(root, 'resource'), variant.defPath).replace(/\\/g, '/')}`;
+    if (variantVfsPath.length >= GEM_UNSAFE_SDL_VFS_PATH_LENGTH) {
+      errors.push(`Destroyed variant VFS path exceeds GEM's safe SDL limit: ${variantVfsPath.length} characters.`);
+    }
   }
   for (const filePath of [paths.defPath, paths.extPath, paths.localizationPath]) {
     if (!fs.existsSync(filePath)) errors.push(`Missing playable file: ${filePath}`);

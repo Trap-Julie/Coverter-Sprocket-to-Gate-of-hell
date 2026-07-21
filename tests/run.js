@@ -143,6 +143,7 @@ const {
 } = require('../src/s2g/geometry/sprocket-textures');
 const { exportSprocketPartMaterial } = require('../src/s2g/geometry/sprocket-materials');
 const {
+  GUN_LOCAL_AXES,
   resolvePrimaryTurretRig,
   resolveWeaponRigPlan,
   splitMeshForPrimaryRig,
@@ -263,6 +264,21 @@ test('caps long playable entity ids below the GEM 128-byte VFS boundary', () => 
   assert.strictEqual(falchion, playableEntityId('[Foxhole] Colonial Medium - Falchion '));
   assert.notStrictEqual(falchion, reco);
   assert.strictEqual(playableEntityId('Nova-3'), 's2g_nova_3_native_playable');
+});
+
+test('shortens playable entity ids against long custom vehicle folders', () => {
+  const vehicleName = 'Very Long Prototype Tank Name That Would Normally Keep A Long Playable Entity Id';
+  const vehicleFolder = 's2g/very_long_custom_vehicle_folder/tank_destroyer_prototypes';
+  const paths = playablePaths('C:/tmp/s2g-mod', vehicleName, 'tank_destroyer', { vehicleFolder });
+  const resourceRoot = path.join(paths.root, 'resource');
+  const primaryVfs = `/${path.relative(resourceRoot, paths.defPath).replace(/\\/g, '/')}`;
+  assert.ok(primaryVfs.length < 127, primaryVfs);
+  for (const variant of paths.destroyedVariants) {
+    const variantVfs = `/${path.relative(resourceRoot, variant.defPath).replace(/\\/g, '/')}`;
+    assert.ok(variantVfs.length < 127, variantVfs);
+  }
+  assert.strictEqual(paths.entityId, playablePaths('C:/tmp/s2g-mod', vehicleName, 'tank_destroyer', { vehicleFolder }).entityId);
+  assert.notStrictEqual(paths.entityId, playableEntityId(vehicleName));
 });
 
 test('stages Sprocket faction profile PNGs as Gate of Hell unit icons', () => {
@@ -832,20 +848,43 @@ test('assigns non-overlapping runtime atlas zones to vehicle components', () => 
   }
 });
 
-test('exports only runtime texture files for vehicle paint and part materials', () => {
+test('exports runtime texture files plus manual custom skin templates', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-runtime-textures-'));
   const vehicle = exportSprocketTextures({
     source: { path: fixture },
     appearance: { paintJobs: [], decals: [] }
-  }, directory);
+  }, directory, {
+    skinTemplateSize: 64,
+    skinTemplateMeshes: [{
+      group: 'chassis',
+      label: 'test hull',
+      fileName: 'body.ply',
+      mesh: {
+        vertices: [
+          { uv: [0.1, 0.1] },
+          { uv: [0.9, 0.1] },
+          { uv: [0.1, 0.9] }
+        ],
+        indices: [0, 1, 2]
+      }
+    }]
+  });
   assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_diffuse.tga'));
   assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_normal_bc3.dds'));
   assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_x_diffuse.tga'));
   assert.ok(vehicle.references.includes('textures/runtime/s2g_vehicle_xx_diffuse.tga'));
+  assert.ok(vehicle.references.includes('textures/custom_skin_templates/vehicle_chassis_template.png'));
+  assert.ok(vehicle.references.includes('textures/custom_skin_templates/vehicle_chassis_uv_guide.png'));
+  assert.ok(vehicle.references.includes('textures/custom_skin_templates/custom_skin_templates.json'));
+  assert.ok(vehicle.references.includes('textures/custom_skin_templates/README_custom_skin_templates.txt'));
   assert.ok(vehicle.material.includes('{diffuse "textures/runtime/s2g_vehicle_diffuse"}'));
   assert.ok(vehicle.material.includes('{bump "textures/runtime/s2g_vehicle_normal_bc3"}'));
+  assert.ok(!vehicle.material.includes('custom_skin_templates'));
   assert.strictEqual(vehicle.runtimeUvMode, 'native_vehicle_uv_bc3_normal');
   assert.strictEqual(vehicle.atlas, null);
+  assert.strictEqual(vehicle.customSkinTemplates.activation, 'manual_only');
+  assert.strictEqual(vehicle.customSkinTemplates.defaultRuntimeTexturesUnchanged, true);
+  assert.strictEqual(vehicle.customSkinTemplates.groups[0].sourceMeshCount, 1);
   assert.strictEqual(path.basename(vehicle.textureMetadata.destroyedMasks.x.source), 'mask_x_diffuse.png');
   assert.strictEqual(path.basename(vehicle.textureMetadata.destroyedMasks.xx.source), 'mask_xx_diffuse.png');
   assert.strictEqual(vehicle.textureMetadata.destroyedMasks.x.channel, 'alpha');
@@ -855,6 +894,11 @@ test('exports only runtime texture files for vehicle paint and part materials', 
   assert.ok(vehicle.destroyedTextureVariants.xx.material.includes('s2g_vehicle_xx_diffuse'));
   assert.ok(vehicle.references.every((entry) => !entry.includes('/editable/')));
   assert.strictEqual(fs.existsSync(path.join(directory, 'textures', 'editable')), false);
+  const template = decodePng(fs.readFileSync(path.join(directory, 'textures', 'custom_skin_templates', 'vehicle_chassis_template.png')));
+  assert.strictEqual(template.width, 64);
+  assert.strictEqual(template.height, 64);
+  const guide = decodePng(fs.readFileSync(path.join(directory, 'textures', 'custom_skin_templates', 'vehicle_chassis_uv_guide.png')));
+  assert.ok([...guide.rgba].some((value, index) => index % 4 === 3 && value > 0));
 
   const basePath = path.join(directory, 'base.png');
   fs.writeFileSync(basePath, encodePng({ width: 1, height: 1, rgba: Buffer.from([80, 120, 160, 255]) }));
@@ -2909,13 +2953,13 @@ test('keeps paired return rollers inside the track width instead of spreading wh
   const firstPairInner = leftRollers.find((wheel) =>
     wheel.sourceArrayGroupIndex === 0 && wheel.axleIndex === 0 && wheel.wheelIndex === 1
   );
-  assert.strictEqual(leftRollers.length, 12);
+  assert.strictEqual(leftRollers.length, 6);
   assert.deepStrictEqual(lateral, [-0.8245, -0.6245]);
   assert.strictEqual(Number(firstPairOuter.sourcePosition[0].toFixed(6)), -0.8245);
   assert.strictEqual(firstPairOuter.array.sourcePlacement.wheelLayer, 'outer');
   assert.strictEqual(Number(firstPairInner.sourcePosition[0].toFixed(6)), -0.6245);
   assert.strictEqual(firstPairInner.array.sourcePlacement.wheelLayer, 'inner');
-  assert.deepStrictEqual(longitudinal, [-2.0515, -0.9665, -0.5425, 0.5425, 0.9665, 2.0515]);
+  assert.deepStrictEqual(longitudinal, [-1.509, 0, 1.509]);
 });
 
 test('infers paired longitudinal VVSS bogie wheels when Sprocket stores perGroup as zero', () => {
@@ -2958,7 +3002,7 @@ test('infers paired longitudinal VVSS bogie wheels when Sprocket stores perGroup
   const longitudinal = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
   const lateral = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[0].toFixed(6))))].sort((a, b) => a - b);
   assert.strictEqual(left.length, 8);
-  assert.deepStrictEqual(longitudinal, [-1.922, -1.272, 1.272, 1.922]);
+  assert.deepStrictEqual(longitudinal, [-1.597, -0.947, 0.947, 1.597]);
   assert.deepStrictEqual(lateral, [-0.8195, -0.6295]);
   assert.strictEqual(left[0].array.sourcePerGroup, 0);
   assert.strictEqual(left[0].array.perGroup, 2);
@@ -2966,8 +3010,105 @@ test('infers paired longitudinal VVSS bogie wheels when Sprocket stores perGroup
   assert.deepStrictEqual(groups.left.map((group) => group.length), [4, 4]);
   assert.deepStrictEqual(
     groups.left.map((group) => Number(group[0].sourcePosition[2].toFixed(6))),
-    [-1.922, 1.272]
+    [-1.597, 0.947]
   );
+});
+
+test('keeps Centor MK3 VVSS and return rollers inside sprocket-idler limits', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 4.116, rollersEnabled: true }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.72450006, 0, 0] } },
+          { transform: { positionM: [0.72450006, 0, 0] } }
+        ],
+        sprockets: [{
+          kind: 'sprocket',
+          suspensionKind: 'generic',
+          transform: { positionM: [-0.1, 0.23, -2.03400016] },
+          diameterM: 0.55,
+          widthM: 0.529620051,
+          wheelOffsetM: 0.0130000012,
+          perAxle: 1
+        }],
+        idlers: [{
+          kind: 'idler',
+          suspensionKind: 'generic',
+          transform: { positionM: [-0.1, 0.18, 1.80800009] },
+          diameterM: 0.53,
+          widthM: 0.15,
+          wheelOffsetM: 0.05,
+          perAxle: 2
+        }],
+        rollers: [{
+          kind: 'roller',
+          suspensionKind: 'generic',
+          transform: { positionM: [0, 0.36, -1.50900006] },
+          diameterM: 0.25,
+          widthM: 0.1,
+          spacingOnAxleM: 0.1,
+          wheelOffsetM: 0.05,
+          perAxle: 2,
+          array: {
+            spacingMode: 0,
+            count: 3,
+            syncLengthEnabled: false,
+            perGroup: 2,
+            interleaveOverlapFraction: 0.5,
+            groupingOffset: 0,
+            spacingM: 1.085,
+            groupSpacingM: 0.05,
+            lengthM: 4.116,
+            xOriginM: -2.058,
+            xOffsetM: 0.549,
+            yOffsetM: 0.36,
+            zOffsetM: 0,
+            angleDeg: 0
+          }
+        }],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'vvss',
+          transform: { positionM: [0, 0.1, -1.59700012] },
+          diameterM: 0.55,
+          widthM: 0.14,
+          spacingOnAxleM: 0.05,
+          wheelOffsetM: 0.05,
+          perAxle: 2,
+          mountScale: 1,
+          mountAssemblyLengthM: 1,
+          array: {
+            spacingMode: 0,
+            count: 2,
+            syncLengthEnabled: true,
+            perGroup: 0,
+            interleaveOverlapFraction: 0,
+            groupingOffset: 0,
+            spacingM: 0.1,
+            groupSpacingM: 0,
+            lengthM: 4.116,
+            xOriginM: -2.058,
+            xOffsetM: 0.461,
+            yOffsetM: 0.1,
+            zOffsetM: 0,
+            angleDeg: 0
+          }
+        }]
+      }
+    }
+  });
+  const left = wheels.filter((wheel) => wheel.side === 'left');
+  const roadwheelX = [...new Set(left
+    .filter((wheel) => wheel.kind === 'roadwheel')
+    .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
+  const rollerX = [...new Set(left
+    .filter((wheel) => wheel.kind === 'roller')
+    .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
+  assert.deepStrictEqual(roadwheelX, [-1.597, -0.947, 0.947, 1.597]);
+  assert.deepStrictEqual(rollerX, [-1.509, 0, 1.509]);
+  assert.strictEqual(left.filter((wheel) => wheel.kind === 'roller').length, 6);
+  assert.strictEqual(validateRunningGearBoundary(wheels, groupRoadwheelsForSuspension(wheels)).ok, true);
 });
 
 test('uses Sprocket wheel-array height for generated roadwheel positions', () => {
@@ -3690,6 +3831,61 @@ test('places Sprocket accessory meshes through the vehicle scene transform', () 
     material: 'fixture.mtl'
   });
   assert.deepStrictEqual(implicitMesh.vertices[0].position, [60, 0, 40]);
+});
+
+test('keeps cannon-attached decoration at the generated barrel muzzle', () => {
+  const source = {
+    vertices: [
+      { position: [0, 0, 0], normal: [0, 0, 1], uv: [0, 0] },
+      { position: [0.1, 0, 0], normal: [0, 0, 1], uv: [1, 0] },
+      { position: [0, 0.1, 0], normal: [0, 0, 1], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const trunnions = {
+    objectVuid: 10,
+    parentVuid: -1,
+    tags: ['trunnions'],
+    transform: { positionM: [0, 0, 0], rotationRaw: [0, 0, 0], scale: [1, 1, 1] }
+  };
+  const cannon = {
+    objectVuid: 20,
+    parentVuid: 10,
+    tags: ['cannon'],
+    transform: { positionM: [0, 0, 0], rotationRaw: [0, 0, 0], scale: [0.5, 0.5, 0.5] }
+  };
+  const muzzleDecoration = {
+    objectVuid: 30,
+    parentVuid: 20,
+    transform: { positionM: [0, 0, 1], rotationRaw: [0, 0, 0], scale: [1, 1, 1] }
+  };
+  const nodes = new Map([
+    [10, trunnions],
+    [20, cannon],
+    [30, muzzleDecoration]
+  ]);
+  const mesh = transformPlacedPartModelMesh(
+    source,
+    { transformChain: [] },
+    muzzleDecoration,
+    nodes,
+    {
+      gemScale: 10,
+      role: 'gun_1',
+      rig: {
+        gunPivotGem: [0, 0, 0],
+        gunLocalAxes: GUN_LOCAL_AXES,
+        weaponObjectVuid: 20,
+        trunnionsObjectVuid: 10,
+        barrelLengthM: 4
+      },
+      material: 'fixture.mtl',
+      doubleSided: false
+    }
+  );
+  assert.strictEqual(mesh.vertices.length, 3);
+  assert.deepStrictEqual(mesh.vertices[0].position.map((value) => Number(value.toFixed(6))), [40, 0, 0]);
+  assert.deepStrictEqual(mesh.vertices[0].normal.map((value) => Number(value.toFixed(6))), [1, 0, 0]);
 });
 
 test('uses Unity Euler order for decorations on inclined compound surfaces', () => {

@@ -174,6 +174,7 @@ function rollerLongitudinalAxleStepM(definition) {
 
 function effectiveWheelArrayPerGroup(definition, kind) {
   const raw = Math.round(Number(definition && definition.array && definition.array.perGroup) || 0);
+  if (kind === 'roller') return 1;
   if (raw > 0) return raw;
   const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
   const perAxle = Math.max(1, Math.round(Number(definition && definition.perAxle) || 1));
@@ -392,7 +393,9 @@ function automaticWheelInstances(ir) {
       const generatedLongitudinalAxleCount = torsionBarRoadwheel ? 1 : perGroup;
       const syncedVvssUngrouped = isSyncedVvssUngroupedArray(definition, kind);
       const lengths = definition.array
-        ? expandedArrayPositions(definition, track.contactLengthM)
+        ? (syncedVvssUngrouped
+            ? syncedVvssUngroupedCenters(definition, track.contactLengthM, perGroup)
+            : expandedArrayPositions(definition, track.contactLengthM))
         : [Number(definition.transform.positionM[2])];
       const perAxle = kind === 'roadwheel' || kind === 'roller'
         ? Math.max(1, Math.round(Number(definition.perAxle) || 1))

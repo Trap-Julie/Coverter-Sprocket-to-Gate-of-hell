@@ -150,6 +150,7 @@ module.exports = {
   gltfTransform,
   rotateVectorByQuaternion,
   applyLocalTransform,
+  applyLocalTransformUnityEuler,
   applyWorldTransform,
   applyWorldTransformUnityEuler,
   applyWorldTransformWithNormalizedAxes

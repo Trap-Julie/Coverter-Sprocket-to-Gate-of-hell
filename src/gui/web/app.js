@@ -68,6 +68,20 @@ const I18N = {
     noConversionLoaded: 'No conversion loaded',
     previewIdle: 'Convert the vehicle to inspect the generated GoH mesh before installation.',
     exportTitle: 'Export',
+    reviewTitle: 'Final review',
+    reviewHeading: 'Ready to convert',
+    reviewHelp: 'Check the selected configuration before generating the Gates of Hell files.',
+    reviewVehicle: 'Vehicle',
+    reviewFaction: 'Faction',
+    reviewTargetMod: 'Target mod',
+    reviewDestination: 'Destination',
+    reviewCannon: 'Cannon',
+    reviewAmmo: 'Ammunition',
+    reviewMgs: 'MGs',
+    reviewCrew: 'Visible crew',
+    reviewEngine: 'Engine',
+    noCannonSelected: 'No cannon selected',
+    noMgSelected: 'No active MG',
     ready: 'Ready',
     selectBlueprintStart: 'Select a blueprint to begin.',
     openPreview: 'Open preview',
@@ -231,6 +245,20 @@ const I18N = {
     noConversionLoaded: 'Aucune conversion chargée',
     previewIdle: 'Convertis le véhicule pour inspecter le mesh GoH généré avant installation.',
     exportTitle: 'Export',
+    reviewTitle: 'Vérification finale',
+    reviewHeading: 'Prêt à convertir',
+    reviewHelp: 'Vérifie la configuration sélectionnée avant de générer les fichiers Gates of Hell.',
+    reviewVehicle: 'Véhicule',
+    reviewFaction: 'Faction',
+    reviewTargetMod: 'Mod cible',
+    reviewDestination: 'Destination',
+    reviewCannon: 'Canon',
+    reviewAmmo: 'Munitions',
+    reviewMgs: 'MG',
+    reviewCrew: 'Équipage visible',
+    reviewEngine: 'Moteur',
+    noCannonSelected: 'Aucun canon sélectionné',
+    noMgSelected: 'Aucune MG active',
     ready: 'Prêt',
     selectBlueprintStart: 'Sélectionne un blueprint pour commencer.',
     openPreview: 'Ouvrir l’aperçu',
@@ -340,7 +368,9 @@ const elements = Object.fromEntries([
   'progressMessage', 'log', 'clearLog', 'toast', 'loadoutPanel',
   'previewPanel', 'previewStatus', 'previewCanvas', 'previewMeta',
   'auditStatus', 'loadoutSummary', 'crewEditor', 'crewTotal',
-  'engineSound', 'engineSoundHint', 'cannonEditor', 'mgEditor', 'ammoTotal', 'mgTotal'
+  'engineSound', 'engineSoundHint', 'cannonEditor', 'mgEditor', 'ammoTotal', 'mgTotal',
+  'reviewVehicle', 'reviewFaction', 'reviewMod', 'reviewDestination', 'reviewCannon',
+  'reviewAmmo', 'reviewMgs', 'reviewCrew', 'reviewEngine'
 ].map((id) => [id, document.getElementById(id)]));
 
 const state = {
@@ -443,6 +473,7 @@ function updateVehicleSummary() {
   if (elements.selectedVehicleFaction) elements.selectedVehicleFaction.textContent = faction;
   if (elements.selectedVehicleType) elements.selectedVehicleType.textContent = hasVehicle ? resolvedType : '—';
   if (elements.selectedBlueprintState) elements.selectedBlueprintState.textContent = hasVehicle ? t('selected') : '—';
+  updateReviewSummary();
 }
 
 function updateDestination() {
@@ -457,12 +488,70 @@ function updateDestination() {
   const folder = manual || analyzedFolder || fallbackFolder;
   if (!folder) {
     elements.exportDestination.textContent = t('autoDestination');
+    updateReviewSummary();
     return;
   }
   elements.exportDestination.textContent = `${manual ? t('customDestination') : t('exportDestination')}: ${t('destinationTemplate', {
     mod: makeModName(elements.modName && elements.modName.value || state.modName || 'sprocket_vehicle'),
     folder
   })}`;
+  updateReviewSummary();
+}
+
+function setReviewText(element, value) {
+  if (element) element.textContent = value && String(value).trim() ? String(value).trim() : '—';
+}
+
+function summarizeSelectedCannons() {
+  const cards = elements.cannonEditor ? [...elements.cannonEditor.querySelectorAll('.cannon-card')] : [];
+  if (!state.loadoutAnalysis) return '—';
+  if (!cards.length) return t('noCannonSelected');
+  const labels = cards.map((card) => {
+    const select = card.querySelector('.gun-choice');
+    if (select && select.selectedOptions[0]) return select.selectedOptions[0].textContent;
+    const title = card.querySelector('h4');
+    return title ? title.textContent : card.dataset.selectedGunId || t('autoGun');
+  }).filter(Boolean);
+  if (labels.length <= 2) return labels.join(' · ');
+  return `${labels.slice(0, 2).join(' · ')} · +${labels.length - 2}`;
+}
+
+function summarizeMgs() {
+  if (!state.loadoutAnalysis) return '—';
+  const cards = elements.mgEditor ? [...elements.mgEditor.querySelectorAll('.mg-card')] : [];
+  const active = cards.filter((card) => card.querySelector('.mg-kind') && card.querySelector('.mg-kind').value !== 'disabled').length;
+  if (!active) return t('noMgSelected');
+  const rounds = elements.mgTotal && elements.mgTotal.textContent ? elements.mgTotal.textContent : t('mgRounds', { count: 0 });
+  return `${active}/${cards.length} · ${rounds}`;
+}
+
+function summarizeEngine() {
+  if (!state.loadoutAnalysis) return '—';
+  const selected = elements.engineSound && elements.engineSound.selectedOptions
+    ? elements.engineSound.selectedOptions[0]
+    : null;
+  return selected && selected.value ? selected.textContent : t('auto');
+}
+
+function updateReviewSummary() {
+  const option = selectedVehicleOption();
+  const hasVehicle = Boolean(option && option.value);
+  const vehicle = hasVehicle ? option.dataset.name || option.textContent : '—';
+  const faction = hasVehicle ? option.dataset.faction || 's2g' : '—';
+  const mod = makeModName(elements.modName && elements.modName.value || state.modName || 'sprocket_vehicle');
+  setReviewText(elements.reviewVehicle, vehicle);
+  setReviewText(elements.reviewFaction, faction);
+  setReviewText(elements.reviewMod, mod);
+  setReviewText(elements.reviewDestination, elements.exportDestination && elements.exportDestination.textContent || '—');
+  setReviewText(elements.reviewCannon, summarizeSelectedCannons());
+  setReviewText(elements.reviewAmmo, state.loadoutAnalysis && elements.ammoTotal && elements.ammoTotal.textContent
+    ? elements.ammoTotal.textContent
+    : '—');
+  setReviewText(elements.reviewMgs, summarizeMgs());
+  setReviewText(elements.reviewCrew, state.loadoutAnalysis && elements.crewTotal && elements.crewTotal.textContent
+    ? elements.crewTotal.textContent
+    : '—');
+  setReviewText(elements.reviewEngine, summarizeEngine());
 }
 
 async function api(url, options = {}) {
@@ -1415,6 +1504,7 @@ for (const input of [elements.sprocketPath, elements.gohPath]) {
 elements.localModPath.addEventListener('input', () => updateControls(state.currentJob));
 elements.modName.addEventListener('input', updateDestination);
 elements.vehicleFolder.addEventListener('input', updateDestination);
+elements.engineSound.addEventListener('change', updateReviewSummary);
 elements.vehicleType.addEventListener('change', () => {
   updateVehicleSummary();
   updateDestination();
