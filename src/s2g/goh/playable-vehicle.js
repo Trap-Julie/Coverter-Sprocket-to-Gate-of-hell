@@ -2038,7 +2038,7 @@ function externalSpareArmorProfile(visual) {
   const modules = spareArmorModules(visual);
   return {
     enabled: modules.length > 0,
-    method: 'Sprocket spareTracks/spareWheel mapped to GoH shield_track cut_part components',
+    method: 'Sprocket spareTracks/spareWheel/trackPanel/fender mapped to GoH shield_track cut_part components',
     count: modules.length,
     modules: modules.map((module) => ({
       component: module.component,

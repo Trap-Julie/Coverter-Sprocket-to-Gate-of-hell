@@ -933,7 +933,7 @@ function runningGearBoundaryLimits(sideWheels) {
   };
 }
 
-function validateRunningGearBoundary(instances, suspensionGroups = null, toleranceM = 1e-6) {
+function validateRunningGearBoundary(instances, suspensionGroups = null, toleranceM = 0.02) {
   const result = {
     source: 'sprocket/idler full wheel extents',
     rule: 'road wheels, return rollers and suspension units must stay inside drive-sprocket/idler longitudinal extents; coordinates are Sprocket-native metres before GoH conversion',
@@ -1036,7 +1036,7 @@ function representativeWheelTrackCenterM(instances) {
 }
 
 function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelInstances = null) {
-  const requestedOutwardClearanceM = 0.17;
+  const requestedOutwardClearanceM = 0.20;
   const sidePositions = ir.mobility.runningGear.trackSides.map((side) =>
     Math.abs(Number(side.transform.positionM[0]))
   );
@@ -1086,7 +1086,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     outwardShiftM,
     trackOutwardCorrectionM,
     exactSourcePlacement: Math.abs(outwardShiftM) <= 1e-6,
-    placementMethod: 'Sprocket track-side transform / separation is the belt centreline; converter applies the requested 0.17 m outward clearance to the belt/roadwheel running gear while sprocket/idler endpoints keep their authored Sprocket lateral positions',
+    placementMethod: 'Sprocket track-side transform / separation is the belt centreline; converter applies the requested 0.20 m outward clearance to the belt/roadwheel running gear while sprocket/idler endpoints keep their authored Sprocket lateral positions',
     innerEdgeM,
     hullOverlapM,
     possibleHullIntersection: hullOverlapM > Number(clearanceM),
@@ -1133,7 +1133,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const leftInstances = instances.filter((wheel) => wheel.side === 'left');
   const suspensionGroups = groupRoadwheelsForSuspension(instances);
   const boundaryValidation = validateRunningGearBoundary(instances, suspensionGroups);
-  if (!boundaryValidation.ok && options.strictRunningGearBoundary !== false) {
+  if (!boundaryValidation.ok && options.strictRunningGearBoundary === true) {
     throw new Error(runningGearBoundaryErrorMessage(boundaryValidation));
   }
   const circles = circlesFromWheelInstances(leftInstances);

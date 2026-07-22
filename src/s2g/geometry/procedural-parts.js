@@ -430,6 +430,31 @@ function interleavedArrayPositions(entry, count, start, end) {
   return Array.from({ length: count }, (_unused, group) => start + group * groupStep);
 }
 
+function uniformRollerArrayPositions(entry, count, start, end) {
+  const array = entry && entry.array || {};
+  const spacingMode = Number(array.spacingMode);
+  const perGroup = Math.max(1, Math.round(Number(array.perGroup) || 1));
+  if (
+    entry.kind !== 'roller' ||
+    spacingMode !== 0 ||
+    perGroup !== 1 ||
+    count <= 1 ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end)
+  ) return null;
+  const spacingM = Math.max(0, Number(array.spacingM) || 0);
+  if (!Number.isFinite(spacingM) || spacingM <= 0) return null;
+
+  // Return rollers in Sprocket Uniform mode are authored from the first roller
+  // station plus the explicit spacing. Treating the array length endpoint as
+  // the second station stretches short roller arrays to the sprocket/idler
+  // extremes and can put valid vehicles outside their track envelope.
+  const direction = 1;
+  return Array.from({ length: count }, (_unused, group) =>
+    start + direction * group * spacingM
+  );
+}
+
 function isCompactPairedRoadwheelMount(entry) {
   const array = entry && entry.array || {};
   const spacingMode = Number(array.spacingMode);
@@ -549,6 +574,15 @@ function lssRoadwheelGroupPositions(entry, count, start, end) {
   }
   const blockLengthM = offsets[offsets.length - 1] || 0;
   if (!Number.isFinite(blockLengthM)) return null;
+  if (Math.abs(end - start) + 1e-9 < blockLengthM) {
+    // Some valid Sprocket LSS vehicles author a short wheel-array length while
+    // the actual leaf-spring units still advance from the first station using
+    // their real assembly spacing. Centering a block that physically cannot fit
+    // in that short span flips the second unit behind the sprocket/idler
+    // envelope. Keep the authored first station and advance by the real LSS
+    // offsets instead of clamping the invalid result.
+    return offsets.map((offset) => start + offset);
+  }
   const firstUnitCenter = arrayCenter - direction * (blockLengthM / 2);
   return offsets.map((offset) => firstUnitCenter + direction * offset);
 }
@@ -623,6 +657,8 @@ function expandedArrayPositions(entry, contactLengthM) {
   if (genericPairedRoadwheelGroups) return genericPairedRoadwheelGroups;
   const torsionBarRoadwheelGroups = torsionBarRoadwheelGroupPositions(entry, count, start, authoredArrayEnd(entry, legacyEnd));
   if (torsionBarRoadwheelGroups) return torsionBarRoadwheelGroups;
+  const uniformRollerGroups = uniformRollerArrayPositions(entry, count, start, legacyEnd);
+  if (uniformRollerGroups) return uniformRollerGroups;
   const groupedWheelArrayGroups = groupedArrayPositions(
     entry,
     count,

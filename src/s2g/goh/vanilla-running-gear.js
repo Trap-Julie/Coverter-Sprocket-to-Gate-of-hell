@@ -269,6 +269,15 @@ function wheelArrayHeightAtM(definition, longitudinalM) {
   return baseHeight + (longitudinal - wheelArrayStartM(definition)) * Math.tan(angleRad);
 }
 
+function wheelInstanceHeightAtM(kind, definition, longitudinalM) {
+  const height = definition && definition.array
+    ? wheelArrayHeightAtM(definition, longitudinalM)
+    : wheelArrayHeightM(definition);
+  if (kind !== 'roller' || !definition || !definition.array) return height;
+  const radius = Math.max(0, Number(definition.diameterM) || 0) / 2;
+  return height + radius;
+}
+
 function wheelArrayLateralOffsetM(definition) {
   const lateralOffset = Number(definition && definition.array && definition.array.zOffsetM);
   return Number.isFinite(lateralOffset) ? lateralOffset : 0;
@@ -352,6 +361,45 @@ function lssAxleSlots(definition, unitCenterM) {
   return slots.sort((left, right) => left.finalLongitudinalM - right.finalLongitudinalM);
 }
 
+function trackEndpointLongitudinalLimitsM(gear) {
+  const endpoints = [
+    gear && gear.sprockets && gear.sprockets[0],
+    gear && gear.idlers && gear.idlers[0]
+  ].filter(Boolean);
+  if (endpoints.length < 2) return null;
+  const extents = [];
+  for (const endpoint of endpoints) {
+    const center = Number(endpoint && endpoint.transform && endpoint.transform.positionM[2]);
+    const radius = Math.max(0, Number(endpoint && endpoint.diameterM) || 0) / 2;
+    if (!Number.isFinite(center) || !Number.isFinite(radius)) return null;
+    extents.push(center - radius, center + radius);
+  }
+  return {
+    min: Math.min(...extents),
+    max: Math.max(...extents)
+  };
+}
+
+function syncedLssUnitCenters(definition, gear) {
+  const array = definition && definition.array || {};
+  if (array.syncLengthEnabled !== true) return null;
+  const count = Math.max(1, Math.round(Number(array.count) || 1));
+  if (count <= 1) return null;
+  const limits = trackEndpointLongitudinalLimitsM(gear);
+  if (!limits) return null;
+  const slots = lssAxleSlots(definition, 0);
+  if (!slots.length) return null;
+  const localMin = Math.min(...slots.map((slot) => Number(slot.localPositionM[2])));
+  const localMax = Math.max(...slots.map((slot) => Number(slot.localPositionM[2])));
+  if (![localMin, localMax].every(Number.isFinite)) return null;
+  const wheelRadiusM = Math.max(0, Number(definition && definition.diameterM) || 0) / 2;
+  const firstCenter = limits.min + wheelRadiusM - localMin;
+  const lastCenter = limits.max - wheelRadiusM - localMax;
+  if (![firstCenter, lastCenter].every(Number.isFinite) || lastCenter <= firstCenter) return null;
+  const step = (lastCenter - firstCenter) / (count - 1);
+  return Array.from({ length: count }, (_unused, index) => firstCenter + index * step);
+}
+
 function automaticWheelInstances(ir) {
   const gear = ir.mobility && ir.mobility.runningGear;
   const track = ir.mobility && ir.mobility.tracks && ir.mobility.tracks[0];
@@ -392,10 +440,14 @@ function automaticWheelInstances(ir) {
       const torsionBarRoadwheel = kind === 'roadwheel' && suspensionKind === 'torsion_bar';
       const generatedLongitudinalAxleCount = torsionBarRoadwheel ? 1 : perGroup;
       const syncedVvssUngrouped = isSyncedVvssUngroupedArray(definition, kind);
+      const syncedLss = kind === 'roadwheel' && suspensionKind === 'lss'
+        ? syncedLssUnitCenters(definition, gear)
+        : null;
       const lengths = definition.array
-        ? (syncedVvssUngrouped
+        ? (syncedLss ||
+          (syncedVvssUngrouped
             ? syncedVvssUngroupedCenters(definition, track.contactLengthM, perGroup)
-            : expandedArrayPositions(definition, track.contactLengthM))
+            : expandedArrayPositions(definition, track.contactLengthM)))
         : [Number(definition.transform.positionM[2])];
       const perAxle = kind === 'roadwheel' || kind === 'roller'
         ? Math.max(1, Math.round(Number(definition.perAxle) || 1))
@@ -531,7 +583,7 @@ function automaticWheelInstances(ir) {
             const longitudinalOffset = kind === 'roadwheel' || kind === 'roller' ? groupOffset : 0;
             const finalLongitudinal = length + longitudinalOffset;
             const height = definition.array
-              ? wheelArrayHeightAtM(definition, finalLongitudinal)
+              ? wheelInstanceHeightAtM(kind, definition, finalLongitudinal)
               : fixedHeight;
             const finalLateral = width + sideSign * lateralOffset;
             const suspensionGroupIndex = torsionBarRoadwheel

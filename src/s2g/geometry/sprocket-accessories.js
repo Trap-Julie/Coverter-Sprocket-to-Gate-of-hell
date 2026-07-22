@@ -163,10 +163,44 @@ const NATIVE_DECORATION_TEXTURE_GUIDS = new Set([
 const SPARE_TRACKS_GUID = '3c589b94-9a52-43a6-9efa-8994fa4c2c3b';
 const SPARE_WHEEL_GUID = '293e9b84-7aa7-4d9b-9159-5e7a38cc5c89';
 
-function normalizedPartName(part) {
-  return String(part && part.name || '')
+const SPARE_ARMOR_FALLBACK_THICKNESS_MM = Object.freeze({
+  spare_tracks: 20,
+  spare_wheel: 20,
+  track_panel: 12,
+  fender: 5
+});
+
+const SPARE_ARMOR_THICKNESS_KEYS = new Set([
+  'thickness',
+  'thicknessmm',
+  'armorthickness',
+  'armorthicknessmm',
+  'armourthickness',
+  'armourthicknessmm',
+  'armor',
+  'armormm',
+  'armour',
+  'armourmm',
+  'platethickness',
+  'platethicknessmm',
+  'materialthickness',
+  'materialthicknessmm'
+]);
+
+function normalizedPartToken(value) {
+  return String(value || '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '');
+}
+
+function normalizedPartName(part) {
+  return normalizedPartToken(part && part.name);
+}
+
+function normalizedPartTags(part) {
+  return Array.isArray(part && part.tags)
+    ? part.tags.map(normalizedPartToken)
+    : [];
 }
 
 function accessoryUsesNativeDecorationTexture(part) {
@@ -180,13 +214,69 @@ function spareArmorKind(part) {
   if (!part) return null;
   const guid = String(part.guid || '').toLowerCase();
   const name = normalizedPartName(part);
+  const tags = normalizedPartTags(part);
   if (guid === SPARE_TRACKS_GUID || name === 'sparetracks') return 'spare_tracks';
   if (guid === SPARE_WHEEL_GUID || name === 'sparewheel') return 'spare_wheel';
+  if (tags.includes('trackpanel') || name.includes('trackpanel')) return 'track_panel';
+  if (tags.includes('fender') || name.includes('fender')) return 'fender';
   return null;
 }
 
 function isSpareArmorPart(part) {
   return Boolean(spareArmorKind(part));
+}
+
+function normalizeSourceThicknessMm(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map(normalizeSourceThicknessMm)
+      .filter((candidate) => candidate !== null)
+      .sort((left, right) => right - left)[0] || null;
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return null;
+  // Sprocket part metadata is mixed across systems. Small decimal values are
+  // treated as metres; whole values are already millimetres.
+  const millimeters = number <= 1 ? number * 1000 : number;
+  return Number.isFinite(millimeters) && millimeters > 0 && millimeters <= 1000
+    ? millimeters
+    : null;
+}
+
+function collectSourceThicknessCandidates(value, result = [], depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 6) return result;
+  if (Array.isArray(value)) {
+    for (const entry of value) collectSourceThicknessCandidates(entry, result, depth + 1);
+    return result;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    const normalizedKey = normalizedPartToken(key);
+    if (SPARE_ARMOR_THICKNESS_KEYS.has(normalizedKey)) {
+      const thickness = normalizeSourceThicknessMm(child);
+      if (thickness !== null) result.push(thickness);
+      continue;
+    }
+    if (child && typeof child === 'object') {
+      collectSourceThicknessCandidates(child, result, depth + 1);
+    }
+  }
+  return result;
+}
+
+function spareArmorThicknessProfile(part, kind) {
+  const candidates = collectSourceThicknessCandidates(part)
+    .filter((value) => Number.isFinite(value) && value > 0);
+  if (candidates.length) {
+    return {
+      thicknessMm: Math.max(...candidates),
+      source: 'sprocket_part_metadata',
+      candidatesMm: candidates
+    };
+  }
+  return {
+    thicknessMm: SPARE_ARMOR_FALLBACK_THICKNESS_MM[kind] || 20,
+    source: 'fallback_by_spare_armor_kind'
+  };
 }
 
 function subtract(a, b) {
@@ -1075,6 +1165,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       try {
         let mesh;
         let sourceProfile;
+        const thicknessProfile = spareArmorThicknessProfile(part, spareKind);
         if (spareKind === 'spare_wheel') {
           const wheel = selectSpareWheelSource(ir);
           if (!wheel) throw new Error('vehicle has no equipped wheel to clone');
@@ -1099,7 +1190,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
             diameterM: wheel.diameterM,
             widthM: wheel.widthM
           };
-        } else {
+        } else if (spareKind === 'spare_tracks') {
           const belt = ir.mobility && ir.mobility.trackBelts && ir.mobility.trackBelts[0];
           if (!belt) throw new Error('vehicle has no equipped track belt to clone');
           const { part: beltPart, info } = requirePart(registry, belt.segmentPartGuid, 'trackBeltSegment');
@@ -1127,6 +1218,52 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
             linkCount: localMesh.linkCount,
             segmentCountSource: localMesh.segmentCountSource
           };
+        } else {
+          const models = collectPartModels(part);
+          if (!models.length) throw new Error(`${spareKind} has no renderable Sprocket model`);
+          const convertedMeshes = [];
+          const convertedModels = [];
+          for (const model of models) {
+            let extracted = extractionCache.get(model.meshGuid);
+            if (!extracted) {
+              extracted = extractAddressableMesh(sprocketInstall, model.meshGuid, cacheDirectory, { catalog });
+              extractionCache.set(model.meshGuid, extracted);
+            }
+            const meshMaterial = resolveModelMaterial(model, part, node);
+            const source = parseObjFile(extracted.objPath, meshMaterial);
+            const converted = transformPlacedPartModelMesh(source, model, node, nodesById, {
+              gemScale,
+              role,
+              rig: binding.rig,
+              material: meshMaterial,
+              unityEuler
+            });
+            convertedMeshes.push(converted);
+            convertedModels.push({
+              fileId: model.fileId,
+              objectFileId: model.objectFileId,
+              meshGuid: model.meshGuid,
+              materialGuid: modelMaterialGuid(model),
+              bundleName: extracted.bundleName,
+              rotationConvention: 'Unity Z-X-Y',
+              bounds: calculateBounds(converted.vertices.map((vertex) => vertex.position)),
+              cannonAttachment: surfaceAnchor.cannonAttachment || null
+            });
+          }
+          if (!convertedMeshes.length) throw new Error(`${spareKind} exported no renderable mesh`);
+          const meshMaterial = convertedMeshes[0].material || material;
+          mesh = mergePartModelMeshes(convertedMeshes, meshMaterial);
+          addMeshTangents(mesh);
+          sourceProfile = {
+            kind: 'placed_part_mesh',
+            partGuid: part.guid,
+            partName: part.name,
+            partTags: Array.isArray(part.tags) ? [...part.tags] : [],
+            modelCount: convertedModels.length,
+            models: convertedModels,
+            material: meshMaterial,
+            armorThickness: thicknessProfile
+          };
         }
         const component = `shield${spareArmorAssets.length + 1}`;
         const fileName = `${component}.ply`;
@@ -1140,11 +1277,13 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           kind: spareKind,
           partGuid: part.guid,
           partName: part.name,
-          thicknessMm: 20,
+          thicknessMm: thicknessProfile.thicknessMm,
           sourceProfile,
           bounds,
           surfaceAttachment: {
-            method: 'exact Sprocket placed spare object transform using equipped running-gear mesh',
+            method: spareKind === 'spare_tracks' || spareKind === 'spare_wheel'
+              ? 'exact Sprocket placed spare object transform using equipped running-gear mesh'
+              : 'exact Sprocket placed armor/fender mesh transform as detachable shield component',
             rotationConvention: 'Unity Quaternion.Euler Z-X-Y',
             parentVuid: node.parentVuid,
             worldPositionM: surfaceAnchor.worldPositionM,
@@ -1158,6 +1297,12 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           mesh,
           fragment: spareArmorBoneFragment(module)
         });
+        const exportedModels = Array.isArray(sourceProfile && sourceProfile.models)
+          ? sourceProfile.models
+          : [{
+            generatedFrom: sourceProfile,
+            bounds
+          }];
         instances.push({
           objectVuid: node.objectVuid,
           parentVuid: node.parentVuid,
@@ -1170,11 +1315,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           surfaceAttachment: module.surfaceAttachment,
           secondaryWeapon: null,
           fuelTank: null,
-          modelCount: 1,
-          models: [{
-            generatedFrom: sourceProfile,
-            bounds
-          }]
+          modelCount: exportedModels.length,
+          models: exportedModels
         });
       } catch (error) {
         skipped.push({
@@ -1417,7 +1559,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     spareArmorFragmentsByRole[role].push(asset.fragment);
   }
   const spareArmor = {
-    source: 'Sprocket spareTracks/spareWheel generated from the vehicle equipped running gear',
+    source: 'Sprocket spareTracks/spareWheel/trackPanel/fender exported as detachable shield armor components',
     count: spareArmorAssets.length,
     modules: spareArmorAssets.map((asset) => asset.module),
     fragmentsByRole: spareArmorFragmentsByRole
