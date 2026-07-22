@@ -449,7 +449,11 @@ function automaticWheelInstances(ir) {
             ? syncedVvssUngroupedCenters(definition, track.contactLengthM, perGroup)
             : expandedArrayPositions(definition, track.contactLengthM)))
         : [Number(definition.transform.positionM[2])];
-      const perAxle = kind === 'roadwheel' || kind === 'roller'
+      const supportsPerAxle = kind === 'roadwheel' ||
+        kind === 'roller' ||
+        kind === 'sprocket' ||
+        kind === 'idler';
+      const perAxle = supportsPerAxle
         ? Math.max(1, Math.round(Number(definition.perAxle) || 1))
         : 1;
       const groupSpacing = definition.array ? Number(definition.array.spacingM) || 0 : 0;
@@ -462,7 +466,7 @@ function automaticWheelInstances(ir) {
       const interleavedLayerStepM = kind === 'roadwheel'
         ? torsionInterleavedLateralLayerStepM(definition)
         : 0;
-      const pairedAxleStepM = (kind === 'roadwheel' || kind === 'roller') && perAxle > 1
+      const pairedAxleStepM = supportsPerAxle && perAxle > 1
         ? roadwheelLateralAxleStepM(definition)
         : 0;
       if (kind === 'roadwheel' && suspensionKind === 'lss' && definition.array) {
@@ -577,7 +581,7 @@ function automaticWheelInstances(ir) {
             const mirroredInterleavedLayerOffset = wheelArrayLateralAxisSign * interleavedLayerOffset;
             const lateralOffset = kind === 'roadwheel'
               ? mirroredAxlePairOffset + mirroredInterleavedLayerOffset
-              : kind === 'roller'
+              : supportsPerAxle
                 ? mirroredAxlePairOffset
                 : groupOffset;
             const longitudinalOffset = kind === 'roadwheel' || kind === 'roller' ? groupOffset : 0;

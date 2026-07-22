@@ -4239,6 +4239,7 @@ test('keeps BBK 1A LSS and return rollers inside sprocket-idler limits', () => {
           transform: { positionM: [-0.1, 0.593000054, 1.00000024] },
           diameterM: 0.969999969,
           widthM: 0.049999997,
+          spacingOnAxleM: 0.09,
           wheelOffsetM: 0.049999997,
           perAxle: 2
         }],
@@ -4300,6 +4301,11 @@ test('keeps BBK 1A LSS and return rollers inside sprocket-idler limits', () => {
   const leftRollerCenters = wheels
     .filter((wheel) => wheel.kind === 'roller' && wheel.side === 'left')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6)));
+  const leftIdlers = wheels
+    .filter((wheel) => wheel.kind === 'idler' && wheel.side === 'left')
+    .map((wheel) => Number(wheel.sourcePosition[0].toFixed(6)))
+    .sort((a, b) => a - b);
+  assert.deepStrictEqual(leftIdlers, [-0.8075, -0.6675]);
   assert.deepStrictEqual(leftRollerCenters, [-1.84, -1.84, -0.54, -0.54]);
   const validation = validateRunningGearBoundary(wheels, groupRoadwheelsForSuspension(wheels));
   assert.strictEqual(validation.ok, true);
