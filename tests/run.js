@@ -2699,7 +2699,18 @@ test('syncs torsion-bar Uniform arrays across the authored active length', () =>
     }
   };
   const positions = expandedArrayPositions(roadwheel, 6);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.8, -1.68, -0.56, 0.56, 1.68, 2.8]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [
+    -2.2125,
+    -1.3275,
+    -0.4425,
+    0.4425,
+    1.3275,
+    2.2125
+  ]);
+  const visualGaps = positions.slice(1).map((position, index) =>
+    position - positions[index] - roadwheel.diameterM
+  );
+  assert.ok(visualGaps.every((gap) => Math.abs(gap - roadwheel.array.spacingM) < 1e-9));
 
   const wheels = automaticWheelInstances({
     mobility: {
@@ -2719,7 +2730,7 @@ test('syncs torsion-bar Uniform arrays across the authored active length', () =>
   const leftRoadwheelStations = [...new Set(wheels
     .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((left, right) => left - right);
-  assert.deepStrictEqual(leftRoadwheelStations, [-2.8, -1.68, -0.56, 0.56, 1.68, 2.8]);
+  assert.deepStrictEqual(leftRoadwheelStations, [-2.2125, -1.3275, -0.4425, 0.4425, 1.3275, 2.2125]);
   assert.strictEqual(wheels.filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left').length, 12);
 });
 
@@ -4875,6 +4886,49 @@ test('limits torsion-bar visuals to one wheel side without changing longitudinal
   assert.ok(Math.abs(finalSize[0] - 0.6695) < 1e-12);
   assert.ok(Math.abs(finalSize[1] - 0.06) < 1e-12);
   assert.ok(Math.abs(finalSize[2] - 0.06) < 1e-12);
+});
+
+test('scales suspension-arm visuals from Sprocket arm length around the axle pivot', () => {
+  const dynamic = wheelMountSourceAxisScale({
+    drivenBy: [{
+      type: 'suspensionArm',
+      info: { modelArmLength: 656, axleOffset: 187, forwardFacing: true }
+    }]
+  }, {
+    size: [0.2, 0.2, 0.86011978]
+  }, {
+    mountScale: 0.6
+  }, {
+    armLengthRaw: 50
+  });
+  assert.strictEqual(dynamic.role, 'scaled_suspension_arm');
+  assert.deepStrictEqual(dynamic.sourceScalePivot, [0, 0, 0]);
+  assert.ok(Math.abs(0.656 * dynamic.scale[2] * 0.6 - 0.05) < 1e-12);
+  assert.strictEqual(dynamic.sourceModelArmLengthRaw, 656);
+  assert.strictEqual(dynamic.sourceAxleOffsetRaw, 187);
+  assert.strictEqual(dynamic.sourceForwardFacing, true);
+
+  const source = {
+    vertices: [
+      { position: [0, 0, 0], normal: [0, 1, 0], uv: [0, 0] },
+      { position: [0, 0, 0.656], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [0, 0.1, 0], normal: [0, 1, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const mesh = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 20,
+    partScale: 0.6,
+    rearFacing: true,
+    rearFacingAxis: 'axle',
+    sourceBounds: { min: [0, 0, 0], max: [0, 0.1, 0.656], size: [0, 0.1, 0.656] },
+    sourceAxisScale: dynamic.scale,
+    sourceScalePivot: dynamic.sourceScalePivot,
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(mesh.vertices[0].position.map((value) => Number(value.toFixed(6))), [0, 0, 0]);
+  assert.deepStrictEqual(mesh.vertices[1].position.map((value) => Number(value.toFixed(6))), [-1, 0, 0]);
 });
 
 test('lifts VVSS roadwheel suspension visuals above paired roadwheels without moving axle rods', () => {

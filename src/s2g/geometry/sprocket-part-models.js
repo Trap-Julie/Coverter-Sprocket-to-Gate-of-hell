@@ -126,13 +126,16 @@ function transformPartModelMesh(source, model, options = {}) {
   const sourceCenter = sourceBounds
     ? sourceBounds.min.map((value, axis) => (Number(value) + Number(sourceBounds.max[axis])) / 2)
     : [0, 0, 0];
+  const sourceScalePivot = options.sourceScalePivot
+    ? vector(options.sourceScalePivot, [0, 0, 0])
+    : sourceCenter;
   const gemOffset = vector(options.gemOffset, [0, 0, 0]);
   const sourceAxisConvention = options.sourceAxisConvention || 'assetstudio_lateral_driver';
   const mesh = {
     material: options.material,
     vertices: source.vertices.map((vertex) => {
       const scaledSourcePosition = vertex.position.map((value, axis) =>
-        sourceCenter[axis] + (Number(value) - sourceCenter[axis]) * sourceAxisScale[axis]
+        sourceScalePivot[axis] + (Number(value) - sourceScalePivot[axis]) * sourceAxisScale[axis]
       );
       const scaledSourceNormal = normalize(vertex.normal.map((value, axis) =>
         Number(value) / sourceAxisScale[axis]

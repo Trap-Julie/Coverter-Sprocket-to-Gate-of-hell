@@ -337,6 +337,38 @@ function wheelMountSourceAxisScale(model, sourceBounds, wheel, suspension = null
       sourceModelDiameterRaw: Number(torsionBar.info && torsionBar.info.modelDiameter)
     };
   }
+  const suspensionArm = (model && model.drivenBy || []).find((driver) => driver.type === 'suspensionArm');
+  if (suspensionArm) {
+    const sizes = sourceBounds.size.map(Number);
+    const lengthAxis = sizes.indexOf(Math.max(...sizes));
+    const partScale = Number(wheel && wheel.mountScale || 1);
+    const targetLengthM = Math.max(
+      0.02,
+      Number(suspension && suspension.armLengthRaw) / 1000 ||
+      Number(suspensionArm.info && suspensionArm.info.modelArmLength) / 1000 ||
+      0
+    );
+    const sourceModelArmLengthM =
+      Number(suspensionArm.info && suspensionArm.info.modelArmLength) / 1000 ||
+      Number(sizes[lengthAxis]);
+    if (
+      Number.isFinite(sourceModelArmLengthM) &&
+      sourceModelArmLengthM > 0 &&
+      Number.isFinite(targetLengthM) &&
+      targetLengthM > 0
+    ) {
+      scale[lengthAxis] = targetLengthM / (sourceModelArmLengthM * partScale);
+    }
+    return {
+      scale,
+      role: 'scaled_suspension_arm',
+      targetLengthM,
+      sourceScalePivot: [0, 0, 0],
+      sourceModelArmLengthRaw: Number(suspensionArm.info && suspensionArm.info.modelArmLength),
+      sourceAxleOffsetRaw: Number(suspensionArm.info && suspensionArm.info.axleOffset),
+      sourceForwardFacing: suspensionArm.info && suspensionArm.info.forwardFacing === true
+    };
+  }
   const axleRod = (model && model.drivenBy || []).find((driver) => driver.type === 'axleRod');
   if (!axleRod) return { scale, role: 'authored_model' };
   const sizes = sourceBounds.size.map(Number);
@@ -1260,6 +1292,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           material: wheelMaterialName,
           sourceBounds,
           sourceAxisScale,
+          sourceScalePivot: dynamicScale.sourceScalePivot,
           sourceAxisConvention,
           gemOffset
         });
@@ -1285,6 +1318,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
               : `suspension component uses Sprocket rearFacing around ${rearFacingAxis} axis`,
           sourceAxisConvention,
           sourceAxisScale,
+          sourceScalePivot: dynamicScale.sourceScalePivot || null,
           rearFacingAxis,
           gemOffset,
           perModelAlignment,
@@ -1294,6 +1328,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           authoredLengthM: dynamicScale.authoredLengthM || null,
           singleSideLengthM: dynamicScale.singleSideLengthM || null,
           targetDiameterM: dynamicScale.targetDiameterM || null,
+          sourceModelArmLengthRaw: dynamicScale.sourceModelArmLengthRaw || null,
+          sourceAxleOffsetRaw: dynamicScale.sourceAxleOffsetRaw || null,
+          sourceForwardFacing: dynamicScale.sourceForwardFacing === undefined ? null : dynamicScale.sourceForwardFacing,
           alignment: hvssRoadwheelMount
             ? 'HVSS component keeps non-mirrored Sprocket side orientation; assembled mount is aligned once after merge'
             : 'component keeps Sprocket-relative lateral offset; assembled mount is aligned once after merge',

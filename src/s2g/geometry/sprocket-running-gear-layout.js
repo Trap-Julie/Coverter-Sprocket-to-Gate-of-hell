@@ -355,6 +355,8 @@ function torsionBarGroupPositions(definition, count, start, end, contactLengthM 
   }
   if (Number(array.spacingMode) === 0) {
     if (array.syncLengthEnabled === true) {
+      const synchronizedTorsionCenters = synchronizedUniformTorsionCenters(definition, count, start, end);
+      if (synchronizedTorsionCenters) return synchronizedTorsionCenters;
       return synchronizedArrayCenters(definition, count, start, end, 'roadwheel');
     }
     const perGroup = roundedAtLeast(array.perGroup, 1);
@@ -448,6 +450,21 @@ function synchronizedArrayCenters(definition, count, start, end, kind) {
   const lastCenter = end - lastEdgeOffset;
   const step = (lastCenter - firstCenter) / (count - 1);
   return Array.from({ length: count }, (_unused, index) => firstCenter + index * step);
+}
+
+function synchronizedUniformTorsionCenters(definition, count, start, end) {
+  const spacingM = Math.max(0, finiteOr(definition && definition.array && definition.array.spacingM, 0));
+  const diameterM = Math.max(0, finiteOr(definition && definition.diameterM, 0));
+  const stepM = positive(diameterM + spacingM);
+  if (count <= 0 || !stepM || !Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (count === 1) return [(start + end) / 2];
+  const direction = Math.sign(end - start) || wheelArrayForwardSign(definition);
+  const spanM = Math.abs(end - start);
+  const centerSpanM = stepM * (count - 1);
+  if (!Number.isFinite(centerSpanM) || centerSpanM <= 0 || centerSpanM > spanM + 1e-9) return null;
+  const arrayCenter = (start + end) / 2;
+  const firstCenter = arrayCenter - direction * (centerSpanM / 2);
+  return Array.from({ length: count }, (_unused, index) => firstCenter + direction * index * stepM);
 }
 
 function arrayStationCenters(definition, contactLengthM = null) {
