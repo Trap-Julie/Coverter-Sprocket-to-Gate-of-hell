@@ -3229,7 +3229,7 @@ test('keeps Centor MK3 VVSS and return rollers inside sprocket-idler limits', ()
     .map((wheel) => Number(wheel.sourcePosition[1].toFixed(6))))].sort((a, b) => a - b);
   assert.deepStrictEqual(roadwheelX, [-1.597, -0.947, 0.947, 1.597]);
   assert.deepStrictEqual(rollerX, [-1.509, -0.424, 0.661]);
-  assert.deepStrictEqual(rollerY, [0.485]);
+  assert.deepStrictEqual(rollerY, [0.36]);
   assert.strictEqual(left.filter((wheel) => wheel.kind === 'roller').length, 6);
   assert.strictEqual(validateRunningGearBoundary(wheels, groupRoadwheelsForSuspension(wheels)).ok, true);
 });
@@ -3306,7 +3306,7 @@ test('keeps fixed sprocket and idler heights from their Sprocket transforms', ()
   assert.strictEqual(Number(leftIdler.sourcePosition[1].toFixed(6)), 0.18);
 });
 
-test('keeps endpoint mount anchors separate from wheel centers', () => {
+test('keeps fixed endpoint mount anchors on the wheel axle in length and height', () => {
   const wheels = automaticWheelInstances({
     mobility: {
       tracks: [{ contactLengthM: 3, rollersEnabled: false }],
@@ -3332,11 +3332,11 @@ test('keeps endpoint mount anchors separate from wheel centers', () => {
   });
   const leftSprocket = wheels.find((wheel) => wheel.kind === 'sprocket' && wheel.side === 'left');
   assert.deepStrictEqual(leftSprocket.sourcePosition.map((value) => Number(value.toFixed(6))), [-0.62, 0.23, -1.4]);
-  assert.deepStrictEqual(leftSprocket.mountAnchorPosition.map((value) => Number(value.toFixed(6))), [-0.63, 0.23, -1.6]);
+  assert.deepStrictEqual(leftSprocket.mountAnchorPosition.map((value) => Number(value.toFixed(6))), [-0.63, 0.23, -1.4]);
   assert.deepStrictEqual(
     runningGearMountAnchorPositionGem(leftSprocket, { outwardShiftM: 0.2 }, 20, 1)
       .map((value) => Number(value.toFixed(6))),
-    [-32, 12.6, 5.6]
+    [-28, 12.6, 5.6]
   );
 });
 
@@ -4546,6 +4546,16 @@ test('keeps short-span LSS arrays advancing from the authored Sprocket station',
     .filter((wheel) => wheel.kind === 'roadwheel')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
   assert.deepStrictEqual(rollerCenters, [0.181, 1.481]);
+  const rollerHeights = [...new Set(left
+    .filter((wheel) => wheel.kind === 'roller')
+    .map((wheel) => Number(wheel.sourcePosition[1].toFixed(6))))].sort((a, b) => a - b);
+  assert.deepStrictEqual(rollerHeights, [0.447654, 0.534]);
+  assert.ok(left
+    .filter((wheel) => wheel.kind === 'roller')
+    .every((wheel) => Math.abs(wheel.sourcePosition[1] - wheel.mountAnchorPosition[1]) < 1e-9));
+  assert.ok(left
+    .filter((wheel) => wheel.kind === 'sprocket' || wheel.kind === 'idler')
+    .every((wheel) => Math.abs(wheel.sourcePosition[2] - wheel.mountAnchorPosition[2]) < 1e-9));
   assert.deepStrictEqual(roadwheelCenters, [
     -0.091995,
     0.181655,
@@ -4929,6 +4939,27 @@ test('scales suspension-arm visuals from Sprocket arm length around the axle piv
   });
   assert.deepStrictEqual(mesh.vertices[0].position.map((value) => Number(value.toFixed(6))), [0, 0, 0]);
   assert.deepStrictEqual(mesh.vertices[1].position.map((value) => Number(value.toFixed(6))), [-1, 0, 0]);
+});
+
+test('keeps locked Sprocket suspension-arm visuals at authored scale', () => {
+  const dynamic = wheelMountSourceAxisScale({
+    drivenBy: [{
+      type: 'suspensionArm',
+      info: { modelArmLength: 291, axleOffset: 0, forwardFacing: true, lockArmScale: true }
+    }]
+  }, {
+    size: [0.2, 0.2, 0.436]
+  }, {
+    mountScale: 0.69
+  }, {
+    armLengthRaw: 50
+  });
+  assert.strictEqual(dynamic.role, 'locked_suspension_arm');
+  assert.deepStrictEqual(dynamic.scale, [1, 1, 1]);
+  assert.strictEqual(dynamic.sourceScalePivot, null);
+  assert.strictEqual(dynamic.sourceModelArmLengthRaw, 291);
+  assert.strictEqual(dynamic.sourceAxleOffsetRaw, 0);
+  assert.strictEqual(dynamic.sourceForwardFacing, true);
 });
 
 test('lifts VVSS roadwheel suspension visuals above paired roadwheels without moving axle rods', () => {

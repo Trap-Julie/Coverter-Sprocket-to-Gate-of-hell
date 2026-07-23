@@ -555,12 +555,9 @@ function torsionInterleavedLateralLayerStepM(definition) {
 }
 
 function wheelInstanceHeightAtM(kind, definition, longitudinalM) {
-  const height = definition && definition.array
+  return definition && definition.array
     ? wheelArrayHeightAtM(definition, longitudinalM)
     : wheelArrayHeightM(definition);
-  if (kind !== 'roller' || !definition || !definition.array) return height;
-  const radius = Math.max(0, finiteOr(definition.diameterM, 0)) / 2;
-  return height + radius;
 }
 
 function sideNameAndSign(side) {
@@ -593,12 +590,8 @@ function baseMountLateralM(sideX, sideSign, definition) {
 
 function fixedMountAnchorPosition(kind, definition, sideX, sideSign) {
   const source = vector3(definition && definition.transform && definition.transform.positionM, [0, 0, 0]);
-  const mountOffset = vector3(definition && definition.mountOffsetM, [0, 0, 0]);
   const lateral = baseMountLateralM(sideX, sideSign, definition);
-  const longitudinal = (kind === 'sprocket' || kind === 'idler')
-    ? source[2] - mountOffset[2]
-    : source[2];
-  return [lateral, source[1], longitudinal];
+  return [lateral, source[1], source[2]];
 }
 
 function sourceParameters(definition, extra = {}) {

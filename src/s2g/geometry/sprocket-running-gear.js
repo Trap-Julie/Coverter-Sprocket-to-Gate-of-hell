@@ -339,6 +339,16 @@ function wheelMountSourceAxisScale(model, sourceBounds, wheel, suspension = null
   }
   const suspensionArm = (model && model.drivenBy || []).find((driver) => driver.type === 'suspensionArm');
   if (suspensionArm) {
+    if (suspensionArm.info && suspensionArm.info.lockArmScale === true) {
+      return {
+        scale,
+        role: 'locked_suspension_arm',
+        sourceScalePivot: null,
+        sourceModelArmLengthRaw: Number(suspensionArm.info && suspensionArm.info.modelArmLength),
+        sourceAxleOffsetRaw: Number(suspensionArm.info && suspensionArm.info.axleOffset),
+        sourceForwardFacing: suspensionArm.info && suspensionArm.info.forwardFacing === true
+      };
+    }
     const sizes = sourceBounds.size.map(Number);
     const lengthAxis = sizes.indexOf(Math.max(...sizes));
     const partScale = Number(wheel && wheel.mountScale || 1);
@@ -1296,8 +1306,14 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxisConvention,
           gemOffset
         });
-        const torsionBarRoadwheelModel = sideWheel.kind === 'roadwheel' && sideWheel.suspensionKind === 'torsion_bar';
-        const perModelAlignment = modelHasDriverType(model, 'axleRod') ||
+        const torsionBarRoadwheelModel = sideWheel.kind === 'roadwheel' &&
+          sideWheel.suspensionKind === 'torsion_bar';
+        const visibleRoadwheelSuspensionModel = sideWheel.kind === 'roadwheel' &&
+          !torsionBarRoadwheelModel &&
+          mountHasVisibleSuspension(models);
+        const alignAxleRodModel = modelHasDriverType(model, 'axleRod') &&
+          !visibleRoadwheelSuspensionModel;
+        const perModelAlignment = alignAxleRodModel ||
           (torsionBarRoadwheelModel && modelHasDriverType(model, 'torsionBar'))
           ? alignAxleRodInward(transformed, side)
           : null;
@@ -1377,7 +1393,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         alignment: torsionBarRoadwheelMount
           ? 'torsion-bar mount keeps authored arm layout; torsion-bar model is scaled from Sprocket length/diameter and pushed inside the hull'
           : pairedRoadwheelMount
-          ? 'merged VVSS mount centered between inner and outer paired roadwheels'
+          ? 'merged paired roadwheel mount centered between inner and outer wheels'
           : visibleRoadwheelSuspensionMount
             ? 'visible Sprocket roadwheel suspension centered on the wheel centreline instead of hidden inside the hull'
           : 'merged mount anchored once so suspension arms preserve their relative Sprocket layout',
