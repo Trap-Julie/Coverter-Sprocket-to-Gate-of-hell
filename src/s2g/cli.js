@@ -44,7 +44,7 @@ function printUsage() {
     '  node src/s2g/cli.js detect-paths [--output <config.json>]',
     '  node src/s2g/cli.js clear-cache [--output <cache-directory>] [--dry-run]',
     '  node src/s2g/cli.js plan-rigs <vehicle.blueprint> [--output <directory>] [--scale <factor>]',
-    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--merge-local-mod] [--scale <factor> | --hull-height <metres>] [--vehicle-type <type>] [--vehicle-folder <folder>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json]',
+    '  node src/s2g/cli.js convert <vehicle.blueprint> --sprocket <sprocket-install> --goh <goh-install> [--output <mod-directory>] [--merge-local-mod] [--scale <factor> | --hull-height <metres>] [--vehicle-type <type>] [--vehicle-folder <folder>] [--loadout <config.json>] [--log <file>] [--cancel-file <file>] [--progress-json] [--running-gear-comparison-report]',
     '  node src/s2g/cli.js refresh-installed-visuals --sprocket <sprocket-install> --goh <goh-install> --output <staging-directory> [--mod-name <installed-mod>]... [--dry-run]',
     '  node src/s2g/cli.js validate-conversion <mod-directory>',
     '  node src/s2g/cli.js install-mod <mod-directory> --goh <goh-install> [--dry-run]',
@@ -56,7 +56,7 @@ function printUsage() {
     '  node src/s2g/cli.js calibrate-scale <sprocket-install> --goh <goh-install>',
     '  node src/s2g/cli.js generate-mesh-spike <mod-directory>',
     '  node src/s2g/cli.js validate-mesh-spike <mod-directory>',
-    '  node src/s2g/cli.js generate-vehicle-visual <vehicle.blueprint> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--sprocket-running-gear --sprocket <sprocket-install>] [--vanilla-running-gear <profile>] [--goh <goh-install>]',
+    '  node src/s2g/cli.js generate-vehicle-visual <vehicle.blueprint> [--output <mod-directory>] [--scale <factor> | --hull-height <metres>] [--sprocket-running-gear --sprocket <sprocket-install>] [--vanilla-running-gear <profile>] [--goh <goh-install>] [--running-gear-comparison-report]',
     '  node src/s2g/cli.js validate-vehicle-visual <mod-directory>',
     '  node src/s2g/cli.js generate-playable <vehicle.blueprint> [--output <mod-directory>] [--goh <goh-install>] [--vehicle-type <type>] [--vehicle-folder <folder>]',
     '  node src/s2g/cli.js validate-playable <mod-directory>',
@@ -169,6 +169,8 @@ function parseArguments(argv) {
       options.experimentalProceduralParts = true;
     } else if (argument === '--sprocket-running-gear') {
       options.sprocketRunningGear = true;
+    } else if (argument === '--running-gear-comparison-report') {
+      options.runningGearComparisonReport = true;
     } else if (argument === '--merge-local-mod') {
       options.mergeLocalMod = true;
     } else if (argument === '--dry-run') {
@@ -335,6 +337,7 @@ function convertCommand(source, options) {
     vehicleType: options.vehicleType,
     vehicleFolder: options.vehicleFolder,
     mergeLocalMod: options.mergeLocalMod,
+    runningGearComparisonReport: options.runningGearComparisonReport,
     loadoutOverrides,
     operation: {
       logPath,
@@ -547,6 +550,7 @@ function generateVehicleVisualCommand(source, options) {
     includeSprocketRunningGear: options.sprocketRunningGear,
     sprocketInstall: options.sprocket,
     vanillaRunningGearProfile: options.vanillaRunningGear,
+    runningGearComparisonReport: options.runningGearComparisonReport,
     gohInstall: options.goh
   });
   process.stdout.write([

@@ -294,6 +294,7 @@ function convertVehicle(source, options = {}) {
       loadout: options.loadoutOverrides || null,
       vehicleType: options.vehicleType || null,
       vehicleFolder: options.vehicleFolder || null,
+      runningGearComparisonReport: options.runningGearComparisonReport === true,
       mergeLocalMod: Boolean(options.mergeLocalMod)
     },
     stages: [],
@@ -311,6 +312,7 @@ function convertVehicle(source, options = {}) {
       includeSprocketRunningGear: true,
       sprocketInstall: options.sprocketInstall,
       gohInstall: options.gohInstall,
+      runningGearComparisonReport: options.runningGearComparisonReport === true,
       loadoutOverrides: options.loadoutOverrides
     });
     const visualValidation = validateVehicleVisual(paths.root);
@@ -737,6 +739,7 @@ function refreshInstalledVisuals(options = {}) {
       includeSprocketRunningGear: true,
       sprocketInstall: options.sprocketInstall,
       gohInstall,
+      runningGearComparisonReport: conversionOptions.runningGearComparisonReport === true,
       loadoutOverrides: conversionOptions.loadout || null
     };
     if (explicitScale !== null) visualOptions.scale = explicitScale;

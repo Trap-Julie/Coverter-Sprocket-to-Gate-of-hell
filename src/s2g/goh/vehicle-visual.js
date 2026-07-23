@@ -2117,6 +2117,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       sprocketInstall: options.sprocketInstall,
       gemScale: mesh.statistics.scale,
       hullHalfWidthM: mainHullHalfWidthM(mesh),
+      runningGearComparisonReport: options.runningGearComparisonReport === true,
       cacheDirectory: options.sprocketCacheDirectory
     })
     : null;

@@ -177,6 +177,10 @@ const {
   automaticWheelInstances,
   sprocketTrackEnvelope
 } = require('../src/s2g/goh/vanilla-running-gear');
+const {
+  runningGearComparisonReport,
+  runningGearMountAnchorPositionGem
+} = require('../src/s2g/geometry/sprocket-running-gear-layout');
 const { patchProxyDefinition, requireModFolderName } = require('../src/s2g/goh/proxy-generator');
 const {
   initializeNativeMod,
@@ -2610,7 +2614,7 @@ test('uses compact grouped wheel-array spacing for torsion-bar roadwheels', () =
       lengthM: 2.577
     }
   }, 2.577);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.6875, -0.1675, 0.3525, 0.8725]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.6445, -0.1245, 0.3955, 0.9155]);
 });
 
 test('uses Sprocket Grouped spacing for non-torsion suspension wheel arrays', () => {
@@ -3010,7 +3014,7 @@ test('keeps paired return rollers inside the track width instead of spreading wh
   assert.strictEqual(firstPairOuter.array.sourcePlacement.wheelLayer, 'outer');
   assert.strictEqual(Number(firstPairInner.sourcePosition[0].toFixed(6)), -0.6245);
   assert.strictEqual(firstPairInner.array.sourcePlacement.wheelLayer, 'inner');
-  assert.deepStrictEqual(longitudinal, [-1.509, 0, 1.509]);
+  assert.deepStrictEqual(longitudinal, [-1.509, -0.424, 0.661]);
 });
 
 test('infers paired longitudinal VVSS bogie wheels when Sprocket stores perGroup as zero', () => {
@@ -3160,7 +3164,7 @@ test('keeps Centor MK3 VVSS and return rollers inside sprocket-idler limits', ()
     .filter((wheel) => wheel.kind === 'roller')
     .map((wheel) => Number(wheel.sourcePosition[1].toFixed(6))))].sort((a, b) => a - b);
   assert.deepStrictEqual(roadwheelX, [-1.597, -0.947, 0.947, 1.597]);
-  assert.deepStrictEqual(rollerX, [-1.509, 0, 1.509]);
+  assert.deepStrictEqual(rollerX, [-1.509, -0.424, 0.661]);
   assert.deepStrictEqual(rollerY, [0.485]);
   assert.strictEqual(left.filter((wheel) => wheel.kind === 'roller').length, 6);
   assert.strictEqual(validateRunningGearBoundary(wheels, groupRoadwheelsForSuspension(wheels)).ok, true);
@@ -3236,6 +3240,82 @@ test('keeps fixed sprocket and idler heights from their Sprocket transforms', ()
   const leftIdler = wheels.find((wheel) => wheel.kind === 'idler' && wheel.side === 'left');
   assert.strictEqual(Number(leftSprocket.sourcePosition[1].toFixed(6)), 0.23);
   assert.strictEqual(Number(leftIdler.sourcePosition[1].toFixed(6)), 0.18);
+});
+
+test('keeps endpoint mount anchors separate from wheel centers', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [{
+          kind: 'sprocket',
+          suspensionKind: 'generic',
+          transform: { positionM: [-0.1, 0.23, -1.4] },
+          diameterM: 0.5,
+          widthM: 0.2,
+          wheelOffsetM: 0.02,
+          mountOffsetM: [0.03, 0, 0.2]
+        }],
+        idlers: [],
+        rollers: [],
+        roadwheels: []
+      }
+    }
+  });
+  const leftSprocket = wheels.find((wheel) => wheel.kind === 'sprocket' && wheel.side === 'left');
+  assert.deepStrictEqual(leftSprocket.sourcePosition.map((value) => Number(value.toFixed(6))), [-0.62, 0.23, -1.4]);
+  assert.deepStrictEqual(leftSprocket.mountAnchorPosition.map((value) => Number(value.toFixed(6))), [-0.63, 0.23, -1.6]);
+  assert.deepStrictEqual(
+    runningGearMountAnchorPositionGem(leftSprocket, { outwardShiftM: 0.2 }, 20, 1)
+      .map((value) => Number(value.toFixed(6))),
+    [-32, 12.6, 5.6]
+  );
+});
+
+test('reports source unit stations and generated wheel stations for paired arrays', () => {
+  const report = runningGearComparisonReport({
+    mobility: {
+      tracks: [{ contactLengthM: 4.116, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.72450006, 0, 0] } },
+          { transform: { positionM: [0.72450006, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'vvss',
+          transform: { positionM: [0, 0.1, -1.59700012] },
+          diameterM: 0.55,
+          widthM: 0.14,
+          spacingOnAxleM: 0.05,
+          perAxle: 2,
+          array: {
+            spacingMode: 0,
+            count: 2,
+            syncLengthEnabled: true,
+            perGroup: 0,
+            spacingM: 0.1,
+            lengthM: 4.116,
+            xOriginM: -2.058,
+            xOffsetM: 0.461
+          }
+        }]
+      }
+    }
+  });
+  const roadwheelArray = report.arrays.find((array) => array.kind === 'roadwheel');
+  assert.deepStrictEqual(roadwheelArray.expectedUnitStationsM.map((value) => Number(value.toFixed(6))), [-1.272, 1.272]);
+  assert.deepStrictEqual(roadwheelArray.expectedStationsM, [-1.597, -0.947, 0.947, 1.597]);
+  assert.deepStrictEqual(roadwheelArray.converterStationsM, roadwheelArray.expectedStationsM);
+  assert.deepStrictEqual(roadwheelArray.deltasM, [0, 0, 0, 0]);
+  assert.strictEqual(roadwheelArray.maxDeltaM, 0);
 });
 
 test('applies Sprocket wheel offset laterally away from the hull', () => {
@@ -3403,7 +3483,7 @@ test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
   assert.strictEqual(wheels.length, 8);
   assert.deepStrictEqual(
     [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))],
-    [-0.6875, -0.1675, 0.3525, 0.8725]
+    [-0.6445, -0.1245, 0.3955, 0.9155]
   );
 });
 
@@ -4134,7 +4214,7 @@ test('uses Sprocket wheel spacing for compact paired generic roadwheel mounts', 
     }
   };
   const groupCenters = expandedArrayPositions(roadwheel, 3.13);
-  assert.deepStrictEqual(groupCenters.map((value) => Number(value.toFixed(6))), [-0.556, 0.021, 0.598]);
+  assert.deepStrictEqual(groupCenters.map((value) => Number(value.toFixed(6))), [-0.577, 0, 0.577]);
 
   const wheels = automaticWheelInstances({
     mobility: {
@@ -4155,7 +4235,7 @@ test('uses Sprocket wheel spacing for compact paired generic roadwheel mounts', 
     .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6)))
     .sort((left, right) => left - right);
-  assert.deepStrictEqual(leftRoadwheels, [-0.7195, -0.3925, -0.1425, 0.1845, 0.4345, 0.7615]);
+  assert.deepStrictEqual(leftRoadwheels, [-0.931, -0.354, -0.223, 0.223, 0.354, 0.931]);
   assert.ok(Math.abs(roadwheelLongitudinalAxleStepM(roadwheel) - 0.327) < 1e-9);
 
   const av8bRoadwheel = {
@@ -4177,11 +4257,11 @@ test('uses Sprocket wheel spacing for compact paired generic roadwheel mounts', 
   };
   const av8bCenters = expandedArrayPositions(av8bRoadwheel, 6);
   assert.deepStrictEqual(av8bCenters.map((value) => Number(value.toFixed(6))), [
-    -0.639,
-    -0.062,
-    0.515,
-    1.092,
-    1.669
+    -1.154,
+    -0.577,
+    -0,
+    0.577,
+    1.154
   ]);
   const av8bWheels = automaticWheelInstances({
     mobility: {
@@ -4202,16 +4282,16 @@ test('uses Sprocket wheel spacing for compact paired generic roadwheel mounts', 
     .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((left, right) => left - right);
   assert.deepStrictEqual(av8bLeftLongitudinal, [
-    -0.8025,
-    -0.4755,
-    -0.2255,
-    0.1015,
-    0.3515,
-    0.6785,
-    0.9285,
-    1.2555,
-    1.5055,
-    1.8325
+    -1.508,
+    -0.931,
+    -0.8,
+    -0.354,
+    -0.223,
+    0.223,
+    0.354,
+    0.8,
+    0.931,
+    1.508
   ]);
 });
 

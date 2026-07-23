@@ -8,7 +8,12 @@ const { loadCatalog } = require('../sprocket/addressables-catalog');
 const { loadPartRegistry, requirePart, sprocketDataDirectory } = require('../sprocket/part-registry');
 const { extractAddressableMesh } = require('../sprocket/assetstudio-extractor');
 const { parseObjFile, normalize, ensureGemWinding } = require('./obj-mesh');
-const { automaticWheelInstances } = require('../goh/vanilla-running-gear');
+const {
+  automaticWheelInstances,
+  runningGearMountAnchorPositionGem,
+  buildSprocketRunningGearLayout,
+  runningGearComparisonReport
+} = require('./sprocket-running-gear-layout');
 const {
   collectPartModels,
   transformPartModelMesh,
@@ -1399,6 +1404,12 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     gemScale,
     tracks.groundOffsetGem
   );
+  const mountPosition = (wheel) => runningGearMountAnchorPositionGem(
+    wheel,
+    lateralPlacement,
+    gemScale,
+    tracks.groundOffsetGem
+  );
   const wheelBlock = (wheel, position) => {
     wheelCounters[wheel.side] += 1;
     const wheelBoneName = `wheel${wheel.side === 'left' ? 'l' : 'r'}${wheelCounters[wheel.side]}`;
@@ -1435,7 +1446,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     const mountKey = `${wheel.kind}_${wheel.side}`;
     const mountIndex = (rigidMountCounters.get(mountKey) || 0) + 1;
     rigidMountCounters.set(mountKey, mountIndex);
-    const mount = mountBlock(wheel, `s2g_${wheel.kind}_mount_${wheel.side}_${mountIndex}`, position);
+    const mount = mountBlock(wheel, `s2g_${wheel.kind}_mount_${wheel.side}_${mountIndex}`, mountPosition(wheel));
     if (mount) blocks.push(mount);
     blocks.push(wheelBlock(wheel, position).block);
   }
@@ -1541,6 +1552,10 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       },
       rollersEnabled: Boolean(ir.mobility.tracks[0].rollersEnabled),
       lateralPlacement,
+      sourceLayout: buildSprocketRunningGearLayout(ir),
+      runningGearComparison: options.runningGearComparisonReport === true
+        ? runningGearComparisonReport(ir)
+        : null,
       runningGearLayout: layout,
       runningGearLayoutText: layoutText,
       validation: {
