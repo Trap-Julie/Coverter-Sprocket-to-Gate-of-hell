@@ -354,6 +354,9 @@ function torsionBarGroupPositions(definition, count, start, end, contactLengthM 
     if (grouped) return grouped;
   }
   if (Number(array.spacingMode) === 0) {
+    if (array.syncLengthEnabled === true) {
+      return synchronizedArrayCenters(definition, count, start, end, 'roadwheel');
+    }
     const perGroup = roundedAtLeast(array.perGroup, 1);
     const spacingM = Math.max(0, finiteOr(array.spacingM, 0));
     const groupSpacingM = Math.max(0, finiteOr(array.groupSpacingM, 0));

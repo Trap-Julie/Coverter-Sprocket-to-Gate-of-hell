@@ -2670,6 +2670,59 @@ test('uses authored compact pattern for torsion-bar uniform grouped roadwheels',
   assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.0065, -0.3905, 0.2255, 0.8415]);
 });
 
+test('syncs torsion-bar Uniform arrays across the authored active length', () => {
+  const roadwheel = {
+    kind: 'roadwheel',
+    suspensionKind: 'torsion_bar',
+    transform: { positionM: [0, 0.025, -2.80000019] },
+    diameterM: 0.75,
+    widthM: 0.14,
+    spacingOnAxleM: 0.05,
+    wheelOffsetM: 0.05,
+    perAxle: 2,
+    mountScale: 0.6,
+    array: {
+      spacingMode: 0,
+      count: 6,
+      syncLengthEnabled: true,
+      perGroup: 2,
+      interleaveOverlapFraction: 0.5,
+      groupingOffset: 0,
+      spacingM: 0.135,
+      groupSpacingM: 0.25,
+      lengthM: 6,
+      xOriginM: -3,
+      xOffsetM: 0.2,
+      yOffsetM: 0.025,
+      zOffsetM: 0,
+      angleDeg: 0
+    }
+  };
+  const positions = expandedArrayPositions(roadwheel, 6);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-2.8, -1.68, -0.56, 0.56, 1.68, 2.8]);
+
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 6, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.950000048, 0, 0] } },
+          { transform: { positionM: [0.950000048, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [roadwheel]
+      }
+    }
+  });
+  const leftRoadwheelStations = [...new Set(wheels
+    .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
+    .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((left, right) => left - right);
+  assert.deepStrictEqual(leftRoadwheelStations, [-2.8, -1.68, -0.56, 0.56, 1.68, 2.8]);
+  assert.strictEqual(wheels.filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left').length, 12);
+});
+
 test('keeps 38M Toldi I torsion-bar roadwheel extents inside sprocket-idler limits', () => {
   const wheels = automaticWheelInstances({
     mobility: {
