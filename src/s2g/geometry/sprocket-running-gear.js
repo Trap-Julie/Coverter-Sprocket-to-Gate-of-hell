@@ -1157,7 +1157,11 @@ function runningGearWheelPositionGem(wheel, lateralPlacement, gemScale, groundOf
   ];
 }
 
-function mirrorSprocketRunningGearMeshSide(side) {
+function mirrorSprocketRunningGearMeshSide(side, wheel = null) {
+  const lssRoadwheel = wheel &&
+    wheel.kind === 'roadwheel' &&
+    String(wheel.suspensionKind || '').toLowerCase() === 'lss';
+  if (lssRoadwheel) return side === 'right';
   // After Unity -> GEM handedness conversion the authored Sprocket running-gear
   // mesh must be mirrored on the left side, not the right side.  This keeps
   // the detailed inner wheel/suspension faces turned toward the hull on both
@@ -1223,15 +1227,16 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     wheelAssets[kind] = {};
     for (const side of ['left', 'right']) {
       const sideWheel = instances.find((candidate) => candidate.kind === kind && candidate.side === side) || wheel;
+      const mirrorLateral = mirrorSprocketRunningGearMeshSide(side, sideWheel);
       const converted = wheelMeshFromObj(source, sideWheel, info, gemScale, materialAsset.materialName, {
-        mirrorLateral: mirrorSprocketRunningGearMeshSide(side)
+        mirrorLateral
       });
       const fileName = `s2g_${kind}_${side}.ply`;
       fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(converted.mesh));
       wheelAssets[kind][side] = {
         fileName,
         side,
-        sideMirrored: mirrorSprocketRunningGearMeshSide(side),
+        sideMirrored: mirrorLateral,
         partGuid: part.guid,
         partName: part.name,
         meshGuid: info.meshGuid,
@@ -1293,12 +1298,13 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         gemOffset[2] = visualOffset.offset;
         const hvssRoadwheelMount = sideWheel.kind === 'roadwheel' && sideWheel.suspensionKind === 'hvss';
         const rearFacingAxis = wheelMountRearFacingAxis(model, sideWheel);
+        const mirrorLateral = mirrorSprocketRunningGearMeshSide(side, sideWheel);
         const transformed = transformPartModelMesh(source, model, {
           gemScale,
           partScale: sideWheel.mountScale || 1,
           rearFacing: hvssRoadwheelMount ? false : sideWheel.mountRearFacing,
           rearFacingAxis,
-          mirrorLateral: mirrorSprocketRunningGearMeshSide(side),
+          mirrorLateral,
           material: wheelMaterialName,
           sourceBounds,
           sourceAxisScale,
@@ -1308,11 +1314,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         });
         const torsionBarRoadwheelModel = sideWheel.kind === 'roadwheel' &&
           sideWheel.suspensionKind === 'torsion_bar';
-        const visibleRoadwheelSuspensionModel = sideWheel.kind === 'roadwheel' &&
-          !torsionBarRoadwheelModel &&
-          mountHasVisibleSuspension(models);
-        const alignAxleRodModel = modelHasDriverType(model, 'axleRod') &&
-          !visibleRoadwheelSuspensionModel;
+        const alignAxleRodModel = modelHasDriverType(model, 'axleRod');
         const perModelAlignment = alignAxleRodModel ||
           (torsionBarRoadwheelModel && modelHasDriverType(model, 'torsionBar'))
           ? alignAxleRodInward(transformed, side)
@@ -1371,9 +1373,13 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       }
       const mesh = mergePartModelMeshes(meshes, wheelMaterialName);
       const torsionBarRoadwheelMount = kind === 'roadwheel' && mountHasDriverType(models, 'torsionBar');
+      const lssRoadwheelMount = kind === 'roadwheel' &&
+        String(wheel.suspensionKind || '').toLowerCase() === 'lss';
       const pairedRoadwheelMount = kind === 'roadwheel' && Number(wheel.perAxle || 1) > 1 && !torsionBarRoadwheelMount;
       const visibleRoadwheelSuspensionMount = kind === 'roadwheel' && !torsionBarRoadwheelMount && mountHasVisibleSuspension(models);
       const mountAlignment = torsionBarRoadwheelMount
+        ? keepAuthoredMountAlignment(mesh)
+        : lssRoadwheelMount
         ? keepAuthoredMountAlignment(mesh)
         : pairedRoadwheelMount
         ? centerMountBetweenPairedRoadwheels(mesh)
@@ -1392,6 +1398,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         assemblyLateralOffsetGem: mountAlignment.lateralOffsetGem,
         alignment: torsionBarRoadwheelMount
           ? 'torsion-bar mount keeps authored arm layout; torsion-bar model is scaled from Sprocket length/diameter and pushed inside the hull'
+          : lssRoadwheelMount
+          ? 'LSS mount keeps authored lateral suspension alignment around the paired wheel centreline'
           : pairedRoadwheelMount
           ? 'merged paired roadwheel mount centered between inner and outer wheels'
           : visibleRoadwheelSuspensionMount

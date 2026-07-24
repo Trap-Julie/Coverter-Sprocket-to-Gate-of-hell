@@ -206,6 +206,27 @@ function lssSlotOffsetsM(definition) {
   return lssAxleSlots(definition, 0).map((slot) => slot.longitudinalOffsetM);
 }
 
+function lssSlotOffsetExtentsM(definition) {
+  const offsets = lssSlotOffsetsM(definition);
+  if (!offsets.length) return null;
+  return {
+    minM: Math.min(...offsets),
+    maxM: Math.max(...offsets),
+    spanM: Math.max(...offsets) - Math.min(...offsets)
+  };
+}
+
+function lssAdjacentUnitStepM(definition) {
+  const spacingM = Math.max(0, finiteOr(definition && definition.array && definition.array.spacingM, 0));
+  const diameterM = Math.max(0, finiteOr(definition && definition.diameterM, 0));
+  const mountScale = Math.max(0, finiteOr(definition && definition.mountScale, 0));
+  const mountAssemblyLengthM = Math.max(0, finiteOr(definition && definition.mountAssemblyLengthM, 0));
+  const extents = lssSlotOffsetExtentsM(definition);
+  const fallback = mountScale > 0 && mountAssemblyLengthM > 0 ? mountAssemblyLengthM * mountScale : null;
+  const unitSpan = positive(extents && extents.spanM) || positive(fallback);
+  return unitSpan ? unitSpan + diameterM + spacingM : null;
+}
+
 function wheelArrayElementStepM(definition) {
   const spacingM = Math.max(0, finiteOr(definition && definition.array && definition.array.spacingM, 0));
   const diameterM = Math.max(0, finiteOr(definition && definition.diameterM, 0));
@@ -214,13 +235,7 @@ function wheelArrayElementStepM(definition) {
   const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
   if (definition && definition.kind === 'roller') return positive(spacingM) || positive(diameterM);
   if (suspensionKind === 'torsion_bar') return positive(spacingM);
-  if (suspensionKind === 'lss') {
-    const offsets = lssSlotOffsetsM(definition);
-    const span = offsets.length ? Math.max(...offsets) - Math.min(...offsets) : null;
-    const fallback = mountScale > 0 && mountAssemblyLengthM > 0 ? mountAssemblyLengthM * mountScale : null;
-    const unitSpan = positive(span) || positive(fallback);
-    return unitSpan ? unitSpan + spacingM : null;
-  }
+  if (suspensionKind === 'lss') return lssAdjacentUnitStepM(definition);
   if (suspensionKind === 'vvss') return diameterM > 0 ? diameterM + spacingM : null;
   if (mountScale > 0 && mountAssemblyLengthM > 0) return mountAssemblyLengthM * mountScale;
   if (diameterM > 0) return diameterM + spacingM;
@@ -323,7 +338,17 @@ function lssUnitCenters(definition, count, start, end, contactLengthM = null) {
   if (!unitStepM) return null;
   if (Number(array.spacingMode) === 2) return groupedArrayPositions(definition, count, start, end, unitStepM);
   if (Number(array.spacingMode) === 1) return interleavedArrayPositions(definition, count, start, end);
-  const direction = Math.sign(end - start) || wheelArrayForwardSign(definition, contactLengthM);
+  const sourceDirection = wheelArrayForwardSign(definition, contactLengthM);
+  const extents = lssSlotOffsetExtentsM(definition);
+  if (!extents) return null;
+  const firstWheelOffsetM = sourceDirection < 0 ? extents.maxM : extents.minM;
+  const sourceFirstUnitCenter = start - firstWheelOffsetM;
+  if (Number(array.spacingMode) === 0 && array.syncLengthEnabled !== true) {
+    return Array.from({ length: count }, (_unused, index) =>
+      sourceFirstUnitCenter + sourceDirection * index * unitStepM
+    );
+  }
+  const direction = Math.sign(end - start) || sourceDirection;
   const offsets = [];
   let cursor = 0;
   for (let index = 0; index < count; index += 1) {

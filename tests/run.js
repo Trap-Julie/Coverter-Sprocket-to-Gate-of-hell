@@ -2831,7 +2831,7 @@ test('keeps 38M Toldi I torsion-bar roadwheel extents inside sprocket-idler limi
   );
 });
 
-test('uses active Sprocket span for LSS grouped roadwheel units', () => {
+test('uses source first-wheel station and wheel clearance for LSS uniform units', () => {
   const positions = expandedArrayPositions({
     kind: 'roadwheel',
     suspensionKind: 'lss',
@@ -2856,7 +2856,7 @@ test('uses active Sprocket span for LSS grouped roadwheel units', () => {
       angleDeg: 0
     }
   }, 5.55);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.816121, 0.816121]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.852879, 1.129364]);
 });
 
 test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres', () => {
@@ -2924,25 +2924,25 @@ test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres',
     .filter((wheel) => wheel.kind === 'roadwheel')
     .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((a, b) => a - b);
   assert.deepStrictEqual(roadwheelCenters, [
-    -1.555243,
-    -1.0595,
-    -0.572743,
-    -0.077,
-    0.077,
-    0.572742,
-    1.0595,
-    1.555242
+    -1.592,
+    -1.096258,
+    -0.6095,
+    -0.113758,
+    0.390242,
+    0.885985,
+    1.372742,
+    1.868485
   ]);
   const groups = groupRoadwheelsForSuspension(left);
   assert.deepStrictEqual(groups.left.map((group) =>
     Number((group.reduce((sum, wheel) => sum + wheel.sourcePosition[2], 0) / group.length).toFixed(6))
-  ), [-0.816121, 0.816121]);
+  ), [-0.852879, 1.129364]);
   const layout = runningGearLayout(wheels);
   assert.strictEqual(layout.sides.left.suspensionUnits[0].suspensionKind, 'lss');
-  assert.strictEqual(layout.sides.left.suspensionUnits[1].distanceFromPreviousM, 1.632242);
+  assert.strictEqual(layout.sides.left.suspensionUnits[1].distanceFromPreviousM, 1.982243);
   assert.strictEqual(
     Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.rawGroupCenterM.toFixed(4)),
-    -0.8161
+    -0.8529
   );
   assert.strictEqual(
     Number(layout.sides.left.suspensionUnits[0].wheels[0].array.sourcePlacement.longitudinalOffsetM.toFixed(3)),
@@ -2961,12 +2961,12 @@ test('keeps 43M Zrinyi II LSS wheels attached to their suspension unit centres',
     [0, -0.09, -1.59200013]
   );
   const text = runningGearLayoutText(layout, 'lss');
-  assert.ok(text.includes('LSS UNIT 0: X=-0.816 DIST_PREV=n/a WHEELS=8'));
+  assert.ok(text.includes('LSS UNIT 0: X=-0.853 DIST_PREV=n/a WHEELS=8'));
   assert.ok(text.includes('ARM=rearArm'));
   assert.ok(text.includes('AXLE_NAME=rearBogieRearAxle'));
   assert.ok(text.includes('WHEEL_LAYER=inner'));
   assert.ok(text.includes('WHEEL_LAYER=outer'));
-  assert.ok(text.includes('LSS UNIT 1: X=0.816 DIST_PREV=1.632m WHEELS=8'));
+  assert.ok(text.includes('LSS UNIT 1: X=1.129 DIST_PREV=1.982m WHEELS=8'));
   assert.strictEqual(validateRunningGearBoundary(wheels).ok, true);
 });
 
@@ -4210,6 +4210,8 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   );
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('left'), true);
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('right'), false);
+  assert.strictEqual(mirrorSprocketRunningGearMeshSide('left', { kind: 'roadwheel', suspensionKind: 'lss' }), false);
+  assert.strictEqual(mirrorSprocketRunningGearMeshSide('right', { kind: 'roadwheel', suspensionKind: 'lss' }), true);
 });
 
 test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {
@@ -4557,15 +4559,19 @@ test('keeps short-span LSS arrays advancing from the authored Sprocket station',
     .filter((wheel) => wheel.kind === 'sprocket' || wheel.kind === 'idler')
     .every((wheel) => Math.abs(wheel.sourcePosition[2] - wheel.mountAnchorPosition[2]) < 1e-9));
   assert.deepStrictEqual(roadwheelCenters, [
-    -0.091995,
-    0.181655,
-    0.450345,
-    0.723995,
-    0.858995,
-    1.132645,
-    1.401335,
-    1.674985
+    0.316,
+    0.58965,
+    0.85834,
+    1.13199,
+    1.45899,
+    1.73264,
+    2.00133,
+    2.27498
   ]);
+  const adjacentRoadwheelGaps = roadwheelCenters
+    .slice(1)
+    .map((center, index) => Number((center - roadwheelCenters[index]).toFixed(6)));
+  assert.ok(adjacentRoadwheelGaps.every((gap) => gap >= 0.191999));
   const validation = validateRunningGearBoundary(wheels, groupRoadwheelsForSuspension(wheels));
   assert.strictEqual(validation.ok, true);
 });
