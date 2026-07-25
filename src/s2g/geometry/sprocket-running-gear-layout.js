@@ -375,8 +375,8 @@ function torsionBarGroupPositions(definition, count, start, end, contactLengthM 
     count <= 1
   ) return null;
   if (Number(array.spacingMode) === 2) {
-    const grouped = groupedArrayPositions(definition, count, start, end, positive(array.spacingM));
-    if (grouped) return grouped;
+    const groups = torsionBarGroupedStationGroups(definition, count, start, contactLengthM);
+    if (groups) return groups.map((group) => group.centerM);
   }
   if (Number(array.spacingMode) === 0) {
     if (array.syncLengthEnabled === true) {
@@ -398,6 +398,55 @@ function torsionBarGroupPositions(definition, count, start, end, contactLengthM 
   }
   const groupStep = (end - start) / (count - 1);
   return Array.from({ length: count }, (_unused, group) => start + group * groupStep);
+}
+
+function torsionBarGroupedStationGroups(definition, count = null, start = null, contactLengthM = null) {
+  const array = definition && definition.array || {};
+  if (
+    !definition ||
+    definition.kind !== 'roadwheel' ||
+    String(definition.suspensionKind || '').toLowerCase() !== 'torsion_bar' ||
+    Number(array.spacingMode) !== 2
+  ) return null;
+  const stationCount = roundedAtLeast(count === null ? array.count : count, 1);
+  if (stationCount <= 0) return null;
+  const perGroup = roundedAtLeast(array.perGroup, 1);
+  const diameterM = Math.max(0, finiteOr(definition.diameterM, 0));
+  const spacingM = Math.max(0, finiteOr(array.spacingM, 0));
+  const groupSpacingM = Math.max(0, finiteOr(array.groupSpacingM, spacingM));
+  const internalStepM = positive(diameterM + spacingM) || positive(spacingM) || positive(diameterM);
+  const groupStepM = positive(diameterM + groupSpacingM) || internalStepM;
+  if (!internalStepM || !groupStepM) return null;
+  const firstStationM = Number.isFinite(start) ? start : wheelArrayStartM(definition);
+  if (!Number.isFinite(firstStationM)) return null;
+  const direction = wheelArrayForwardSign(definition, contactLengthM);
+  const groupingOffset = Math.max(0, Math.round(Number(array.groupingOffset) || 0));
+  const groups = [];
+  let current = null;
+  let cursorM = firstStationM;
+  for (let stationIndex = 0; stationIndex < stationCount; stationIndex += 1) {
+    const groupingKey = Math.floor((stationIndex + groupingOffset) / perGroup);
+    if (stationIndex > 0) {
+      const sameGroup = current && current.groupingKey === groupingKey;
+      cursorM += direction * (sameGroup ? internalStepM : groupStepM);
+    }
+    if (!current || current.groupingKey !== groupingKey) {
+      current = {
+        groupingKey,
+        sourceArrayGroupIndex: groups.length,
+        stationStartIndex: stationIndex,
+        stationIndices: [],
+        positionsM: []
+      };
+      groups.push(current);
+    }
+    current.stationIndices.push(stationIndex);
+    current.positionsM.push(cursorM);
+  }
+  for (const group of groups) {
+    group.centerM = group.positionsM.reduce((sum, position) => sum + position, 0) / group.positionsM.length;
+  }
+  return groups;
 }
 
 function compactPairedRoadwheelAxleStepM(definition) {
@@ -855,17 +904,32 @@ function sprocketRunningGearInstances(ir) {
 
       const perGroup = effectiveWheelArrayPerGroup(definition, kind);
       const torsionBarRoadwheel = kind === 'roadwheel' && suspensionKind === 'torsion_bar';
+      const torsionBarGroupedRoadwheel = torsionBarRoadwheel && Number(definition.array && definition.array.spacingMode) === 2;
+      const torsionBarGroupedGroups = torsionBarGroupedRoadwheel
+        ? torsionBarGroupedStationGroups(definition, definition.array.count, wheelArrayStartM(definition), track.contactLengthM)
+        : null;
       const generatedLongitudinalAxleCount = torsionBarRoadwheel ? 1 : perGroup;
       const pairedWheelStepM = kind === 'roadwheel'
         ? wheelArrayElementStepM(definition) || 0
         : rollerLongitudinalAxleStepM(definition);
       const interleavedLayerStepM = kind === 'roadwheel' ? torsionInterleavedLateralLayerStepM(definition) : 0;
       centers.forEach((centerM, groupIndex) => {
-        for (let axleIndex = 0; axleIndex < generatedLongitudinalAxleCount; axleIndex += 1) {
-          const sourceArrayAxleIndex = torsionBarRoadwheel && perGroup > 1
+        const groupedStationGroup = torsionBarGroupedGroups && torsionBarGroupedGroups[groupIndex];
+        const groupAxleCount = groupedStationGroup
+          ? groupedStationGroup.positionsM.length
+          : generatedLongitudinalAxleCount;
+        for (let axleIndex = 0; axleIndex < groupAxleCount; axleIndex += 1) {
+          const groupedStationPositionM = groupedStationGroup
+            ? groupedStationGroup.positionsM[axleIndex]
+            : null;
+          const sourceArrayAxleIndex = groupedStationGroup
+            ? axleIndex
+            : torsionBarRoadwheel && perGroup > 1
             ? groupIndex % perGroup
             : axleIndex;
-          const groupOffset = torsionBarRoadwheel
+          const groupOffset = groupedStationPositionM !== null
+            ? groupedStationPositionM - centerM
+            : torsionBarRoadwheel
             ? 0
             : (axleIndex - (perGroup - 1) / 2) * pairedWheelStepM;
           const interleavedLayerOffset = torsionBarRoadwheel && perGroup > 1
@@ -897,7 +961,9 @@ function sprocketRunningGearInstances(ir) {
               generatedAxleIndex: axleIndex,
               wheelIndex,
               perAxle,
-              index: groupIndex * generatedLongitudinalAxleCount * perAxle + axleIndex * perAxle + wheelIndex,
+              index: (groupedStationGroup
+                ? groupedStationGroup.stationIndices[axleIndex] * perAxle
+                : groupIndex * generatedLongitudinalAxleCount * perAxle + axleIndex * perAxle) + wheelIndex,
               baseLateral,
               lateralOffsetM,
               heightM,
@@ -908,7 +974,10 @@ function sprocketRunningGearInstances(ir) {
                 startM: wheelArrayStartM(definition),
                 rawGroupCenterM: centerM,
                 suspensionGroupIndex: groupIndex,
-                generatedLongitudinalAxleCount,
+                generatedLongitudinalAxleCount: groupAxleCount,
+                sourceArrayStationIndex: groupedStationGroup
+                  ? groupedStationGroup.stationIndices[axleIndex]
+                  : groupIndex * generatedLongitudinalAxleCount + axleIndex,
                 longitudinalOffsetM,
                 heightBaseM: wheelArrayHeightM(definition),
                 angleDeg: finite(definition.array.angleDeg),

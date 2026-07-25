@@ -273,7 +273,7 @@ function sprocketSuspensionProfile(ir) {
     limitsM: [-travelM, travelM],
     responseSpeed,
     mapping: {
-      grouping: 'Torsion Bar uses one generated station per Sprocket roadwheel count; other suspensions keep their type-specific perGroup/perAxle expansion',
+      grouping: 'Torsion Bar Grouped reconstructs Sprocket station groups; non-Grouped torsion and other suspensions keep their existing expansion policy',
       travel: hasArmLength
         ? 'armLength(mm) / 1000 * abs(cos(targetAngle)), clamped to GoH 0.03..0.16 m'
         : 'fallback 0.08 m',
@@ -472,13 +472,22 @@ function mountHasDriverType(models, type) {
   return (models || []).some((model) => modelHasDriverType(model, type));
 }
 
+function effectiveWheelMountRearFacing(wheel) {
+  const kind = String(wheel && wheel.kind || '').toLowerCase();
+  const suspensionKind = String(wheel && wheel.suspensionKind || '').toLowerCase();
+  if (kind === 'roller') return false;
+  if (kind === 'roadwheel') {
+    if (suspensionKind === 'lss') return false;
+    if (suspensionKind === 'vvss') return true;
+    if (suspensionKind === 'hvss') return false;
+  }
+  return Boolean(wheel && wheel.mountRearFacing);
+}
+
 function wheelMountRearFacingAxis(model, wheel) {
   const suspensionKind = String(wheel && wheel.suspensionKind || '').toLowerCase();
-  if (
-    modelHasDriverType(model, 'suspensionArm') ||
-    modelHasDriverType(model, 'torsionBar') ||
-    (suspensionKind === 'torsion_bar' && modelHasDriverType(model, 'axleRod'))
-  ) {
+  if (suspensionKind === 'torsion_bar') return 'lateral';
+  if (modelHasDriverType(model, 'suspensionArm')) {
     return 'axle';
   }
   return 'vertical';
@@ -1289,7 +1298,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         // The leading endpoint can reuse a rear-facing support mesh, but the
         // reflection must be longitudinal. Reflecting the source vertical axis
         // makes visible suspension plates appear upside-down in GEM.
-        if (endpointSupport && sideWheel.kind === 'idler' && !sideWheel.mountRearFacing) {
+        const effectiveRearFacing = effectiveWheelMountRearFacing(sideWheel);
+        if (endpointSupport && sideWheel.kind === 'idler' && !effectiveRearFacing) {
           const longitudinalSourceAxis = sourceAxisConvention === 'unity' ? 2 : 0;
           sourceAxisScale[longitudinalSourceAxis] *= -1;
         }
@@ -1302,7 +1312,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         const transformed = transformPartModelMesh(source, model, {
           gemScale,
           partScale: sideWheel.mountScale || 1,
-          rearFacing: hvssRoadwheelMount ? false : sideWheel.mountRearFacing,
+          rearFacing: effectiveRearFacing,
           rearFacingAxis,
           mirrorLateral,
           material: wheelMaterialName,
@@ -1673,5 +1683,7 @@ module.exports = {
   resolveLateralPlacement,
   runningGearWheelPositionGem,
   mirrorSprocketRunningGearMeshSide,
+  effectiveWheelMountRearFacing,
+  wheelMountRearFacingAxis,
   buildSprocketRunningGearAssets
 };

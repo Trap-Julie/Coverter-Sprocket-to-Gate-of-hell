@@ -101,6 +101,7 @@ function applyRearFacing(point, rearFacing, axis = 'axle') {
   // Suspension arms reverse around the axle. Endpoint support plates remain
   // upright and reverse around Unity Y so their upper/lower profile is not
   // moved to the opposite side of the wheel.
+  if (axis === 'lateral') return [-point[0], point[1], point[2]];
   return axis === 'vertical'
     ? [-point[0], point[1], -point[2]]
     : [point[0], -point[1], -point[2]];

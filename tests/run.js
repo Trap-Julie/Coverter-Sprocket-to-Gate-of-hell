@@ -116,6 +116,8 @@ const {
   roadwheelSuspensionVisualOffsetGem,
   runningGearWheelPositionGem,
   mirrorSprocketRunningGearMeshSide,
+  effectiveWheelMountRearFacing,
+  wheelMountRearFacingAxis,
   alignAxleRodInward,
   centerMountBetweenPairedRoadwheels,
   mountHasVisibleSuspension
@@ -2614,7 +2616,7 @@ test('uses compact grouped wheel-array spacing for torsion-bar roadwheels', () =
       lengthM: 2.577
     }
   }, 2.577);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-0.6445, -0.1245, 0.3955, 0.9155]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.331, -0.4435, 0.444]);
 });
 
 test('uses Sprocket Grouped spacing for non-torsion suspension wheel arrays', () => {
@@ -3547,7 +3549,59 @@ test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
   assert.strictEqual(wheels.length, 8);
   assert.deepStrictEqual(
     [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))],
-    [-0.6445, -0.1245, 0.3955, 0.9155]
+    [-1.331, -0.701, -0.186, 0.444]
+  );
+});
+
+test('preserves SPR-BT torsion-bar Grouped roadwheel stations', () => {
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 6, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.7235, 0, 0] } },
+          { transform: { positionM: [0.7235, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'torsion_bar',
+          transform: { positionM: [0, 0.205000013, -1.95300007] },
+          diameterM: 0.815,
+          widthM: 0.07,
+          spacingOnAxleM: 0.08,
+          wheelOffsetM: 0.02,
+          perAxle: 2,
+          mountScale: 0.65,
+          array: {
+            spacingMode: 2,
+            count: 4,
+            syncLengthEnabled: false,
+            perGroup: 2,
+            interleaveOverlapFraction: 0.5,
+            groupingOffset: 0,
+            spacingM: 0.135,
+            groupSpacingM: 0.29,
+            lengthM: 6,
+            xOriginM: -3,
+            xOffsetM: 1.047,
+            yOffsetM: 0.205,
+            zOffsetM: 0,
+            angleDeg: 0
+          }
+        }]
+      }
+    }
+  });
+  const left = wheels.filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
+  const stationXs = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))];
+  assert.deepStrictEqual(stationXs, [-1.953, -1.003, 0.102, 1.052]);
+  const groups = groupRoadwheelsForSuspension(wheels);
+  assert.deepStrictEqual(
+    groups.left.map((group) => [...new Set(group.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))]),
+    [[-1.953, -1.003], [0.102, 1.052]]
   );
 });
 
@@ -3836,6 +3890,37 @@ test('rotates rear-facing wheel mounts around their axle', () => {
     material: 'fixture.mtl'
   });
   assert.deepStrictEqual(uprightEndpoint.vertices[0].position, [-3, 1, 2]);
+});
+
+test('mirrors torsion-bar rear-facing mounts laterally without moving length or height', () => {
+  const source = {
+    vertices: [
+      { position: [1, 2, 3], normal: [1, 0, 0], uv: [0, 0] },
+      { position: [0, 2, 3], normal: [1, 0, 0], uv: [1, 0] },
+      { position: [0, 2, 2], normal: [1, 0, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const base = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 1,
+    rearFacing: false,
+    rearFacingAxis: 'lateral',
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  const mirrored = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 1,
+    rearFacing: true,
+    rearFacingAxis: 'lateral',
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(base.vertices[0].position, [3, -1, 2]);
+  assert.deepStrictEqual(mirrored.vertices[0].position, [3, 1, 2]);
+  assert.strictEqual(mirrored.vertices[0].position[0], base.vertices[0].position[0]);
+  assert.strictEqual(mirrored.vertices[0].position[2], base.vertices[0].position[2]);
+  assert.strictEqual(mirrored.vertices[0].position[1], -base.vertices[0].position[1]);
+  assert.deepStrictEqual(mirrored.vertices[0].normal, [0, 1, 0]);
 });
 
 test('keeps rear-facing visible suspension mounts upright when reversed', () => {
@@ -4902,6 +4987,209 @@ test('limits torsion-bar visuals to one wheel side without changing longitudinal
   assert.ok(Math.abs(finalSize[0] - 0.6695) < 1e-12);
   assert.ok(Math.abs(finalSize[1] - 0.06) < 1e-12);
   assert.ok(Math.abs(finalSize[2] - 0.06) < 1e-12);
+});
+
+test('uses lateral rear-facing axis for torsion-bar mounts without changing LSS axes', () => {
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'torsionBar', info: {} }]
+  }, { suspensionKind: 'torsion_bar' }), 'lateral');
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'axleRod', info: {} }]
+  }, { suspensionKind: 'torsion_bar' }), 'lateral');
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'suspensionArm', info: {} }]
+  }, { suspensionKind: 'torsion_bar' }), 'lateral');
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'wheelMount', info: {} }]
+  }, { suspensionKind: 'torsion_bar' }), 'lateral');
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'suspensionArm', info: {} }]
+  }, { suspensionKind: 'lss' }), 'axle');
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'wheelMount', info: {} }]
+  }, { suspensionKind: 'lss' }), 'vertical');
+});
+
+test('applies explicit rear-facing policy by running-gear family', () => {
+  assert.strictEqual(effectiveWheelMountRearFacing({
+    kind: 'roller',
+    mountRearFacing: true
+  }), false);
+  assert.strictEqual(effectiveWheelMountRearFacing({
+    kind: 'roadwheel',
+    suspensionKind: 'lss',
+    mountRearFacing: true
+  }), false);
+  assert.strictEqual(effectiveWheelMountRearFacing({
+    kind: 'roadwheel',
+    suspensionKind: 'vvss',
+    mountRearFacing: false
+  }), true);
+  assert.strictEqual(effectiveWheelMountRearFacing({
+    kind: 'roadwheel',
+    suspensionKind: 'hvss',
+    mountRearFacing: true
+  }), false);
+  assert.strictEqual(effectiveWheelMountRearFacing({
+    kind: 'roadwheel',
+    suspensionKind: 'torsion_bar',
+    mountRearFacing: true
+  }), true);
+  assert.strictEqual(effectiveWheelMountRearFacing({
+    kind: 'roadwheel',
+    suspensionKind: 'torsion_bar',
+    mountRearFacing: false
+  }), false);
+});
+
+test('ignores return-roller rearFacing for both mesh transform and wheel stations', () => {
+  const source = {
+    vertices: [
+      { position: [1, 2, 3], normal: [0, 1, 0], uv: [0, 0] },
+      { position: [0, 2, 3], normal: [0, 1, 0], uv: [1, 0] },
+      { position: [0, 2, 2], normal: [0, 1, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2]
+  };
+  const base = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 1,
+    rearFacing: false,
+    rearFacingAxis: 'vertical',
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  const roller = { kind: 'roller', mountRearFacing: true };
+  const ignored = transformPartModelMesh(source, { transformChain: [] }, {
+    gemScale: 1,
+    rearFacing: effectiveWheelMountRearFacing(roller),
+    rearFacingAxis: 'vertical',
+    sourceAxisConvention: 'unity',
+    material: 'fixture.mtl'
+  });
+  assert.deepStrictEqual(ignored.vertices[0].position, base.vertices[0].position);
+
+  const rollerIr = (mountRearFacing) => ({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: true }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.5, 0, 0] } },
+          { transform: { positionM: [0.5, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        roadwheels: [],
+        rollers: [{
+          kind: 'roller',
+          suspensionKind: 'generic',
+          mountRearFacing,
+          transform: { positionM: [0, 0.45, -1] },
+          diameterM: 0.2,
+          widthM: 0.08,
+          spacingOnAxleM: 0.04,
+          wheelOffsetM: 0.02,
+          perAxle: 1,
+          array: {
+            spacingMode: 0,
+            count: 3,
+            perGroup: 1,
+            spacingM: 0.6,
+            groupSpacingM: 0,
+            lengthM: 3,
+            xOriginM: -1.5,
+            xOffsetM: 0.5,
+            yOffsetM: 0.45,
+            zOffsetM: 0,
+            angleDeg: -5
+          }
+        }]
+      }
+    }
+  });
+  const signature = (wheels) => wheels
+    .filter((wheel) => wheel.kind === 'roller')
+    .map((wheel) => ({
+      side: wheel.side,
+      index: wheel.index,
+      sourcePosition: wheel.sourcePosition.map((value) => Number(value.toFixed(9))),
+      mountAnchorPosition: wheel.mountAnchorPosition.map((value) => Number(value.toFixed(9)))
+    }));
+  assert.deepStrictEqual(
+    signature(automaticWheelInstances(rollerIr(true))),
+    signature(automaticWheelInstances(rollerIr(false)))
+  );
+});
+
+test('keeps torsion-bar wheel stations fixed when mount rearFacing changes', () => {
+  const torsionIr = (mountRearFacing) => ({
+    mobility: {
+      tracks: [{ contactLengthM: 3, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.6, 0, 0] } },
+          { transform: { positionM: [0.6, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [{
+          kind: 'roadwheel',
+          suspensionKind: 'torsion_bar',
+          mountRearFacing,
+          transform: { positionM: [0, 0.1, -1] },
+          diameterM: 0.4,
+          widthM: 0.1,
+          spacingOnAxleM: 0.04,
+          wheelOffsetM: 0.02,
+          perAxle: 1,
+          array: {
+            spacingMode: 0,
+            count: 3,
+            syncLengthEnabled: false,
+            perGroup: 1,
+            spacingM: 0.45,
+            groupSpacingM: 0,
+            lengthM: 3,
+            xOriginM: -1.5,
+            xOffsetM: 0.35,
+            yOffsetM: 0.1,
+            zOffsetM: 0,
+            angleDeg: 4
+          }
+        }]
+      }
+    }
+  });
+  const placementSignature = (wheels) => wheels
+    .filter((wheel) => wheel.kind === 'roadwheel')
+    .sort((left, right) =>
+      left.side.localeCompare(right.side) ||
+      Number(left.index || 0) - Number(right.index || 0)
+    )
+    .map((wheel) => ({
+      side: wheel.side,
+      index: wheel.index,
+      groupIndex: wheel.groupIndex,
+      axleIndex: wheel.axleIndex,
+      wheelIndex: wheel.wheelIndex,
+      sourcePosition: wheel.sourcePosition.map((value) => Number(value.toFixed(9))),
+      mountAnchorPosition: wheel.mountAnchorPosition.map((value) => Number(value.toFixed(9)))
+    }));
+  const disabled = automaticWheelInstances(torsionIr(false));
+  const enabled = automaticWheelInstances(torsionIr(true));
+  assert.deepStrictEqual(placementSignature(enabled), placementSignature(disabled));
+  const enabledLeft = enabled.filter((wheel) => wheel.side === 'left' && wheel.kind === 'roadwheel');
+  const enabledRight = enabled.filter((wheel) => wheel.side === 'right' && wheel.kind === 'roadwheel');
+  assert.strictEqual(enabledLeft.length, enabledRight.length);
+  enabledLeft.forEach((leftWheel, index) => {
+    const rightWheel = enabledRight[index];
+    assert.ok(Math.abs(leftWheel.sourcePosition[0] + rightWheel.sourcePosition[0]) < 1e-12);
+    assert.ok(Math.abs(leftWheel.sourcePosition[1] - rightWheel.sourcePosition[1]) < 1e-12);
+    assert.ok(Math.abs(leftWheel.sourcePosition[2] - rightWheel.sourcePosition[2]) < 1e-12);
+    assert.ok(Math.abs(leftWheel.mountAnchorPosition[0] + rightWheel.mountAnchorPosition[0]) < 1e-12);
+    assert.ok(Math.abs(leftWheel.mountAnchorPosition[1] - rightWheel.mountAnchorPosition[1]) < 1e-12);
+    assert.ok(Math.abs(leftWheel.mountAnchorPosition[2] - rightWheel.mountAnchorPosition[2]) < 1e-12);
+  });
 });
 
 test('scales suspension-arm visuals from Sprocket arm length around the axle pivot', () => {
