@@ -60,7 +60,8 @@ const I18N = {
     mgPositions: '3D MG positions',
     mgHelp: 'Each MG uses the Sprocket decoration position, orientation and calculated movement limits.',
     visibleCrew: 'Visible crew',
-    crewHelp: 'Visible crew can be seen and exposed outside the vehicle. Internal crew remains protected inside.',
+    crewHelp: 'Visible crew can be seen and exposed outside the vehicle. Required crew operates the vehicle; unchecked crew becomes passenger transport capacity.',
+    requiredCrew: 'Required crew',
     engineSound: 'Engine sound',
     engineHelp: 'Auto keeps the current behavior. You can force a vanilla GoH engine profile.',
     engineProfile: 'Engine profile',
@@ -118,6 +119,7 @@ const I18N = {
     shellInvalid: 'Invalid values or no shell of this type in inventory.',
     crewNone: 'No occupied crew position found in the blueprint.',
     visibleOutside: 'Visible outside',
+    crewSeatSummary: '{visible} visible, {optional} passenger(s)',
     unknownPlace: 'unknown place',
     driver: 'Driver',
     gunner: 'Gunner',
@@ -175,6 +177,7 @@ const I18N = {
     light_tank: 'Light tank',
     medium_tank: 'Medium tank',
     heavy_tank: 'Heavy tank',
+    btr: 'BTR / armored car',
     tank_destroyer: 'Tank destroyer',
     spg: 'SPG / assault gun'
   },
@@ -237,7 +240,8 @@ const I18N = {
     mgPositions: 'Positions MG 3D',
     mgHelp: 'Chaque MG utilise la position, l’orientation et les limites calculées de la décoration Sprocket.',
     visibleCrew: 'Équipage visible',
-    crewHelp: 'L’équipage visible est exposé dehors. L’équipage interne reste protégé dans le véhicule.',
+    requiredCrew: 'Equipage obligatoire',
+    crewHelp: 'L equipage visible est expose dehors. L equipage obligatoire sert le vehicule ; decoche, le poste devient une place de transport.',
     engineSound: 'Son moteur',
     engineHelp: 'Auto conserve le comportement actuel. Tu peux forcer un profil moteur vanilla GoH.',
     engineProfile: 'Profil moteur',
@@ -295,6 +299,7 @@ const I18N = {
     shellInvalid: 'Valeurs invalides ou aucun obus de ce type dans l’inventaire.',
     crewNone: 'Aucun poste équipage occupé trouvé dans le blueprint.',
     visibleOutside: 'Visible dehors',
+    crewSeatSummary: '{visible} visible(s), {optional} passager(s)',
     unknownPlace: 'place inconnue',
     driver: 'Conducteur',
     gunner: 'Tireur',
@@ -352,6 +357,7 @@ const I18N = {
     light_tank: 'Char léger',
     medium_tank: 'Char moyen',
     heavy_tank: 'Char lourd',
+    btr: 'BTR / blindé léger',
     tank_destroyer: 'Chasseur de chars',
     spg: 'SPG / canon d’assaut'
   }
@@ -432,6 +438,7 @@ function typeDirectory(value) {
   const normalized = String(value || '').trim();
   if (normalized === 'light_tank') return 'tank_light';
   if (normalized === 'heavy_tank') return 'tank_heavy';
+  if (normalized === 'btr') return 'btr';
   if (normalized === 'tank_destroyer') return 'tank_destroyer';
   if (normalized === 'spg') return 'spg';
   return 'tank_medium';
@@ -745,11 +752,19 @@ function renderCrewVisibility(crew) {
     visible.addEventListener('change', refreshInventorySummary);
     const toggle = createElement('label', 'crew-toggle');
     toggle.append(visible, document.createTextNode(` ${t('visibleOutside')}`));
+    const required = document.createElement('input');
+    required.type = 'checkbox';
+    required.className = 'crew-required';
+    required.checked = member.defaultRequired !== false;
+    required.addEventListener('change', refreshInventorySummary);
+    const requiredToggle = createElement('label', 'crew-toggle');
+    requiredToggle.append(required, document.createTextNode(` ${t('requiredCrew')}`));
     const position = member.positionM || [0, 0, 0];
     card.append(
       createElement('h4', '', `${roleLabel(member.sourceRole)} #${member.objectVuid}`),
       createElement('p', 'meta', `${member.gohPlace || t('unknownPlace')} · X ${Number(position[0]).toFixed(2)} · Y ${Number(position[1]).toFixed(2)} · Z ${Number(position[2]).toFixed(2)} m`),
-      toggle
+      toggle,
+      requiredToggle
     );
     elements.crewEditor.append(card);
   }
@@ -1039,7 +1054,9 @@ function refreshInventorySummary() {
   }
   const visibleCrew = [...elements.crewEditor.querySelectorAll('.crew-visible')]
     .filter((input) => input.checked).length;
-  elements.crewTotal.textContent = t('visibleCount', { count: visibleCrew });
+  const optionalCrew = [...elements.crewEditor.querySelectorAll('.crew-required')]
+    .filter((input) => !input.checked).length;
+  elements.crewTotal.textContent = t('crewSeatSummary', { visible: visibleCrew, optional: optionalCrew });
   elements.ammoTotal.textContent = t('shellsLoaded', { count: cannonRounds });
   elements.mgTotal.textContent = t('mgRounds', { count: mgRounds });
   state.loadoutValid = valid;
@@ -1091,7 +1108,8 @@ function serializeLoadout() {
     crewVisibility: [...elements.crewEditor.querySelectorAll('.crew-card')].map((card) => ({
       objectVuid: Number(card.dataset.objectVuid),
       place: card.dataset.place || undefined,
-      visible: card.querySelector('.crew-visible').checked === true
+      visible: card.querySelector('.crew-visible').checked === true,
+      required: card.querySelector('.crew-required').checked === true
     }))
   };
 }

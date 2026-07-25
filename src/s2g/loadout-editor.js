@@ -196,6 +196,7 @@ function crewVisibilityRows(ir) {
         gohPlace: assignment.gohPlace || null,
         inTurret: Boolean(seat.inTurret),
         positionM: position.map((value) => Number(value) || 0),
+        defaultRequired: true,
         defaultVisible: false
       };
     })

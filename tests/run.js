@@ -20,7 +20,7 @@ const {
 } = require('../src/s2g/goh/sdl-parser');
 const { parseGunDefinition } = require('../src/s2g/goh/reference-index');
 const { matchGun } = require('../src/s2g/balance/gun-matcher');
-const { vehicleBlueprintFiles, auditLibrary, markdownAudit } = require('../src/s2g/audit/library-audit');
+const { vehicleBlueprintFiles, auditVehicle, auditLibrary, markdownAudit } = require('../src/s2g/audit/library-audit');
 const { parseSteamLibraryFolders, discoverGamePaths } = require('../src/s2g/path-discovery');
 const { createOperationReporter } = require('../src/s2g/operation');
 const { clearManagedCache } = require('../src/s2g/cache-management');
@@ -222,6 +222,7 @@ const {
   engineSoundDefinition,
   secondaryWeaponProps,
   vehicleProps,
+  playableDefinition,
   playableExtension,
   externalSpareArmorExtension,
   externalSpareArmorProfile,
@@ -381,9 +382,15 @@ test('maps requested GoH vehicle types and custom -vehicle folders safely', () =
   assert.strictEqual(normalizeVehicleType('medium tank'), 'medium_tank');
   assert.strictEqual(normalizeVehicleType('tank_medium'), 'medium_tank');
   assert.strictEqual(normalizeVehicleType('SPG'), 'assault_gun');
+  assert.strictEqual(normalizeVehicleType('BTR'), 'btr');
+  assert.strictEqual(normalizeVehicleType('armored car'), 'btr');
   assert.strictEqual(classificationProfile('spg').directory, 'tank_destroyer');
   assert.strictEqual(classificationProfile('spg').target, 'tank_medium');
   assert.strictEqual(classificationProfile('tank_destroyer').target, 'tank_medium');
+  assert.strictEqual(classificationProfile('btr').directory, 'btr');
+  assert.strictEqual(classificationProfile('btr').target, 'armoredcar');
+  assert.strictEqual(classificationProfile('btr').targetSelector, 'tank_light');
+  assert.strictEqual(defaultVehicleFolderForFaction('USA', 'btr'), 's2g/usa/btr');
   assert.deepStrictEqual(vehicleFolderSegments('France/Prototype Tanks', classificationProfile('medium_tank')), [
     'france',
     'prototype_tanks'
@@ -394,6 +401,40 @@ test('maps requested GoH vehicle types and custom -vehicle folders safely', () =
   assert.strictEqual(paths.vehicleType, 'tank_destroyer');
   assert.strictEqual(paths.vehicleFolder, 'usa/custom_td');
   assert.ok(paths.entityDirectory.replace(/\\/g, '/').includes('/resource/entity/-vehicle/usa/custom_td/'));
+  const btrDefinition = playableDefinition(analyzeBlueprint(fixture), {
+    entityId: 's2g_fixture_btr',
+    profile: classificationProfile('btr'),
+    visual: {
+      entityId: 'fixture_visual',
+      riggedVisual: {
+        primaryRig: {
+          profile: 'TURRET_MAIN',
+          weaponObjectVuid: 15,
+          ringObjectVuid: 10,
+          elevationDeg: { min: -8, max: 20 },
+          traverseDeg: { min: -180, max: 180 }
+        }
+      },
+      sprocketWeapons: {
+        muzzles: [{ objectVuid: 15, foresightBone: 'foresight1' }]
+      }
+    },
+    proxy: { matchedGunId: '75mm_m3' },
+    guns: [{
+      matchedGunId: '75mm_m3',
+      gunMatchScore: 1,
+      matchedGun: {
+        filling: 'bulletusa_75x350',
+        ammunitionTypes: ['ap'],
+        shellIds: ['bulletusa_75x350.ap']
+      }
+    }],
+    modelFileName: 'fixture_visual.mdl',
+    loadoutOverrides: {}
+  });
+  assert.ok(btrDefinition.text.includes('(include "/properties/armoredcar.ext")'));
+  assert.ok(btrDefinition.text.includes('{targetclass "armoredcar"}'));
+  assert.ok(btrDefinition.text.includes('{targetSelector "tank_light"}'));
 });
 
 function writeStoredZip(filePath, name, content) {
@@ -975,6 +1016,34 @@ test('audits a Sprocket vehicle library for automatic-conversion blockers', () =
   assert.strictEqual(report.vehicles[0].roundCapacity, 36);
   assert.strictEqual(report.vehicles[0].gunMatch.gunId, '75mm_m3');
   assert.ok(markdownAudit(report).includes('Fixture Medium'));
+});
+
+test('does not block automatic audit solely because a vehicle has no cannon', () => {
+  const library = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-cannonless-'));
+  const vehicles = path.join(library, 'Faction', 'Blueprints', 'Vehicles');
+  fs.mkdirSync(vehicles, { recursive: true });
+  const document = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  document.header.name = 'Fixture Carrier';
+  const removedBlueprintTypes = new Set(['cannon', 'shellSlot', 'ammoRack']);
+  document.blueprints = document.blueprints.filter((entry) => !removedBlueprintTypes.has(entry.type));
+  document.objects = document.objects.filter((entry) =>
+    !entry.cannon && !entry.cannonBlueprintVuid && !entry.ammoRack && !entry.ammoRackBlueprintVuid
+  );
+  const filePath = path.join(vehicles, 'carrier.blueprint');
+  fs.writeFileSync(filePath, JSON.stringify(document), 'utf8');
+  const referenceIndex = { guns: [{
+    id: '75mm_m3', caliberMm: 75, barrelLengthInCalibers: 40,
+    role: 'tank_gun', filling: 'bulletusa_75x350',
+    ammunitionTypes: ['ap', 'he'], shellIds: ['bulletusa_75x350.ap']
+  }] };
+  const audit = auditVehicle(filePath, referenceIndex);
+  const noCannon = audit.issues.find((entry) => entry.code === 'NO_CANNON');
+  assert.strictEqual(audit.cannonCount, 0);
+  assert.strictEqual(noCannon && noCannon.severity, 'partial');
+  assert.strictEqual(audit.issues.some((entry) => entry.code === 'NO_MAIN_AMMUNITION'), false);
+  const ir = analyzeBlueprint(filePath);
+  assert.deepStrictEqual(resolvePlayableGuns(ir, {}, null), []);
+  assert.deepStrictEqual(resolvePlayableGuns(ir, {}, referenceIndex), []);
 });
 
 test('maps multiple cannons sharing one turret mount to separate GoH places', () => {
@@ -1580,6 +1649,20 @@ test('binds native GoH crew entities to generated Sprocket seat bones', () => {
   assert.deepStrictEqual(userConfigured.visiblePlaces, ['gunner']);
   assert.ok(userConfigured.text.includes('("s2g_crew_human_hidden" place(charger) visor(main))'));
   assert.ok(!userConfigured.text.includes('("crew_human_visible_anm" place(charger)'));
+  const passengerConfigured = nativeCrewPlacementProfile(crew, visual, {
+    crewVisibility: [
+      { objectVuid: 1, visible: false, required: true },
+      { objectVuid: 2, visible: true, required: true },
+      { objectVuid: 3, visible: false, required: false }
+    ]
+  });
+  assert.deepStrictEqual(passengerConfigured.requiredPlaces, ['driver', 'gunner']);
+  assert.deepStrictEqual(passengerConfigured.passengerPlaces, ['charger']);
+  assert.strictEqual(passengerConfigured.placements.find((entry) => entry.place === 'charger').required, false);
+  assert.ok(passengerConfigured.text.includes('(define "s2g_passenger_human_hidden"'));
+  assert.ok(passengerConfigured.text.includes('{group "passenger"}'));
+  assert.ok(passengerConfigured.text.includes('("s2g_passenger_human_hidden" place(charger) bone(charger)'));
+  assert.ok(!passengerConfigured.text.includes('("s2g_crew_human_hidden" place(charger)'));
 });
 
 test('uses exact armor volumes when visible crew needs shootable openings', () => {

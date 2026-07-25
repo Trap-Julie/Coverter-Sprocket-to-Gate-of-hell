@@ -99,6 +99,15 @@ const VEHICLE_TYPE_ALIASES = Object.freeze({
   tank_destroyer_tank: 'tank_destroyer',
   td: 'tank_destroyer',
   'tank destroyer': 'tank_destroyer',
+  btr: 'btr',
+  apc: 'btr',
+  carrier: 'btr',
+  armored_car: 'btr',
+  armoredcar: 'btr',
+  'armored car': 'btr',
+  armoured_car: 'btr',
+  armouredcar: 'btr',
+  'armoured car': 'btr',
   assault_gun: 'assault_gun',
   assaultgun: 'assault_gun',
   'assault gun': 'assault_gun',
@@ -237,12 +246,14 @@ function normalizeVehicleType(type) {
 function classificationProfile(type) {
   const tankInclude = '/properties/tank.ext';
   const assaultGunInclude = '/properties/tank_assaultgun.ext';
+  const armoredCarInclude = '/properties/armoredcar.ext';
   const profiles = {
     light_tank: { directory: 'tank_light', target: 'tank_light', collider: 'tank.light', tier: 'tank_light_tier2', props: 'light', propertyInclude: tankInclude },
     heavy_tank: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier2', props: 'heavy', propertyInclude: tankInclude },
     super_heavy: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier3', props: 'heavy', propertyInclude: tankInclude },
     tank_destroyer: { directory: 'tank_destroyer', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: assaultGunInclude, extraProps: ['td', '-turret', 'mantlet'] },
     assault_gun: { directory: 'tank_destroyer', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: assaultGunInclude, extraProps: ['td', '-turret', 'mantlet'] },
+    btr: { directory: 'btr', target: 'armoredcar', targetSelector: 'tank_light', collider: 'armored', tier: 'tank_light_tier2', props: 'armored_car', propertyInclude: armoredCarInclude, extraProps: ['detect_tank_light'] },
     medium_tank: { directory: 'tank_medium', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: tankInclude }
   };
   return profiles[normalizeVehicleType(type)] || profiles.medium_tank;
@@ -787,6 +798,7 @@ function resolvePlayableGun(ir, proxy = {}, referenceIndex = null, override = nu
 }
 
 function resolvePlayableGuns(ir, proxy = {}, referenceIndex = null, overrides = {}) {
+  if (!(ir.weapons || []).length) return [];
   if (!referenceIndex) return [resolvePlayableGun(ir, proxy, null)];
   const report = matchVehicleGuns(ir, referenceIndex, 5);
   return report.weapons.map((weaponReport, index) => {
@@ -1139,23 +1151,36 @@ function crewVisibilityOverrideMap(overrides = {}) {
   const byObjectVuid = new Map();
   const byPlace = new Map();
   for (const entry of entries) {
-    const visible = entry && entry.visible === true;
+    const resolved = {
+      visible: entry && entry.visible === true,
+      required: !(entry && (entry.required === false || entry.mandatory === false || entry.passenger === true))
+    };
     if (Number.isFinite(Number(entry && entry.objectVuid))) {
-      byObjectVuid.set(Number(entry.objectVuid), visible);
+      byObjectVuid.set(Number(entry.objectVuid), resolved);
     }
-    if (entry && entry.place) byPlace.set(String(entry.place), visible);
+    if (entry && entry.place) byPlace.set(String(entry.place), resolved);
   }
   return { byObjectVuid, byPlace, hasExplicit: byObjectVuid.size > 0 || byPlace.size > 0 };
 }
 
 function placementVisibleByOverride(placement, visibility) {
   if (visibility.byObjectVuid.has(Number(placement.objectVuid))) {
-    return visibility.byObjectVuid.get(Number(placement.objectVuid)) === true;
+    return visibility.byObjectVuid.get(Number(placement.objectVuid)).visible === true;
   }
   if (visibility.byPlace.has(String(placement.place))) {
-    return visibility.byPlace.get(String(placement.place)) === true;
+    return visibility.byPlace.get(String(placement.place)).visible === true;
   }
   return placement.place !== 'driver';
+}
+
+function placementRequiredByOverride(placement, visibility) {
+  if (visibility.byObjectVuid.has(Number(placement.objectVuid))) {
+    return visibility.byObjectVuid.get(Number(placement.objectVuid)).required !== false;
+  }
+  if (visibility.byPlace.has(String(placement.place))) {
+    return visibility.byPlace.get(String(placement.place)).required !== false;
+  }
+  return true;
 }
 
 function nativeCrewPlacementProfile(crew, visual, overrides = {}) {
@@ -1190,8 +1215,37 @@ function nativeCrewPlacementProfile(crew, visual, overrides = {}) {
     };
   }
   const visibility = crewVisibilityOverrideMap(overrides);
-  const visiblePlacements = placements.filter((placement) => placementVisibleByOverride(placement, visibility));
-  const hiddenPlacements = placements.filter((placement) => !placementVisibleByOverride(placement, visibility));
+  const placementsWithMode = placements.map((placement) => ({
+    ...placement,
+    visible: placementVisibleByOverride(placement, visibility),
+    required: placementRequiredByOverride(placement, visibility)
+  }));
+  const requiredPlacements = placementsWithMode.filter((placement) => placement.required);
+  const passengerPlacements = placementsWithMode.filter((placement) => !placement.required);
+  const visibleCrewPlacements = requiredPlacements.filter((placement) => placement.visible);
+  const hiddenCrewPlacements = requiredPlacements.filter((placement) => !placement.visible);
+  const visiblePassengerPlacements = passengerPlacements.filter((placement) => placement.visible);
+  const hiddenPassengerPlacements = passengerPlacements.filter((placement) => !placement.visible);
+  const passengerMacro = (name, visible) => [
+    `(define "${name}"`,
+    '  {placer',
+    '    {place "%place"',
+    '      {group "passenger"}',
+    '      {visor "%visor"}',
+    visible ? '      {linkbone "%bone"}' : null,
+    visible ? '      {turnoff {sensor}}' : null,
+    '    }',
+    '  }',
+    '  {boarder',
+    '    {door "%door"}',
+    '    {link "%door" "%place" {anm "%animation"} {forward putoff} {reverse puton}}',
+    '  }',
+    ')',
+    ''
+  ].filter((line) => line !== null).join('\n');
+  const passengerCall = (macro, placement) =>
+    `("${macro}" place(${placement.place}) bone(${placement.bone}) door(${placement.door}) ` +
+    `visor(${placement.visor}) animation(${placement.animation.left}))`;
   const text = [
     '; Generated by S2G. Uses native GoH crew entities, not exported mannequin meshes.',
     '; The soldier model/faction/skin is the one actually ordered into the vehicle in-game.',
@@ -1211,7 +1265,7 @@ function nativeCrewPlacementProfile(crew, visual, overrides = {}) {
     '  }',
     '}',
     '',
-    hiddenPlacements.length ? [
+    hiddenCrewPlacements.length ? [
       '(define "s2g_crew_human_hidden"',
       '  {placer',
       '    {place "%place" {group "crew"} {visor "%visor"}}',
@@ -1228,12 +1282,22 @@ function nativeCrewPlacementProfile(crew, visual, overrides = {}) {
       '  }',
       ')',
       '',
-      ...hiddenPlacements.map((placement) =>
+      ...hiddenCrewPlacements.map((placement) =>
         `("s2g_crew_human_hidden" place(${placement.place}) visor(${placement.visor}))`
       ),
       ''
     ].join('\n') : null,
-    ...visiblePlacements.map((placement) =>
+    hiddenPassengerPlacements.length ? [
+      passengerMacro('s2g_passenger_human_hidden', false),
+      ...hiddenPassengerPlacements.map((placement) => passengerCall('s2g_passenger_human_hidden', placement)),
+      ''
+    ].join('\n') : null,
+    visiblePassengerPlacements.length ? [
+      passengerMacro('s2g_passenger_human_visible', true),
+      ...visiblePassengerPlacements.map((placement) => passengerCall('s2g_passenger_human_visible', placement)),
+      ''
+    ].join('\n') : null,
+    ...visibleCrewPlacements.map((placement) =>
       `("crew_human_visible_anm" place(${placement.place}) door(${placement.door}) ` +
       `visor(${placement.visor}) anm_left(${placement.animation.left}) anm_right(${placement.animation.right}))`
     ),
@@ -1246,9 +1310,12 @@ function nativeCrewPlacementProfile(crew, visual, overrides = {}) {
     fileName: null,
     fallbackTemplate: crew.template,
     visibilityMode: visibility.hasExplicit ? 'user_configured_per_seat' : 'legacy_non_driver_visible',
-    hiddenPlaces: hiddenPlacements.map((placement) => placement.place),
-    visiblePlaces: visiblePlacements.map((placement) => placement.place),
-    placements,
+    requiredMode: visibility.hasExplicit ? 'user_configured_per_seat' : 'all_required',
+    hiddenPlaces: hiddenCrewPlacements.map((placement) => placement.place),
+    visiblePlaces: [...visibleCrewPlacements, ...visiblePassengerPlacements].map((placement) => placement.place),
+    passengerPlaces: passengerPlacements.map((placement) => placement.place),
+    requiredPlaces: requiredPlacements.map((placement) => placement.place),
+    placements: placementsWithMode,
     text
   };
 }
@@ -2510,6 +2577,7 @@ function playableDefinition(ir, context) {
     context.loadoutOverrides && context.loadoutOverrides.engineSound
   );
   const trackVisual = trackVisualHideProfile(context.visual);
+  const targetSelector = context.profile.targetSelector || context.profile.target;
   return {
     modelVfs,
     crewCount,
@@ -2541,7 +2609,7 @@ ${crewPlacement.enabled && crewPlacement.fileName ? `  {extension "${crewPlaceme
   (include "${context.entityId}.ext")
   {PatherId "m4a3"}
   {targetclass "${context.profile.target}"}
-  {targetSelector "${context.profile.target}"}
+  {targetSelector "${targetSelector}"}
   {collider "${context.profile.collider}"}
 
 ${crewPlacement.enabled ? crewPlacement.text : `  ("${crew.template}")`}
@@ -2583,6 +2651,8 @@ ${secondaryWeaponControllerDefinition(secondaryWeapons)}
 
 function localizationClassLabel(vehicleType) {
   switch (normalizeVehicleType(vehicleType)) {
+    case 'btr':
+      return 'BTR / Armored Car';
     case 'light_tank':
       return 'Light Tank';
     case 'heavy_tank':
@@ -3029,7 +3099,9 @@ function validatePlayableVehicle(modRoot) {
         errors.push(`Playable definition does not load native crew extension ${crewPlacement.fileName}.`);
       } else if (!crewPlacement.fileName &&
         !definition.includes('("crew_human_visible_anm"') &&
-        !definition.includes('("s2g_crew_human_hidden"')) {
+        !definition.includes('("s2g_crew_human_hidden"') &&
+        !definition.includes('("s2g_passenger_human_hidden"') &&
+        !definition.includes('("s2g_passenger_human_visible"')) {
         errors.push('Playable definition lacks inline native crew placement.');
       }
       if (definition.includes(`("${manifest.crew.template}")`)) {

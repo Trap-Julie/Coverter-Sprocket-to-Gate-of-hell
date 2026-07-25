@@ -46,7 +46,8 @@ function auditVehicle(filePath, referenceIndex = null) {
       issues.push(issue('SOURCE_ERRORS', 'blocked', 'Le blueprint contient des erreurs de structure.'));
     }
     if (!ir.structures.length) issues.push(issue('NO_ARMOR_STRUCTURE', 'blocked', 'Aucune structure blindée exportable.'));
-    if (!ir.weapons.length) issues.push(issue('NO_CANNON', 'blocked', 'Aucun canon principal.'));
+    const hasMainCannon = ir.weapons.length > 0;
+    if (!hasMainCannon) issues.push(issue('NO_CANNON', 'partial', 'Aucun canon principal.'));
     const cannonLayout = multiCannonLayout(ir);
     const rigPlan = resolveWeaponRigPlan(ir, 1);
     if (cannonLayout === 'independent_mounts') {
@@ -64,7 +65,7 @@ function auditVehicle(filePath, referenceIndex = null) {
     if (!gear || !Array.isArray(gear.trackSides) || gear.trackSides.length < 2) {
       issues.push(issue('INCOMPLETE_RUNNING_GEAR', 'blocked', 'Train de roulement gauche/droit incomplet.'));
     }
-    if (!(ir.ammunition && ir.ammunition.totalRoundCapacity > 0)) {
+    if (hasMainCannon && !(ir.ammunition && ir.ammunition.totalRoundCapacity > 0)) {
       issues.push(issue('NO_MAIN_AMMUNITION', 'blocked', 'Aucun rack de munitions principal calculable.'));
     }
     if (!(ir.mobility && ir.mobility.fuelTanks && ir.mobility.fuelTanks.length)) {
