@@ -88,6 +88,7 @@ const {
   smokePointsFromExhaustOutlets,
   damageEffectsFragment,
   cannonMuzzleBoneFragment,
+  staticHullFragment,
   weaponAnimationFragment,
   secondaryWeaponForesightFragment,
   smokeLauncherBoneFragment,
@@ -3871,11 +3872,13 @@ test('extracts placed Sprocket fuel tanks into the mobility IR', () => {
     transform: { pos: [0, 0, 0], rot: [0, 0, 0, 0], scale: [2, 0.5, 0.5] }
   });
   const tank = convertV2(document, fixture).mobility.fuelTanks[0];
+  const tankNode = convertV2(document, fixture).scene.nodes.find((node) => node.objectVuid === 9100);
   assert.strictEqual(tank.objectVuid, 9100);
   assert.strictEqual(tank.blueprintId, 910);
   assert.strictEqual(tank.partGuid, 'fixture-fuel-tank-guid');
   assert.deepStrictEqual(tank.transformScale, [2, 0.5, 0.5]);
   assert.deepStrictEqual(tank.blueprintScale, [2, 0.5, 0.5]);
+  assert.deepStrictEqual(tankNode.dynamicGeometry.fuelTank.dimensionsM, [2, 0.5, 0.5]);
 });
 
 test('derives Sprocket fuel capacity, consumption and range automatically', () => {
@@ -4082,6 +4085,8 @@ test('classifies placed Sprocket accessories by rig ancestry', () => {
   const byId = new Map(nodes.map((node) => [node.objectVuid, node]));
   assert.strictEqual(accessoryRigRole(nodes[1], byId), 'turret');
   assert.strictEqual(accessoryRigRole(nodes[3], byId), 'gun');
+  assert.deepStrictEqual(accessoryRigBinding(nodes[1], byId, null, null), { role: 'body', rig: null });
+  assert.deepStrictEqual(accessoryRigBinding(nodes[3], byId, null, null), { role: 'body', rig: null });
   assert.strictEqual(isExternalAccessoryNode({ componentKeys: ['model'] }), true);
   assert.strictEqual(isExternalAccessoryNode({ componentKeys: ['engine', 'model'] }), false);
   assert.strictEqual(accessoryExportCategory({ componentKeys: ['fuelTank', 'model'] }), 'internal');
@@ -4161,6 +4166,71 @@ test('derives exact dynamic turret-ring and cannon-breech dimensions', () => {
   }, 25);
   assert.deepStrictEqual(longCasemateBreech.sizeGem.map((value) => Number(value.toFixed(6))), [19.8, 13.8, 6]);
   assert.ok(longCasemateBreech.source.targetDimensionsM.vertical < 0.3);
+});
+
+test('normalizes scaled Sprocket fuel-tank barrels to blueprint dimensions', () => {
+  const targetDimensionsM = [0.6045, 0.3, 0.3];
+  const target = dynamicPartTargetSize({
+    transform: { scale: targetDimensionsM },
+    dynamicGeometry: { fuelTank: { dimensionsM: targetDimensionsM } }
+  }, {
+    components: [{
+      type: 'fuelTank',
+      info: {
+        modelFileID: 'model',
+        dimensions: targetDimensionsM,
+        axis: 0,
+        shape: 1
+      }
+    }]
+  }, 20);
+  assert.strictEqual(target.kind, 'fuel_tank');
+  assert.strictEqual(target.modelFileId, 'model');
+  assert.deepStrictEqual(target.sizeGem, [12.09, 6, 6]);
+
+  const sourceSize = [0.62726476, 0.32284637, 0.346902924];
+  const source = {
+    vertices: [
+      { position: [0, 0, 0], normal: [1, 0, 0], uv: [0, 0] },
+      { position: [sourceSize[0], 0, 0], normal: [1, 0, 0], uv: [1, 0] },
+      { position: [sourceSize[0], sourceSize[1], 0], normal: [1, 0, 0], uv: [1, 1] },
+      { position: [0, sourceSize[1], 0], normal: [1, 0, 0], uv: [0, 1] },
+      { position: [0, 0, sourceSize[2]], normal: [1, 0, 0], uv: [0, 0] },
+      { position: [sourceSize[0], 0, sourceSize[2]], normal: [1, 0, 0], uv: [1, 0] },
+      { position: [sourceSize[0], sourceSize[1], sourceSize[2]], normal: [1, 0, 0], uv: [1, 1] },
+      { position: [0, sourceSize[1], sourceSize[2]], normal: [1, 0, 0], uv: [0, 1] }
+    ],
+    indices: [0, 1, 2, 0, 2, 3]
+  };
+  const node = {
+    objectVuid: 77,
+    parentVuid: -1,
+    transform: {
+      positionM: [0, 0, 0],
+      rotationRaw: [0, 0, 0, 0],
+      scale: targetDimensionsM
+    }
+  };
+  const sourceAxisScale = target.targetDimensionsM.map((value, axis) =>
+    value / node.transform.scale[axis] / sourceSize[axis]
+  );
+  const mesh = transformPlacedPartModelMesh(source, { transformChain: [] }, node, new Map([[77, node]]), {
+    gemScale: 20,
+    role: 'body',
+    rig: {},
+    material: 'fuel.mtl',
+    sourceAxisScale,
+    doubleSided: false
+  });
+  const bounds = mesh.vertices.reduce((accumulator, vertex) => {
+    for (let axis = 0; axis < 3; axis += 1) {
+      accumulator.min[axis] = Math.min(accumulator.min[axis], vertex.position[axis]);
+      accumulator.max[axis] = Math.max(accumulator.max[axis], vertex.position[axis]);
+    }
+    return accumulator;
+  }, { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+  const size = bounds.max.map((value, axis) => Number((value - bounds.min[axis]).toFixed(6)));
+  assert.deepStrictEqual(size, [6, 12.09, 6]);
 });
 
 test('places Sprocket accessory meshes through the vehicle scene transform', () => {
@@ -5592,6 +5662,55 @@ test('lifts only the generated hull visual above the running gear', () => {
   assert.ok(model.includes('{parameters "id=body;"}'));
   assert.ok(model.includes('{Position 0 0 7}'));
   assert.ok(model.indexOf('{bone "track"') > model.indexOf('{bone "s2g_hull_visual"'));
+});
+
+test('keeps rigless cannonless accessories on the static hull visual', () => {
+  const fragment = staticHullFragment({
+    assets: {
+      body: { fileName: 's2g_accessories_body.ply' }
+    },
+    internalAssets: {
+      body: { fileName: 's2g_internal_body.ply' }
+    },
+    spareArmor: {
+      fragmentsByRole: {
+        body: ['{bone "shield1"\n  {VolumeView "shield1.ply"}\n}']
+      }
+    },
+    profile: {
+      instances: [{
+        role: 'body',
+        secondaryWeapon: {
+          index: 1,
+          foresightBone: 'foresight_s2g_mgun1',
+          yawBone: 's2g_mgun1_yaw',
+          pitchBone: 's2g_mgun1_pitch',
+          assetFileName: 's2g_mgun1.ply',
+          basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+          positionGem: [1, 2, 3],
+          muzzlePositionLocalGem: [0.5, 0, 0],
+          forwardGem: [1, 0, 0],
+          yawLimitsDeg: [-10, 10],
+          pitchLimitsDeg: [-8, 12]
+        }
+      }]
+    }
+  }, {
+    instances: [{ role: 'turret', fileName: 's2g_decal_001.ply' }]
+  }, 4, {
+    bodyFragment: '  {bone "driver"\n    {Position 0 0 1}\n  }'
+  });
+  assert.ok(fragment.includes('{bone "s2g_hull_visual"'));
+  assert.ok(fragment.includes('{Position 0 0 4}'));
+  assert.ok(fragment.includes('{VolumeView "body.ply"}'));
+  assert.ok(fragment.includes('{VolumeView "s2g_accessories_body.ply"}'));
+  assert.ok(fragment.includes('{VolumeView "s2g_internal_body.ply"}'));
+  assert.ok(fragment.includes('{VolumeView "shield1.ply"}'));
+  assert.ok(fragment.includes('{VolumeView "s2g_mgun1.ply"}'));
+  assert.ok(fragment.includes('{bone "foresight_s2g_mgun1"'));
+  assert.ok(fragment.includes('{VolumeView "s2g_decal_001.ply"}'));
+  assert.ok(fragment.includes('{bone "driver"'));
+  parseSdl(visualModel('', 4, fragment));
 });
 
 test('adds explicit cannon muzzle bones without borrowed fire animation sequence', () => {

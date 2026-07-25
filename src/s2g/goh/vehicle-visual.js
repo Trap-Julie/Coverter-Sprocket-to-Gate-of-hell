@@ -1045,11 +1045,33 @@ function volumeViewsForAsset(asset, indent = '') {
   return files.map((fileName) => `${indent}{VolumeView "${fileName}"}`).join('\n');
 }
 
+function volumeViewsForAssets(assets, indent = '') {
+  if (!assets) return null;
+  const lines = Object.keys(assets)
+    .sort()
+    .map((role) => volumeViewsForAsset(assets[role], indent))
+    .filter(Boolean);
+  return lines.length ? lines.join('\n') : null;
+}
+
 function spareArmorFragmentsForRole(sprocketAccessories, role, indent = '') {
   const fragments = sprocketAccessories &&
     sprocketAccessories.spareArmor &&
     sprocketAccessories.spareArmor.fragmentsByRole &&
     sprocketAccessories.spareArmor.fragmentsByRole[role] || [];
+  if (!fragments.length) return null;
+  return fragments.map((fragment) =>
+    fragment.split(/\r?\n/).map((line) => `${indent}${line}`).join('\n')
+  ).join('\n');
+}
+
+function spareArmorFragmentsForAllRoles(sprocketAccessories, indent = '') {
+  const byRole = sprocketAccessories &&
+    sprocketAccessories.spareArmor &&
+    sprocketAccessories.spareArmor.fragmentsByRole || {};
+  const fragments = Object.keys(byRole)
+    .sort()
+    .flatMap((role) => byRole[role] || []);
   if (!fragments.length) return null;
   return fragments.map((fragment) =>
     fragment.split(/\r?\n/).map((line) => `${indent}${line}`).join('\n')
@@ -1075,6 +1097,30 @@ function cannonMuzzleBoneFragment(muzzle, indent = '') {
     )
   ].filter(Boolean);
   return bones.join('\n');
+}
+
+function staticHullFragment(
+  sprocketAccessories = null,
+  sprocketTextures = null,
+  hullLiftGem = 0,
+  crewSeatBones = null
+) {
+  const lift = Number(hullLiftGem) || 0;
+  const decals = (sprocketTextures && sprocketTextures.instances || [])
+    .map((instance) => `  {VolumeView "${instance.fileName}"}`).join('\n');
+  return [
+    '{bone "s2g_hull_visual"',
+    `  {Position 0 0 ${lift}}`,
+    '  {VolumeView "body.ply"}',
+    volumeViewsForAssets(sprocketAccessories && sprocketAccessories.assets, '  '),
+    spareArmorFragmentsForAllRoles(sprocketAccessories, '  '),
+    volumeViewsForAssets(sprocketAccessories && sprocketAccessories.internalAssets, '  '),
+    crewSeatBones && crewSeatBones.bodyFragment,
+    decals,
+    '}',
+    secondaryWeaponForesightFragment(sprocketAccessories, 'body', [0, 0, lift]),
+    smokeLauncherBoneFragment(sprocketAccessories, 'body', [0, 0, lift])
+  ].filter(Boolean).join('\n');
 }
 
 function riggedHullFragment(
@@ -2183,12 +2229,15 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     paths.entityDirectory,
     sprocketWeapons
   );
-  const sprocketAccessories = applyNativeWeaponVisualAliases(includeSprocketRunningGear && primaryRig
+  const accessoryRigPlan = primaryRig || multiRigPlan
+    ? multiRigPlan || auxiliaryRigPlan
+    : null;
+  const sprocketAccessories = applyNativeWeaponVisualAliases(includeSprocketRunningGear
     ? buildSprocketAccessoryAssets(vehicleIr, paths.entityDirectory, {
       sprocketInstall: options.sprocketInstall,
       gemScale: mesh.statistics.scale,
       rig: primaryRig,
-      rigPlan: multiRigPlan || auxiliaryRigPlan,
+      rigPlan: accessoryRigPlan,
       cacheDirectory: options.sprocketCacheDirectory,
       material: 's2g_vehicle.mtl'
     })
@@ -2267,30 +2316,35 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       sprocketAccessories
     )
     : null;
+  const staticHull = !multiRigPlan && !primaryRig
+    ? staticHullFragment(
+      sprocketAccessories,
+      sprocketTextures,
+      runningGear ? runningGear.hullLiftGem : 0,
+      crewSeatBones
+    )
+    : '';
   const additionalBones = [
     runningGear && runningGear.fragment,
     sprocketWeapons && sprocketWeapons.fragment,
     damageModules && damageModules.fragment,
     crewEntries && crewEntries.fragment,
-    !primaryRig && crewSeatBones && crewSeatBones.bodyFragment,
     damageEffects && damageEffects.fragment
   ].filter(Boolean).join('\n');
   fs.writeFileSync(paths.defPath, normalizeSdlNumbers(visualDefinition(entityId, primaryRig, multiRigPlan)), 'utf8');
   const hullLiftGem = runningGear ? runningGear.hullLiftGem : 0;
-  fs.writeFileSync(paths.mdlPath, normalizeSdlNumbers(visualModel(
-    additionalBones,
-    hullLiftGem,
-    multiRigPlan
-      ? multiRiggedHullFragment(
-        multiRigPlan,
-        riggedGeometry,
-        sprocketWeapons,
-        sprocketAccessories,
-        sprocketTextures,
-        hullLiftGem,
-        crewSeatBones
-      )
-      : riggedHullFragment(
+  const hullVisualFragment = multiRigPlan
+    ? multiRiggedHullFragment(
+      multiRigPlan,
+      riggedGeometry,
+      sprocketWeapons,
+      sprocketAccessories,
+      sprocketTextures,
+      hullLiftGem,
+      crewSeatBones
+    )
+    : primaryRig
+      ? riggedHullFragment(
         primaryRig,
         riggedGeometry,
         sprocketWeapons,
@@ -2299,7 +2353,12 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
         hullLiftGem,
         crewSeatBones,
         auxiliaryRigPlan
-      ),
+      )
+      : staticHull;
+  fs.writeFileSync(paths.mdlPath, normalizeSdlNumbers(visualModel(
+    additionalBones,
+    hullLiftGem,
+    hullVisualFragment,
     physicalVolumes.fragment,
     weaponAnimationFragment(weaponAnimations)
   )), 'utf8');
@@ -2476,6 +2535,7 @@ module.exports = {
   fightingCompartmentCollisionProfile,
   writeRiggedArmorVolumes,
   cannonMuzzleBoneFragment,
+  staticHullFragment,
   weaponAnimationFragment,
   crewSeatBoneFragment,
   exhaustOutletsFromAccessories,

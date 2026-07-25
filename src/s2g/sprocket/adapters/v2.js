@@ -107,6 +107,12 @@ function extractScene(document) {
         caliberM: mmToM(cannon.caliber)
       };
     }
+    if (Object.prototype.hasOwnProperty.call(object, 'fuelTank')) {
+      const tank = dataOf(blueprintsById.get(asInteger(object.fuelTankBlueprintVuid)));
+      result.fuelTank = {
+        dimensionsM: [mmToM(tank.x), mmToM(tank.y), mmToM(tank.z)]
+      };
+    }
     return Object.keys(result).length ? result : null;
   };
   return {

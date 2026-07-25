@@ -321,6 +321,9 @@ function accessoryRigRole(node, nodesById) {
 }
 
 function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
+  if (!rig && !rigPlan) {
+    return { role: 'body', rig: null };
+  }
   if (rigPlan && Array.isArray(rigPlan.turrets) && rigPlan.turrets.length) {
     const ancestors = new Set(ancestry(node, nodesById).map((entry) => Number(entry.objectVuid)));
     for (const turret of rigPlan.turrets) {
@@ -697,6 +700,32 @@ function dynamicPartTargetSize(node, part, gemScale) {
       }
     };
   }
+  const fuelTank = (part && part.components || []).find((component) => component.type === 'fuelTank');
+  const fuelInfo = fuelTank && fuelTank.info || null;
+  const tankDimensions = dynamic.fuelTank && Array.isArray(dynamic.fuelTank.dimensionsM)
+    ? dynamic.fuelTank.dimensionsM.map(Number)
+    : Array.isArray(node && node.transform && node.transform.scale)
+      ? node.transform.scale.map((value) => Math.abs(Number(value)))
+      : [];
+  if (fuelInfo && Number(fuelInfo.shape) === 1 &&
+      tankDimensions.length === 3 &&
+      tankDimensions.every((value) => Number.isFinite(value) && value > 0)) {
+    return {
+      kind: 'fuel_tank',
+      modelFileId: fuelInfo.modelFileID || 'model',
+      sizeGem: tankDimensions.map((value) => value * gemScale),
+      targetDimensionsM: tankDimensions,
+      source: {
+        shape: Number(fuelInfo.shape),
+        axis: Number(fuelInfo.axis),
+        modelFileID: fuelInfo.modelFileID || 'model',
+        partDimensionsM: Array.isArray(fuelInfo.dimensions)
+          ? fuelInfo.dimensions.map(Number)
+          : null,
+        blueprintDimensionsM: tankDimensions
+      }
+    };
+  }
   return null;
 }
 
@@ -787,6 +816,21 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
     ? applyWorldTransform
     : applyWorldTransformUnityEuler;
   const objectOrigin = worldTransform([0, 0, 0], node.objectVuid, nodesById);
+  const sourceAxisScale = Array.isArray(options.sourceAxisScale) && options.sourceAxisScale.length >= 3
+    ? options.sourceAxisScale.slice(0, 3).map((value) => {
+        const number = Number(value);
+        return Number.isFinite(number) && Math.abs(number) > 1e-9 ? number : 1;
+      })
+    : [1, 1, 1];
+  const sourceScalePivot = Array.isArray(options.sourceScalePivot) && options.sourceScalePivot.length >= 3
+    ? options.sourceScalePivot.slice(0, 3).map((value) => Number(value))
+    : [0, 0, 0];
+  const scaleSourcePoint = (point) => point.map((value, axis) =>
+    sourceScalePivot[axis] + (Number(value) - sourceScalePivot[axis]) * sourceAxisScale[axis]
+  );
+  const scaleSourceNormal = (normal) => normalize(normal.map((value, axis) =>
+    Number(value) / sourceAxisScale[axis]
+  ));
   const mirrorVuid = Number(node.transform && node.transform.mirrorVuid);
   const flipPlacedModelX = Boolean(
     model.flipping &&
@@ -807,9 +851,9 @@ function transformPlacedPartModelMesh(source, model, node, nodesById, options) {
         sourcePosition[0] *= -1;
         sourceNormal[0] *= -1;
       }
-      const localPosition = applyChain(sourcePosition, model.transformChain);
+      const localPosition = applyChain(scaleSourcePoint(sourcePosition), model.transformChain);
       const localNormal = normalize(transformDirection(
-        sourceNormal,
+        scaleSourceNormal(sourceNormal),
         model.transformChain,
         false
       ));
@@ -1032,7 +1076,6 @@ function spareArmorBoneFragment(module) {
 }
 
 function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
-  if (!options.rig && !options.rigPlan) return null;
   const sprocketInstall = options.sprocketInstall;
   const gemScale = Number(options.gemScale);
   const dataDirectory = sprocketDataDirectory(sprocketInstall);
@@ -1374,24 +1417,53 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         }
         const meshMaterial = resolveModelMaterial(model, part, node);
         const source = parseObjFile(extracted.objPath, meshMaterial);
-        let mesh = transformPlacedPartModelMesh(source, model, node, nodesById, {
+        const modelDynamicTarget = dynamicTarget && String(model.fileId || '') === String(dynamicTarget.modelFileId || '')
+          ? dynamicTarget
+          : null;
+        let dynamicScale = null;
+        const transformOptions = {
           gemScale,
           role,
           rig: binding.rig,
           material: meshMaterial,
           unityEuler
-        });
-        let dynamicScale = null;
-        if (dynamicTarget && model.fileId === dynamicTarget.modelFileId) {
+        };
+        if (modelDynamicTarget && modelDynamicTarget.kind === 'fuel_tank') {
+          const sourceBounds = calculateBounds(source.vertices.map((vertex) => vertex.position));
+          const nodeScale = Array.isArray(node.transform && node.transform.scale)
+            ? node.transform.scale.slice(0, 3).map((value) => Math.abs(Number(value)) || 1)
+            : [1, 1, 1];
+          const targetBeforeNodeScaleM = modelDynamicTarget.targetDimensionsM.map((value, axis) =>
+            Number(value) / nodeScale[axis]
+          );
+          const sourceAxisScale = targetBeforeNodeScaleM.map((value, axis) => {
+            const current = Number(sourceBounds.size[axis]);
+            return current > 1e-9 ? Number(value) / current : 1;
+          });
+          transformOptions.sourceAxisScale = sourceAxisScale;
+          transformOptions.sourceScalePivot = [0, 0, 0];
+          dynamicScale = {
+            kind: modelDynamicTarget.kind,
+            targetSizeGem: modelDynamicTarget.sizeGem,
+            targetDimensionsM: modelDynamicTarget.targetDimensionsM,
+            targetBeforeNodeScaleM,
+            appliedScale: sourceAxisScale,
+            originalBounds: sourceBounds,
+            scaleSpace: 'source mesh local axes before node transform',
+            source: modelDynamicTarget.source
+          };
+        }
+        let mesh = transformPlacedPartModelMesh(source, model, node, nodesById, transformOptions);
+        if (modelDynamicTarget && modelDynamicTarget.kind !== 'fuel_tank') {
           const resized = resizeMeshAroundAnchor(mesh, dynamicAnchor.positionGem, dynamicTarget.sizeGem);
           mesh = resized.mesh;
           dynamicScale = {
-            kind: dynamicTarget.kind,
-            targetSizeGem: dynamicTarget.sizeGem,
+            kind: modelDynamicTarget.kind,
+            targetSizeGem: modelDynamicTarget.sizeGem,
             appliedScale: resized.scale,
             originalBounds: resized.originalBounds,
             anchorGem: dynamicAnchor.positionGem,
-            source: dynamicTarget.source
+            source: modelDynamicTarget.source
           };
         }
         if (!secondaryWeapon) targetMeshes[role].push(mesh);
