@@ -17,6 +17,10 @@ const CLI_PATH = path.join(PROJECT_ROOT, 'src', 's2g', 'cli.js');
 const DEFAULT_OUTPUT_ROOT = path.join(PROJECT_ROOT, 'out', 'mods');
 const DEFAULT_LOG_ROOT = path.join(PROJECT_ROOT, 'out', 'logs');
 const DEFAULT_JOB_ROOT = path.join(PROJECT_ROOT, 'out', 'jobs');
+const DEFAULT_APPLICATION_LOG_ROOT = process.env.S2G_APP_LOG_DIR
+  ? path.resolve(process.env.S2G_APP_LOG_DIR)
+  : DEFAULT_LOG_ROOT;
+const DEFAULT_APPLICATION_TEXT_LOG = path.join(DEFAULT_APPLICATION_LOG_ROOT, 'converter.log');
 const MAX_BODY_BYTES = 64 * 1024;
 const jobs = new Map();
 
@@ -142,6 +146,33 @@ function publicJob(job) {
   };
 }
 
+function jobTextLogLabel(job) {
+  return [job && job.kind || 'job', job && job.id || 'unknown', job && job.modName || null]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function writeJobTextLog(job, stream, text, at = new Date().toISOString()) {
+  const logPath = job && job.applicationTextLogPath || DEFAULT_APPLICATION_TEXT_LOG;
+  if (!logPath) return;
+  const safeText = String(text || '').replace(/\r?\n/g, ' ').trim();
+  if (!safeText) return;
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.appendFileSync(logPath, `${at} [${jobTextLogLabel(job)}] ${stream}: ${safeText}\n`, 'utf8');
+  } catch (error) {
+    if (job) job.applicationTextLogError = error.message;
+  }
+}
+
+function progressEventText(event) {
+  const percent = Number.isFinite(Number(event && event.percent))
+    ? `${Math.max(0, Math.min(100, Number(event.percent))).toFixed(0)}%`
+    : 'progress';
+  const state = [event && event.stage, event && event.status].filter(Boolean).join('/');
+  return [percent, state, event && event.message].filter(Boolean).join(' ');
+}
+
 function appendJobLog(job, stream, value) {
   job.streamBuffers = job.streamBuffers || { stdout: '', stderr: '' };
   const combined = `${job.streamBuffers[stream]}${String(value).replace(/\r/g, '')}`;
@@ -157,8 +188,11 @@ function appendJobLog(job, stream, value) {
       job.progress = Math.max(0, Math.min(100, event.percent));
       job.stage = event.stage || job.stage;
       job.message = event.message || job.message;
+      writeJobTextLog(job, 'progress', progressEventText(event));
     } else {
-      job.logs.push({ at: new Date().toISOString(), stream, text: line });
+      const entry = { at: new Date().toISOString(), stream, text: line };
+      job.logs.push(entry);
+      writeJobTextLog(job, stream, line, entry.at);
     }
   }
 }
@@ -174,9 +208,11 @@ function startCliJob(kind, args, metadata = {}) {
     message: 'Démarrage…',
     logs: [],
     startedAt: new Date().toISOString(),
+    applicationTextLogPath: DEFAULT_APPLICATION_TEXT_LOG,
     ...metadata
   };
   jobs.set(id, job);
+  writeJobTextLog(job, 'start', [kind, ...args].join(' '), job.startedAt);
   const child = spawn(process.execPath, [CLI_PATH, ...args], {
     cwd: PROJECT_ROOT,
     windowsHide: true,
@@ -193,12 +229,15 @@ function startCliJob(kind, args, metadata = {}) {
     job.message = error.message;
     job.finishedAt = new Date().toISOString();
     job.logs.push({ at: job.finishedAt, stream: 'stderr', text: error.message });
+    writeJobTextLog(job, 'stderr', error.message, job.finishedAt);
   });
   child.on('close', (code) => {
     for (const stream of ['stdout', 'stderr']) {
       const trailing = job.streamBuffers && job.streamBuffers[stream];
       if (trailing) {
-        job.logs.push({ at: new Date().toISOString(), stream, text: trailing });
+        const entry = { at: new Date().toISOString(), stream, text: trailing };
+        job.logs.push(entry);
+        writeJobTextLog(job, stream, trailing, entry.at);
         job.streamBuffers[stream] = '';
       }
     }
@@ -216,6 +255,7 @@ function startCliJob(kind, args, metadata = {}) {
       job.status = 'failed';
       job.message = 'L’opération a échoué. Consultez le journal.';
     }
+    writeJobTextLog(job, 'status', `${job.status}: ${job.message}`, job.finishedAt);
     delete job.child;
   });
   return publicJob(job);
@@ -513,12 +553,15 @@ if (require.main === module) {
 module.exports = {
   PROJECT_ROOT,
   DEFAULT_OUTPUT_ROOT,
+  DEFAULT_APPLICATION_TEXT_LOG,
   slugify,
   factionFromBlueprint,
   defaultVehicleFolderForFaction,
   isPathInside,
   listBlueprints,
   conversionRequest,
+  appendJobLog,
+  writeJobTextLog,
   safeTokenMatch,
   cancelRunningJobs,
   createGuiServer,

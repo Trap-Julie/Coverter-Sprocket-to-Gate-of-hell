@@ -159,6 +159,7 @@ namespace SprocketToGoH
             Environment.SetEnvironmentVariable("DOTNET_ROOT", dotnetRoot, EnvironmentVariableTarget.Process);
             Environment.SetEnvironmentVariable("DOTNET_MULTILEVEL_LOOKUP", "0", EnvironmentVariableTarget.Process);
             Environment.SetEnvironmentVariable("S2G_PORTABLE", "1", EnvironmentVariableTarget.Process);
+            Environment.SetEnvironmentVariable("S2G_APP_LOG_DIR", logDirectory, EnvironmentVariableTarget.Process);
 
             serverProcess = new Process();
             serverProcess.StartInfo = info;
@@ -173,6 +174,7 @@ namespace SprocketToGoH
             };
 
             Log("Démarrage version 0.57.0 sur " + url);
+            Log("Journal convertisseur : " + Path.Combine(logDirectory, "converter.log"));
             if (!serverProcess.Start()) throw new InvalidOperationException("Le processus serveur n'a pas démarré.");
             serverProcess.BeginOutputReadLine();
             serverProcess.BeginErrorReadLine();

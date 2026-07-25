@@ -417,9 +417,10 @@ function torsionBarGroupedStationGroups(definition, count = null, start = null, 
   const internalStepM = positive(diameterM + spacingM) || positive(spacingM) || positive(diameterM);
   const groupStepM = positive(diameterM + groupSpacingM) || internalStepM;
   if (!internalStepM || !groupStepM) return null;
-  const firstStationM = Number.isFinite(start) ? start : wheelArrayStartM(definition);
-  if (!Number.isFinite(firstStationM)) return null;
+  const startPositionM = Number.isFinite(start) ? start : wheelArrayStartM(definition);
+  if (!Number.isFinite(startPositionM)) return null;
   const direction = wheelArrayForwardSign(definition, contactLengthM);
+  const firstStationM = startPositionM + direction * (diameterM / 2);
   const groupingOffset = Math.max(0, Math.round(Number(array.groupingOffset) || 0));
   const groups = [];
   let current = null;

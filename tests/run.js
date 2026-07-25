@@ -39,6 +39,7 @@ const {
   listBlueprints,
   conversionRequest,
   defaultVehicleFolderForFaction,
+  appendJobLog,
   safeTokenMatch
 } = require('../src/gui/server');
 const { buildPreviewScene } = require('../src/gui/preview');
@@ -514,6 +515,34 @@ test('GUI builds a shell-free conversion command with managed output and cancell
   assert.strictEqual(safeTokenMatch('launcher-secret', 'launcher-secret'), true);
   assert.strictEqual(safeTokenMatch('launcher-secret', 'wrong-secret'), false);
   assert.strictEqual(safeTokenMatch('', ''), false);
+});
+
+test('mirrors GUI converter output into the application text log', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-gui-text-log-'));
+  const applicationTextLogPath = path.join(temp, 'converter.log');
+  const job = {
+    id: 'abc123',
+    kind: 'convert',
+    modName: 'spr_bt',
+    progress: 0,
+    stage: 'queued',
+    message: '',
+    logs: [],
+    applicationTextLogPath
+  };
+  appendJobLog(
+    job,
+    'stdout',
+    '{"type":"s2g-progress","stage":"visual","status":"running","percent":42,"message":"Visual generation"}\nConversion : ready\n'
+  );
+  appendJobLog(job, 'stderr', 'AVERTISSEMENT : verifier dans GEM\n');
+  const text = fs.readFileSync(applicationTextLogPath, 'utf8');
+  assert.ok(text.includes('[convert abc123 spr_bt] progress: 42% visual/running Visual generation'));
+  assert.ok(text.includes('[convert abc123 spr_bt] stdout: Conversion : ready'));
+  assert.ok(text.includes('[convert abc123 spr_bt] stderr: AVERTISSEMENT : verifier dans GEM'));
+  assert.strictEqual(job.progress, 42);
+  assert.strictEqual(job.stage, 'visual');
+  assert.strictEqual(job.logs.length, 2);
 });
 
 test('GUI builds a WebGL preview scene from staged GoH EPLY meshes', () => {
@@ -2616,7 +2645,7 @@ test('uses compact grouped wheel-array spacing for torsion-bar roadwheels', () =
       lengthM: 2.577
     }
   }, 2.577);
-  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.331, -0.4435, 0.444]);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [-1.141, -0.2535, 0.634]);
 });
 
 test('uses Sprocket Grouped spacing for non-torsion suspension wheel arrays', () => {
@@ -3549,7 +3578,7 @@ test('uses Sprocket grouped spacing inside torsion-bar wheel arrays', () => {
   assert.strictEqual(wheels.length, 8);
   assert.deepStrictEqual(
     [...new Set(wheels.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))],
-    [-1.331, -0.701, -0.186, 0.444]
+    [-1.141, -0.511, 0.004, 0.634]
   );
 });
 
@@ -3597,11 +3626,11 @@ test('preserves SPR-BT torsion-bar Grouped roadwheel stations', () => {
   });
   const left = wheels.filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left');
   const stationXs = [...new Set(left.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))];
-  assert.deepStrictEqual(stationXs, [-1.953, -1.003, 0.102, 1.052]);
+  assert.deepStrictEqual(stationXs, [-1.5455, -0.5955, 0.5095, 1.4595]);
   const groups = groupRoadwheelsForSuspension(wheels);
   assert.deepStrictEqual(
     groups.left.map((group) => [...new Set(group.map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))]),
-    [[-1.953, -1.003], [0.102, 1.052]]
+    [[-1.5455, -0.5955], [0.5095, 1.4595]]
   );
 });
 
