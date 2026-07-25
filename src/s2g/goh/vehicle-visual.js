@@ -359,6 +359,33 @@ function riggedVolumeFragment(
   return { fragment: definitions.join('\n'), volumes };
 }
 
+function staticPlayableVolumeFragment(mesh, runningGear) {
+  const definitions = [];
+  const volumes = [];
+  const addBox = (name, bone, bounds, role, extra = {}) => {
+    if (!bounds) return;
+    definitions.push(boxVolume(name, bone, bounds));
+    volumes.push({ name, bone, shape: 'box', role, bounds, ...extra });
+  };
+  const hullBounds = mesh && mesh.statistics && mesh.statistics.bounds;
+  addBox('body_s2g', 'body', hullBounds, 'armor_hull', { optimization: 'component_bounds' });
+
+  const track = runningGear && runningGear.profile && runningGear.profile.track;
+  const lateral = runningGear && runningGear.profile && runningGear.profile.lateralPlacement;
+  if (track && track.localBounds && lateral) {
+    for (const [side, sign] of [['left', -1], ['right', 1]]) {
+      const bounds = JSON.parse(JSON.stringify(track.localBounds));
+      const shift = sign * Number(lateral.trackCenterM) * Number(runningGear.profile.gemScale);
+      bounds.min[1] += shift;
+      bounds.max[1] += shift;
+      bounds.size = bounds.max.map((value, axis) => value - bounds.min[axis]);
+      addBox(`track${side}`, 's2g_sprocket_running_gear', bounds, `track_${side}`);
+    }
+  }
+
+  return { fragment: definitions.join('\n'), volumes };
+}
+
 function crewEntryFragment(mesh, runningGear) {
   const scale = Number(mesh.statistics.scale);
   const lateral = runningGear && runningGear.profile && runningGear.profile.lateralPlacement;
@@ -2209,17 +2236,19 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     sprocketAccessories,
     runningGear ? runningGear.hullLiftGem : 0
   );
-  const physicalVolumes = riggedVolumeFragment(
-    riggedGeometry,
-    runningGear,
-    sprocketWeapons,
-    armorPolyhedra,
-    damageModules,
-    sprocketAccessories && sprocketAccessories.spareArmor
-  );
+  const physicalVolumes = riggedGeometry
+    ? riggedVolumeFragment(
+      riggedGeometry,
+      runningGear,
+      sprocketWeapons,
+      armorPolyhedra,
+      damageModules,
+      sprocketAccessories && sprocketAccessories.spareArmor
+    )
+    : staticPlayableVolumeFragment(mesh, runningGear);
   const ballisticCollision = enrichBallisticCollisionProfile(ballisticCollisionBase, physicalVolumes);
-  const crewEntries = primaryRig ? crewEntryFragment(mesh, runningGear) : null;
-  const crewSeatBones = primaryRig
+  const crewEntries = crewEntryFragment(mesh, runningGear);
+  const crewSeatBones = primaryRig || !riggedGeometry
     ? crewSeatBoneFragment(
       vehicleIr,
       mesh,
@@ -2243,6 +2272,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     sprocketWeapons && sprocketWeapons.fragment,
     damageModules && damageModules.fragment,
     crewEntries && crewEntries.fragment,
+    !primaryRig && crewSeatBones && crewSeatBones.bodyFragment,
     damageEffects && damageEffects.fragment
   ].filter(Boolean).join('\n');
   fs.writeFileSync(paths.defPath, normalizeSdlNumbers(visualDefinition(entityId, primaryRig, multiRigPlan)), 'utf8');

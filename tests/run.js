@@ -5912,6 +5912,150 @@ test('generates a statically valid native playable bridge', () => {
   assert.strictEqual(fs.existsSync(destroyed.extPath), false);
 });
 
+test('generates a statically valid cannonless native playable bridge', () => {
+  const source = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  source.header.name = 'Fixture Carrier';
+  const removedBlueprintTypes = new Set(['cannon', 'shellSlot', 'ammoRack']);
+  source.blueprints = source.blueprints.filter((entry) => !removedBlueprintTypes.has(entry.type));
+  source.objects = source.objects.filter((entry) =>
+    !entry.cannon && !entry.cannonBlueprintVuid && !entry.ammoRack && !entry.ammoRackBlueprintVuid
+  );
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-cannonless-playable-'));
+  const sourcePath = path.join(temp, 'carrier.blueprint');
+  fs.writeFileSync(sourcePath, JSON.stringify(source), 'utf8');
+  const ir = analyzeBlueprint(sourcePath);
+  assert.strictEqual(ir.weapons.length, 0);
+
+  const modRoot = path.join(temp, 'mod');
+  const visualId = 'fixture_cannonless_visual';
+  const visualDirectory = path.join(modRoot, 'resource', 'entity', '-vehicle', 's2g', 'development', visualId);
+  fs.mkdirSync(visualDirectory, { recursive: true });
+  const model = `{skeleton
+  {bone "basis"
+  {bone "body"
+    {parameters "id=body;"}
+    {VolumeView "body.ply"}
+    {bone "emit1"}
+    {bone "emit2"}
+    {bone "driver"}
+    {bone "trackl" {parameters "id=trackleft;"} {VolumeView "s2g_track_left_0.ply"}}
+    {bone "trackr" {parameters "id=trackright;"} {VolumeView "s2g_track_right_0.ply"}}
+    {bone revolute "wheell1" {parameters "id=trackleft;radius=0.2;"}}
+    {bone revolute "wheelr1" {parameters "id=trackright;radius=0.2;"}}
+    {bone prizmatic "suspension_l1"
+      {bone revolute "wheell2" {parameters "id=trackleft;radius=0.2;"}}
+    }
+    {bone prizmatic "suspension_r1"
+      {bone revolute "wheelr2" {parameters "id=trackright;radius=0.2;"}}
+    }
+  }
+  }
+}
+{volume "body_s2g"
+  {box 20 20 20}
+  {bone "body"}
+}
+{volume "trackleft"
+  {box 1 1 1}
+  {bone "body"}
+}
+{volume "trackright"
+  {box 1 1 1}
+  {bone "body"}
+}
+`;
+  fs.writeFileSync(path.join(visualDirectory, `${visualId}.mdl`), model, 'utf8');
+  fs.writeFileSync(path.join(visualDirectory, 'body.ply'), encodeEply(cubeMesh(10, 's2g_vehicle.mtl')));
+  fs.writeFileSync(path.join(visualDirectory, 's2g_track_left_0.ply'), encodeEply(cubeMesh(1, 's2g_vehicle.mtl')));
+  fs.writeFileSync(path.join(visualDirectory, 's2g_track_right_0.ply'), encodeEply(cubeMesh(1, 's2g_vehicle.mtl')));
+  fs.writeFileSync(path.join(visualDirectory, 's2g_vehicle.mtl'), `{material solid
+  {diffuse "$/_vehicle/m24_chaffee"}
+}
+`, 'utf8');
+  fs.writeFileSync(path.join(modRoot, 's2g-vehicle-visual.json'), `${JSON.stringify({
+    entityId: visualId,
+    geometry: {
+      vertexCount: 8,
+      triangleCount: 12,
+      bounds: { min: [-10, -10, 0], max: [10, 10, 20] }
+    },
+    riggedVisual: null,
+    physicalVolumes: [
+      {
+        name: 'body_s2g',
+        bone: 'body',
+        shape: 'box',
+        role: 'armor_hull',
+        optimization: 'component_bounds',
+        bounds: { min: [-10, -10, 0], max: [10, 10, 20], size: [20, 20, 20] }
+      },
+      { name: 'trackleft', bone: 'body', shape: 'box', role: 'track_left' },
+      { name: 'trackright', bone: 'body', shape: 'box', role: 'track_right' }
+    ],
+    crewSeatBones: {
+      method: 'test cannonless seat bone',
+      count: 1,
+      seats: [{
+        objectVuid: 20,
+        sourceRole: 'driver',
+        gohPlace: 'driver',
+        inTurret: false,
+        bone: 'driver',
+        parentBone: 'body',
+        positionGem: [0, 0, 0],
+        localPositionGem: [0, 0, 0]
+      }]
+    },
+    sprocketRunningGear: {
+      track: {
+        files: {
+          left: ['s2g_track_left_0.ply'],
+          right: ['s2g_track_right_0.ply']
+        }
+      },
+      animation: {
+        wheelBones: 'revolute',
+        trackDriverIds: ['trackleft', 'trackright'],
+        trackMeshSkinning: true,
+        skinBones: {
+          left: ['body', 'suspension_l1'],
+          right: ['body', 'suspension_r1']
+        }
+      },
+      suspension: {
+        enabled: true,
+        type: 'prizmatic',
+        groupCount: 2,
+        groups: [
+          { name: 'suspension_l1', wheelBones: ['wheell2'] },
+          { name: 'suspension_r1', wheelBones: ['wheelr2'] }
+        ]
+      }
+    }
+  }, null, 2)}\n`, 'utf8');
+
+  const generated = generatePlayableVehicle(ir, modRoot, { referenceIndex: { guns: [] } });
+  const validated = validatePlayableVehicle(modRoot);
+  assert.strictEqual(generated.valid, true, generated.errors.join('\n'));
+  assert.strictEqual(validated.valid, true, validated.errors.join('\n'));
+  assert.strictEqual(validated.manifest.weapon.gunId, null);
+  assert.deepStrictEqual(validated.manifest.weapon.cannons, []);
+  assert.strictEqual(validated.manifest.weapon.primaryAmmunition, null);
+  assert.strictEqual(validated.manifest.weapon.sharedMount.reason, 'source vehicle has no cannon');
+  assert.strictEqual(validated.manifest.visual.rigProfile, null);
+  assert.strictEqual(validated.manifest.mobility.fallbackMethod, null);
+  const definition = fs.readFileSync(validated.paths.defPath, 'utf8');
+  assert.ok(definition.includes('Balanced gun reference: none (source vehicle has no cannon)'));
+  assert.ok(!definition.includes('{weapon "null"'));
+  assert.ok(!definition.includes('{bone "gun_rot"'));
+  assert.ok(!definition.includes('{volume "barrel1"'));
+  assert.ok(definition.includes('("s2g_crew_human_hidden" place(driver)'));
+  const extension = fs.readFileSync(validated.paths.extPath, 'utf8');
+  assert.ok(extension.includes('{volume "body_s2g"'));
+  assert.ok(!extension.includes('{volume "turret_s2g"'));
+  assert.ok(!extension.includes('{volume "mantlet_s2g"'));
+});
+
 test('CLI inspect writes JSON and Markdown reports', () => {
   const output = fs.mkdtempSync(path.join(os.tmpdir(), 's2g-test-'));
   const result = spawnSync(

@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.64.1",
+    [string]$Version = "0.64.2",
     [string]$NodeVersion = "24.17.0",
     [string]$DotNetVersion = "8.0.28"
 )

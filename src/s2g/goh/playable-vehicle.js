@@ -812,7 +812,8 @@ function sharedMountCannonProfile(ir, visual) {
   const rig = visual && visual.riggedVisual && visual.riggedVisual.primaryRig;
   const rigPlan = visual && visual.riggedVisual && visual.riggedVisual.weaponRigPlan;
   const muzzles = visual && visual.sprocketWeapons && visual.sprocketWeapons.muzzles || [];
-  if (!weapons.length || !rig) return { supported: false, reason: 'primary rig unavailable', weapons: [] };
+  if (!weapons.length) return { supported: true, reason: 'source vehicle has no cannon', weapons: [] };
+  if (!rig) return { supported: false, reason: 'primary rig unavailable', weapons: [] };
   if (rigPlan && rigPlan.profile === 'MULTI_TURRET') {
     const plannedByObject = new Map(rigPlan.turrets.flatMap((turret) =>
       turret.guns.map((gun) => [Number(gun.weaponObjectVuid), { turret, gun }])
@@ -2544,31 +2545,36 @@ function playableDefinition(ir, context) {
   const utilityInventory = vehicleUtilityInventoryProfile(
     context.loadoutOverrides && context.loadoutOverrides.utility || {}
   );
+  const hasMainCannon = (ir.weapons || []).length > 0;
+  const primaryRig = context.visual && context.visual.riggedVisual && context.visual.riggedVisual.primaryRig || null;
   const sharedMountCannons = sharedMountCannonProfile(ir, context.visual);
   if (!sharedMountCannons.supported) {
     throw new Error(`Unsupported cannon layout: ${sharedMountCannons.reason}.`);
   }
-  const cannonAmmunition = applyCannonAmmunitionOverrides(
-    shareEmptyCannonAmmunition(ir, context.guns.map((gun, index) =>
-      sprocketMainAmmunitionProfile(ir, gun, index)
-    )),
-    context.guns,
-    context.loadoutOverrides
-  );
+  const cannonAmmunition = hasMainCannon
+    ? applyCannonAmmunitionOverrides(
+      shareEmptyCannonAmmunition(ir, context.guns.map((gun, index) =>
+        sprocketMainAmmunitionProfile(ir, gun, index)
+      )),
+      context.guns,
+      context.loadoutOverrides
+    )
+    : [];
   const cannons = linkCannonsByTurret(assignCannonCrew(sharedMountCannons.weapons.map((weapon, index) => ({
     ...weapon,
     gunId: context.guns[index].matchedGunId,
     gunMatchScore: context.guns[index].gunMatchScore,
     ammunition: cannonAmmunition[index]
   })), crew), crew);
-  const mainAmmunition = cannonAmmunition[0];
+  const mainAmmunition = cannonAmmunition[0] || null;
   const crewCount = crew.count;
   const massKg = Number(ir.physical.massKg);
   const tonnes = massKg / 1000;
-  const mobility = sprocketMobilityProfile(ir, context.proxy);
+  const proxy = context.proxy || {};
+  const mobility = sprocketMobilityProfile(ir, proxy);
   const powerHp = mobility.engine.powerHp;
-  const elevation = context.visual.riggedVisual.primaryRig.elevationDeg;
-  const traverse = context.visual.riggedVisual.primaryRig.traverseDeg;
+  const elevation = primaryRig && primaryRig.elevationDeg || null;
+  const traverse = primaryRig && primaryRig.traverseDeg || null;
   const modelVfs = context.modelFileName;
   const fuel = sprocketFuelProfile(ir, context.visual);
   const engineSound = engineSoundProfile(
@@ -2599,7 +2605,7 @@ function playableDefinition(ir, context) {
     text: `; Generated native playable bridge — first runtime integration milestone.
 ; Source blueprint: ${ir.source.path}
 ; Visual rig: ${context.visual.entityId}
-; Balanced gun reference: ${context.proxy.matchedGunId}
+; Balanced gun reference: ${hasMainCannon ? proxy.matchedGunId : 'none (source vehicle has no cannon)'}
 {game_entity
   (include "${context.profile.propertyInclude || '/properties/tank.ext'}")
   (include "/properties/selection/vehicle.inc" scale(1.1))
@@ -3051,6 +3057,10 @@ function validatePlayableVehicle(modRoot) {
   }
   const modelPath = path.join(paths.entityDirectory, manifest.visual.modelVfs || '');
   let visualModel = '';
+  const manifestCannons = manifest.weapon && Array.isArray(manifest.weapon.cannons)
+    ? manifest.weapon.cannons
+    : [];
+  const hasMainCannon = manifestCannons.length > 0;
   if (!fs.existsSync(modelPath)) {
     errors.push(`Missing playable visual model: ${modelPath}`);
   } else {
@@ -3062,16 +3072,25 @@ function validatePlayableVehicle(modRoot) {
       const assetPath = path.join(paths.entityDirectory, ...match[1].replace(/\\/g, '/').split('/'));
       if (!fs.existsSync(assetPath)) errors.push(`Playable local model asset is missing: ${assetPath}.`);
     }
-    for (const token of [
-      '{bone "basis"', '{bone revolute "turret"', '{bone revolute "gun_rot"', '{bone "gun"',
-      '{bone "foresight1"', '{bone "emit1"', '{bone "emit2"',
+    const requiredModelTokens = [
+      '{bone "basis"', '{bone "body"', '{bone "emit1"', '{bone "emit2"',
       '{bone "trackl"', '{bone "trackr"', '{bone revolute "wheell1"', '{bone revolute "wheelr1"',
       'id=trackleft;', 'id=trackright;',
-      '{volume "trackleft"', '{volume "trackright"',
-      '{volume "barrel1"', '{volume "breech"'
-      , '{bone "FXfire1"', '{bone "FXfire3"', '{bone "FXfire3_2"',
-      '{bone "FXfire4"', '{bone "FXfire5"'
-    ]) {
+      '{volume "trackleft"', '{volume "trackright"'
+    ];
+    if (hasMainCannon) {
+      requiredModelTokens.push(
+        '{bone revolute "turret"', '{bone revolute "gun_rot"', '{bone "gun"',
+        '{bone "foresight1"', '{volume "barrel1"', '{volume "breech"'
+      );
+    }
+    if (manifest.visual && manifest.visual.damageEffects) {
+      requiredModelTokens.push(
+        '{bone "FXfire1"', '{bone "FXfire3"', '{bone "FXfire3_2"',
+        '{bone "FXfire4"', '{bone "FXfire5"'
+      );
+    }
+    for (const token of requiredModelTokens) {
       if (!visualModel.includes(token)) errors.push(`Playable visual model lacks ${token}.`);
     }
     if (!manifest.armor || !Array.isArray(manifest.armor.volumes) || !manifest.armor.volumes.length) {
@@ -3108,21 +3127,25 @@ function validatePlayableVehicle(modRoot) {
         errors.push('Playable definition mixes native crew placement with the old crew template.');
       }
     }
-    if (!definition.includes(`{weapon "${manifest.weapon.gunId}"`)) errors.push('Playable definition uses the wrong gun reference.');
-    const primaryAmmunition = manifest.weapon && manifest.weapon.primaryAmmunition;
-    if (!primaryAmmunition || !primaryAmmunition.operable || !(primaryAmmunition.totalRounds > 0)) {
-      errors.push('Playable manifest lacks a usable Sprocket main-gun ammunition loadout.');
-    } else {
-      if (!definition.includes(`{weapon "${manifest.weapon.gunId}" filling "${primaryAmmunition.initialItem}" 1}`)) {
-        errors.push('Playable definition lacks the initial Sprocket main-gun round.');
-      }
-      for (const entry of primaryAmmunition.loadout || []) {
-        if (!definition.includes(`{item "${entry.item}" ${entry.rounds}}`)) {
-          errors.push(`Playable definition lacks ${entry.rounds} rounds of ${entry.item}.`);
+    if (hasMainCannon) {
+      if (!definition.includes(`{weapon "${manifest.weapon.gunId}"`)) errors.push('Playable definition uses the wrong gun reference.');
+      const primaryAmmunition = manifest.weapon && manifest.weapon.primaryAmmunition;
+      if (!primaryAmmunition || !primaryAmmunition.operable || !(primaryAmmunition.totalRounds > 0)) {
+        errors.push('Playable manifest lacks a usable Sprocket main-gun ammunition loadout.');
+      } else {
+        if (!definition.includes(`{weapon "${manifest.weapon.gunId}" filling "${primaryAmmunition.initialItem}" 1}`)) {
+          errors.push('Playable definition lacks the initial Sprocket main-gun round.');
+        }
+        for (const entry of primaryAmmunition.loadout || []) {
+          if (!definition.includes(`{item "${entry.item}" ${entry.rounds}}`)) {
+            errors.push(`Playable definition lacks ${entry.rounds} rounds of ${entry.item}.`);
+          }
         }
       }
+    } else if (manifest.weapon && manifest.weapon.gunId) {
+      errors.push('Cannonless playable manifest unexpectedly declares a main gun reference.');
     }
-    for (const cannon of manifest.weapon && manifest.weapon.cannons || []) {
+    for (const cannon of manifestCannons) {
       for (const token of [
         `{place "${cannon.place}"`,
         `{weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
@@ -3574,7 +3597,8 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
   const proxyManifest = fs.existsSync(paths.proxyManifestPath)
     ? JSON.parse(fs.readFileSync(paths.proxyManifestPath, 'utf8'))
     : {};
-  if (!visual.riggedVisual || !visual.riggedVisual.primaryRig) {
+  const hasMainCannon = (ir.weapons || []).length > 0;
+  if (hasMainCannon && (!visual.riggedVisual || !visual.riggedVisual.primaryRig)) {
     throw new Error('Playable generation requires a rigged visual manifest.');
   }
   const automaticGuns = resolvePlayableGuns(
@@ -3591,7 +3615,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     options.gohInstall
   );
   const guns = customAmmunition.guns;
-  const proxy = guns[0];
+  const proxy = guns[0] || {};
   const stagedVisual = stagePlayableVisualAssets(paths, visual);
   const context = {
     entityId: paths.entityId,
@@ -3712,17 +3736,20 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
       sourceModelVfs: `/entity/-vehicle/${paths.vehicleFolder}/${paths.entityId}/${visual.entityId}.mdl`,
       stagedModelVfs: `/entity/-vehicle/${paths.vehicleFolder}/${paths.entityId}/${visual.entityId}.mdl`,
       stagedAssets: stagedVisual.copied,
-      rigProfile: visual.riggedVisual.primaryRig.profile,
+      rigProfile: visual.riggedVisual && visual.riggedVisual.primaryRig
+        ? visual.riggedVisual.primaryRig.profile
+        : null,
       physicalVolumes: visual.physicalVolumes.map((volume) => volume.name),
       ballisticCollision: visual.ballisticCollision || null,
       damageModules: visual.damageModules,
+      damageEffects: visual.damageEffects,
       runningGearAnimation: visual.sprocketRunningGear && visual.sprocketRunningGear.animation,
       runningGearSuspension: visual.sprocketRunningGear && visual.sprocketRunningGear.suspension,
       trackBreakVisual: definition.trackVisual
     },
     unitIcon,
     weapon: {
-      gunId: proxy.matchedGunId,
+      gunId: proxy.matchedGunId || null,
       primaryAmmunition: definition.mainAmmunition,
       sharedMount: definition.sharedMountCannons,
       cannons: definition.cannons,
@@ -3740,7 +3767,7 @@ function generatePlayableVehicle(ir, modRoot, options = {}) {
     },
     mobility: {
       powerHp: definition.powerHp,
-      fallbackMethod: proxy.fallbackMethod,
+      fallbackMethod: proxy.fallbackMethod || null,
       profile: definition.mobility,
       fuel: definition.fuel,
       engineSound: definition.engineSound
