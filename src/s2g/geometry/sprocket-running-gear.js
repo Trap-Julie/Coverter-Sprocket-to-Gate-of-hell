@@ -413,6 +413,13 @@ function wheelMountMaximumRadiusM(model) {
   return raw > 5 ? raw / 1000 : raw;
 }
 
+function isRearFacingVvssRoadwheel(wheel) {
+  return wheel &&
+    String(wheel.kind || '').toLowerCase() === 'roadwheel' &&
+    String(wheel.suspensionKind || '').toLowerCase() === 'vvss' &&
+    Boolean(wheel.mountRearFacing);
+}
+
 function roadwheelSuspensionVisualOffsetGem(model, wheel, gemScale, partMaximumRadiusM = null) {
   if (!model || !wheel || wheel.kind !== 'roadwheel') return { offset: 0, reason: null };
   const suspensionKind = String(wheel.suspensionKind || '').toLowerCase();
@@ -420,6 +427,12 @@ function roadwheelSuspensionVisualOffsetGem(model, wheel, gemScale, partMaximumR
     return {
       offset: 0,
       reason: `${wheel.suspensionKind} keeps authored Sprocket suspension vertical offsets without extra wheel-radius lift`
+    };
+  }
+  if (isRearFacingVvssRoadwheel(wheel)) {
+    return {
+      offset: 0,
+      reason: 'VVSS rear-facing keeps authored suspension vertical offsets so arms stay below the wheel centreline'
     };
   }
   const driverTypes = new Set((model.drivenBy || []).map((driver) => driver.type));
@@ -478,7 +491,7 @@ function effectiveWheelMountRearFacing(wheel) {
   if (kind === 'roller') return false;
   if (kind === 'roadwheel') {
     if (suspensionKind === 'lss') return false;
-    if (suspensionKind === 'vvss') return true;
+    if (suspensionKind === 'vvss') return Boolean(wheel && wheel.mountRearFacing);
     if (suspensionKind === 'hvss') return false;
   }
   return Boolean(wheel && wheel.mountRearFacing);
@@ -487,6 +500,7 @@ function effectiveWheelMountRearFacing(wheel) {
 function wheelMountRearFacingAxis(model, wheel) {
   const suspensionKind = String(wheel && wheel.suspensionKind || '').toLowerCase();
   if (suspensionKind === 'torsion_bar') return 'lateral';
+  if (isRearFacingVvssRoadwheel(wheel) && modelHasDriverType(model, 'suspensionArm')) return 'vertical';
   if (modelHasDriverType(model, 'suspensionArm')) {
     return 'axle';
   }
@@ -1183,6 +1197,7 @@ function mirrorSprocketRunningGearWheelMeshSide(side, wheel = null) {
     wheel.kind === 'roadwheel' &&
     String(wheel.suspensionKind || '').toLowerCase() === 'torsion_bar';
   if (torsionBarRoadwheel) return side === 'right';
+  if (isRearFacingVvssRoadwheel(wheel)) return side === 'right';
   return mirrorSprocketRunningGearMeshSide(side, wheel);
 }
 

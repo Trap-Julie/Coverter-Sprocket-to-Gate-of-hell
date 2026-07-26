@@ -4702,6 +4702,10 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roadwheel', suspensionKind: 'lss' }), true);
   assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('left', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), false);
   assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), true);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('left', { kind: 'roadwheel', suspensionKind: 'vvss', mountRearFacing: true }), false);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roadwheel', suspensionKind: 'vvss', mountRearFacing: true }), true);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('left', { kind: 'roadwheel', suspensionKind: 'vvss', mountRearFacing: false }), true);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roadwheel', suspensionKind: 'vvss', mountRearFacing: false }), false);
   assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('left', { kind: 'roller', suspensionKind: 'torsion_bar' }), true);
   assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roller', suspensionKind: 'torsion_bar' }), false);
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('left', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), true);
@@ -5437,6 +5441,12 @@ test('uses lateral rear-facing axis for torsion-bar mounts without changing LSS 
   assert.strictEqual(wheelMountRearFacingAxis({
     drivenBy: [{ type: 'wheelMount', info: {} }]
   }, { suspensionKind: 'lss' }), 'vertical');
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'suspensionArm', info: {} }]
+  }, { kind: 'roadwheel', suspensionKind: 'vvss', mountRearFacing: true }), 'vertical');
+  assert.strictEqual(wheelMountRearFacingAxis({
+    drivenBy: [{ type: 'suspensionArm', info: {} }]
+  }, { kind: 'roadwheel', suspensionKind: 'vvss', mountRearFacing: false }), 'axle');
 });
 
 test('applies explicit rear-facing policy by running-gear family', () => {
@@ -5453,6 +5463,11 @@ test('applies explicit rear-facing policy by running-gear family', () => {
     kind: 'roadwheel',
     suspensionKind: 'vvss',
     mountRearFacing: false
+  }), false);
+  assert.strictEqual(effectiveWheelMountRearFacing({
+    kind: 'roadwheel',
+    suspensionKind: 'vvss',
+    mountRearFacing: true
   }), true);
   assert.strictEqual(effectiveWheelMountRearFacing({
     kind: 'roadwheel',
@@ -5685,9 +5700,10 @@ test('keeps locked Sprocket suspension-arm visuals at authored scale', () => {
   assert.strictEqual(dynamic.sourceForwardFacing, true);
 });
 
-test('lifts VVSS roadwheel suspension visuals above paired roadwheels without moving axle rods', () => {
+test('lifts paired roadwheel suspension visuals above paired roadwheels without moving axle rods', () => {
   const wheel = {
     kind: 'roadwheel',
+    suspensionKind: 'generic',
     mountScale: 0.67,
     diameterM: 0.3
   };
@@ -5703,6 +5719,29 @@ test('lifts VVSS roadwheel suspension visuals above paired roadwheels without mo
   assert.ok(Math.abs(mount.offset - 4.69) < 1e-12);
   assert.ok(Math.abs(arm.offset - 4.69) < 1e-12);
   assert.strictEqual(axle.offset, 0);
+});
+
+test('keeps rear-facing VVSS suspension arms below roadwheel centers without changing non-rear VVSS', () => {
+  const model = {
+    drivenBy: [{ type: 'suspensionArm', info: {} }]
+  };
+  const mount = {
+    drivenBy: [{ type: 'wheelMount', info: { maxWheelRadius: 0.35 } }]
+  };
+  const nonRear = {
+    kind: 'roadwheel',
+    suspensionKind: 'vvss',
+    mountRearFacing: false,
+    mountScale: 0.67,
+    diameterM: 0.3
+  };
+  const rear = {
+    ...nonRear,
+    mountRearFacing: true
+  };
+  assert.ok(Math.abs(roadwheelSuspensionVisualOffsetGem(model, nonRear, 20, 0.35).offset - 4.69) < 1e-12);
+  assert.strictEqual(roadwheelSuspensionVisualOffsetGem(model, rear, 20, 0.35).offset, 0);
+  assert.strictEqual(roadwheelSuspensionVisualOffsetGem(mount, rear, 20).offset, 0);
 });
 
 test('keeps LSS roadwheel suspension visuals at authored vertical offsets', () => {
