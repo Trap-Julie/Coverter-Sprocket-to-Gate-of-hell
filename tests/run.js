@@ -118,6 +118,7 @@ const {
   roadwheelSuspensionVisualOffsetGem,
   runningGearWheelPositionGem,
   mirrorSprocketRunningGearMeshSide,
+  mirrorSprocketRunningGearWheelMeshSide,
   effectiveWheelMountRearFacing,
   wheelMountRearFacingAxis,
   alignAxleRodInward,
@@ -4538,6 +4539,14 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('right'), false);
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('left', { kind: 'roadwheel', suspensionKind: 'lss' }), false);
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('right', { kind: 'roadwheel', suspensionKind: 'lss' }), true);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('left', { kind: 'roadwheel', suspensionKind: 'lss' }), false);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roadwheel', suspensionKind: 'lss' }), true);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('left', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), false);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), true);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('left', { kind: 'roller', suspensionKind: 'torsion_bar' }), true);
+  assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roller', suspensionKind: 'torsion_bar' }), false);
+  assert.strictEqual(mirrorSprocketRunningGearMeshSide('left', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), true);
+  assert.strictEqual(mirrorSprocketRunningGearMeshSide('right', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), false);
 });
 
 test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {

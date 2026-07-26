@@ -1178,6 +1178,14 @@ function mirrorSprocketRunningGearMeshSide(side, wheel = null) {
   return side === 'left';
 }
 
+function mirrorSprocketRunningGearWheelMeshSide(side, wheel = null) {
+  const torsionBarRoadwheel = wheel &&
+    wheel.kind === 'roadwheel' &&
+    String(wheel.suspensionKind || '').toLowerCase() === 'torsion_bar';
+  if (torsionBarRoadwheel) return side === 'right';
+  return mirrorSprocketRunningGearMeshSide(side, wheel);
+}
+
 function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const sprocketInstall = options.sprocketInstall;
   const gemScale = Number(options.gemScale);
@@ -1236,7 +1244,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     wheelAssets[kind] = {};
     for (const side of ['left', 'right']) {
       const sideWheel = instances.find((candidate) => candidate.kind === kind && candidate.side === side) || wheel;
-      const mirrorLateral = mirrorSprocketRunningGearMeshSide(side, sideWheel);
+      const mirrorLateral = mirrorSprocketRunningGearWheelMeshSide(side, sideWheel);
       const converted = wheelMeshFromObj(source, sideWheel, info, gemScale, materialAsset.materialName, {
         mirrorLateral
       });
@@ -1683,6 +1691,7 @@ module.exports = {
   resolveLateralPlacement,
   runningGearWheelPositionGem,
   mirrorSprocketRunningGearMeshSide,
+  mirrorSprocketRunningGearWheelMeshSide,
   effectiveWheelMountRearFacing,
   wheelMountRearFacingAxis,
   buildSprocketRunningGearAssets
