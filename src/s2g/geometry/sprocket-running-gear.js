@@ -429,12 +429,6 @@ function roadwheelSuspensionVisualOffsetGem(model, wheel, gemScale, partMaximumR
       reason: `${wheel.suspensionKind} keeps authored Sprocket suspension vertical offsets without extra wheel-radius lift`
     };
   }
-  if (isRearFacingVvssRoadwheel(wheel)) {
-    return {
-      offset: 0,
-      reason: 'VVSS rear-facing keeps authored suspension vertical offsets so arms stay below the wheel centreline'
-    };
-  }
   const driverTypes = new Set((model.drivenBy || []).map((driver) => driver.type));
   if (!driverTypes.has('wheelMount') && !driverTypes.has('suspensionArm')) {
     return { offset: 0, reason: null };

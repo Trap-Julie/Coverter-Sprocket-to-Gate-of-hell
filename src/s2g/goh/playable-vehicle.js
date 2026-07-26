@@ -246,14 +246,13 @@ function normalizeVehicleType(type) {
 function classificationProfile(type) {
   const tankInclude = '/properties/tank.ext';
   const assaultGunInclude = '/properties/tank_assaultgun.ext';
-  const armoredCarInclude = '/properties/armoredcar.ext';
   const profiles = {
     light_tank: { directory: 'tank_light', target: 'tank_light', collider: 'tank.light', tier: 'tank_light_tier2', props: 'light', propertyInclude: tankInclude },
     heavy_tank: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier2', props: 'heavy', propertyInclude: tankInclude },
     super_heavy: { directory: 'tank_heavy', target: 'tank_heavy', collider: 'tank.heavy', tier: 'tank_heavy_tier3', props: 'heavy', propertyInclude: tankInclude },
     tank_destroyer: { directory: 'tank_destroyer', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: assaultGunInclude, extraProps: ['td', '-turret', 'mantlet'] },
     assault_gun: { directory: 'tank_destroyer', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: assaultGunInclude, extraProps: ['td', '-turret', 'mantlet'] },
-    btr: { directory: 'btr', target: 'armoredcar', targetSelector: 'tank_light', collider: 'armored', tier: 'tank_light_tier2', props: 'armored_car', propertyInclude: armoredCarInclude, extraProps: ['detect_tank_light'] },
+    btr: { directory: 'btr', target: 'armoredcar', targetSelector: 'tank_light', collider: 'armored', tier: 'tank_light_tier2', props: 'armored_car', propertyInclude: tankInclude, extraProps: ['detect_tank_light'] },
     medium_tank: { directory: 'tank_medium', target: 'tank_medium', collider: 'tank.medium', tier: 'tank_medium_tier2', props: 'medium', propertyInclude: tankInclude }
   };
   return profiles[normalizeVehicleType(type)] || profiles.medium_tank;

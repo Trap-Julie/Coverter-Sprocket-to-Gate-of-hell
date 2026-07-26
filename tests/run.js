@@ -438,7 +438,8 @@ test('maps requested GoH vehicle types and custom -vehicle folders safely', () =
     modelFileName: 'fixture_visual.mdl',
     loadoutOverrides: {}
   });
-  assert.ok(btrDefinition.text.includes('(include "/properties/armoredcar.ext")'));
+  assert.ok(btrDefinition.text.includes('(include "/properties/tank.ext")'));
+  assert.ok(!btrDefinition.text.includes('(include "/properties/armoredcar.ext")'));
   assert.ok(btrDefinition.text.includes('{targetclass "armoredcar"}'));
   assert.ok(btrDefinition.text.includes('{targetSelector "tank_light"}'));
 });
@@ -5721,7 +5722,7 @@ test('lifts paired roadwheel suspension visuals above paired roadwheels without 
   assert.strictEqual(axle.offset, 0);
 });
 
-test('keeps rear-facing VVSS suspension arms below roadwheel centers without changing non-rear VVSS', () => {
+test('keeps rear-facing VVSS suspension arms lifted to the roadwheel center without changing non-rear VVSS', () => {
   const model = {
     drivenBy: [{ type: 'suspensionArm', info: {} }]
   };
@@ -5740,8 +5741,8 @@ test('keeps rear-facing VVSS suspension arms below roadwheel centers without cha
     mountRearFacing: true
   };
   assert.ok(Math.abs(roadwheelSuspensionVisualOffsetGem(model, nonRear, 20, 0.35).offset - 4.69) < 1e-12);
-  assert.strictEqual(roadwheelSuspensionVisualOffsetGem(model, rear, 20, 0.35).offset, 0);
-  assert.strictEqual(roadwheelSuspensionVisualOffsetGem(mount, rear, 20).offset, 0);
+  assert.ok(Math.abs(roadwheelSuspensionVisualOffsetGem(model, rear, 20, 0.35).offset - 4.69) < 1e-12);
+  assert.ok(Math.abs(roadwheelSuspensionVisualOffsetGem(mount, rear, 20).offset - 4.69) < 1e-12);
 });
 
 test('keeps LSS roadwheel suspension visuals at authored vertical offsets', () => {
