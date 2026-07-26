@@ -2849,6 +2849,65 @@ test('syncs torsion-bar Uniform arrays across the authored active length', () =>
   assert.strictEqual(wheels.filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left').length, 12);
 });
 
+test('spreads Panzer Tiger torsion-bar Uniform roadwheels across the authored length', () => {
+  const roadwheel = {
+    kind: 'roadwheel',
+    suspensionKind: 'torsion_bar',
+    transform: { positionM: [0, 0.025, -2.726] },
+    diameterM: 0.75,
+    widthM: 0.14,
+    spacingOnAxleM: 0.05,
+    wheelOffsetM: 0.05,
+    perAxle: 2,
+    mountScale: 0.6,
+    array: {
+      spacingMode: 0,
+      count: 6,
+      syncLengthEnabled: false,
+      perGroup: 2,
+      interleaveOverlapFraction: 0.5,
+      groupingOffset: 0,
+      spacingM: 0.135,
+      groupSpacingM: 0.25,
+      lengthM: 6,
+      xOriginM: -3,
+      xOffsetM: 0.274,
+      yOffsetM: 0.025,
+      zOffsetM: 0,
+      angleDeg: 0
+    }
+  };
+  const positions = expandedArrayPositions(roadwheel, 6);
+  assert.deepStrictEqual(positions.map((value) => Number(value.toFixed(6))), [
+    -2.2125,
+    -1.3275,
+    -0.4425,
+    0.4425,
+    1.3275,
+    2.2125
+  ]);
+  const wheels = automaticWheelInstances({
+    mobility: {
+      tracks: [{ contactLengthM: 6, rollersEnabled: false }],
+      runningGear: {
+        trackSides: [
+          { transform: { positionM: [-0.950000048, 0, 0] } },
+          { transform: { positionM: [0.950000048, 0, 0] } }
+        ],
+        sprockets: [],
+        idlers: [],
+        rollers: [],
+        roadwheels: [roadwheel]
+      }
+    }
+  });
+  const leftRoadwheelStations = [...new Set(wheels
+    .filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left')
+    .map((wheel) => Number(wheel.sourcePosition[2].toFixed(6))))].sort((left, right) => left - right);
+  assert.deepStrictEqual(leftRoadwheelStations, [-2.2125, -1.3275, -0.4425, 0.4425, 1.3275, 2.2125]);
+  assert.strictEqual(wheels.filter((wheel) => wheel.kind === 'roadwheel' && wheel.side === 'left').length, 12);
+});
+
 test('keeps 38M Toldi I torsion-bar roadwheel extents inside sprocket-idler limits', () => {
   const wheels = automaticWheelInstances({
     mobility: {
