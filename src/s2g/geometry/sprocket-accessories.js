@@ -341,6 +341,25 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
           };
         }
       }
+      for (const mount of turret.mounts || []) {
+        const trunnionsObjectVuid = Number(mount.trunnionsObjectVuid);
+        const mantletObjectVuid = Number(mount.mantletObjectVuid);
+        if (
+          (Number.isInteger(trunnionsObjectVuid) && ancestors.has(trunnionsObjectVuid)) ||
+          (Number.isInteger(mantletObjectVuid) && ancestors.has(mantletObjectVuid))
+        ) {
+          return {
+            role: `gun_${mount.globalIndex}`,
+            rig: {
+              gunPivotGem: mount.pivotGem,
+              gunLocalAxes: GUN_LOCAL_AXES,
+              trunnionsObjectVuid: mount.trunnionsObjectVuid,
+              mantletObjectVuid: mount.mantletObjectVuid,
+              virtualMantlet: true
+            }
+          };
+        }
+      }
       if (ancestors.has(Number(turret.ringObjectVuid))) {
         return {
           role: `turret_${turret.index}`,

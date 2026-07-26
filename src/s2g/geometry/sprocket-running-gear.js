@@ -1186,6 +1186,15 @@ function mirrorSprocketRunningGearWheelMeshSide(side, wheel = null) {
   return mirrorSprocketRunningGearMeshSide(side, wheel);
 }
 
+function mirrorSprocketRunningGearMountModelSide(side, wheel = null, model = null) {
+  const torsionBarModel = wheel &&
+    wheel.kind === 'roadwheel' &&
+    String(wheel.suspensionKind || '').toLowerCase() === 'torsion_bar' &&
+    modelHasDriverType(model, 'torsionBar');
+  if (torsionBarModel) return mirrorSprocketRunningGearWheelMeshSide(side, wheel);
+  return mirrorSprocketRunningGearMeshSide(side, wheel);
+}
+
 function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const sprocketInstall = options.sprocketInstall;
   const gemScale = Number(options.gemScale);
@@ -1316,7 +1325,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         gemOffset[2] = visualOffset.offset;
         const hvssRoadwheelMount = sideWheel.kind === 'roadwheel' && sideWheel.suspensionKind === 'hvss';
         const rearFacingAxis = wheelMountRearFacingAxis(model, sideWheel);
-        const mirrorLateral = mirrorSprocketRunningGearMeshSide(side, sideWheel);
+        const mirrorLateral = mirrorSprocketRunningGearMountModelSide(side, sideWheel, model);
         const transformed = transformPartModelMesh(source, model, {
           gemScale,
           partScale: sideWheel.mountScale || 1,
@@ -1692,6 +1701,7 @@ module.exports = {
   runningGearWheelPositionGem,
   mirrorSprocketRunningGearMeshSide,
   mirrorSprocketRunningGearWheelMeshSide,
+  mirrorSprocketRunningGearMountModelSide,
   effectiveWheelMountRearFacing,
   wheelMountRearFacingAxis,
   buildSprocketRunningGearAssets

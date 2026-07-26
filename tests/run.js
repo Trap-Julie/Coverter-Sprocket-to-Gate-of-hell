@@ -119,6 +119,7 @@ const {
   runningGearWheelPositionGem,
   mirrorSprocketRunningGearMeshSide,
   mirrorSprocketRunningGearWheelMeshSide,
+  mirrorSprocketRunningGearMountModelSide,
   effectiveWheelMountRearFacing,
   wheelMountRearFacingAxis,
   alignAxleRodInward,
@@ -240,6 +241,9 @@ const {
   applySecondaryWeaponOverrides,
   constrainedSecondaryMovementLimits,
   secondaryWeaponControllerDefinition,
+  secondaryWeaponTurretControllerDefinition,
+  secondaryWeaponMantletControllerDefinition,
+  applyLinkedFireGroups,
   selectGohAmmoType,
   sprocketMainAmmunitionProfile,
   vehicleUtilityInventoryProfile,
@@ -762,6 +766,127 @@ test('plans independent bones for multiple turret rings and gun mounts', () => {
   assert.deepStrictEqual(plan.turrets.flatMap((turret) => turret.guns.map((gun) => gun.bone)), ['gun_rot', 'gun_rot1']);
 });
 
+test('keeps a cannonless armed turret as a mobile turret-only rig', () => {
+  const transform = (positionM) => ({
+    positionM, rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1
+  });
+  const ir = {
+    scene: { nodes: [
+      { objectVuid: 0, parentVuid: -1, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 10, parentVuid: 0, tags: ['turretRing'], transform: transform([0, 0, 1]) },
+      { objectVuid: 13, parentVuid: 10, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 30, parentVuid: 13, tags: ['decoration'], transform: transform([0, 0, 0.4]) }
+    ] },
+    structures: [{ objectVuid: 0, role: 'hull' }, { objectVuid: 13, role: 'turret' }],
+    weapons: []
+  };
+  const plan = resolveWeaponRigPlan(ir, 20);
+  assert.strictEqual(plan.profile, 'AUXILIARY_TURRETS');
+  assert.strictEqual(plan.turretCount, 1);
+  assert.strictEqual(plan.turretGunCount, 0);
+  assert.strictEqual(plan.turrets[0].bone, 'turret');
+  assert.deepStrictEqual(plan.turrets[0].structureVuids, [13]);
+
+  const mesh = {
+    material: 's2g_vehicle.mtl',
+    vertices: Array.from({ length: 6 }, (_unused, index) => ({
+      position: [index, 0, 0],
+      normal: [1, 0, 0],
+      uv: [0, 0]
+    })),
+    indices: [0, 1, 2, 3, 4, 5],
+    structures: ir.structures.map((structure, index) => ({
+      ...structure,
+      vertexStart: index * 3,
+      vertexCount: 3,
+      triangleStart: index,
+      triangleCount: 1
+    }))
+  };
+  const split = splitMeshForWeaponRigPlan(mesh, plan);
+  assert.deepStrictEqual(split.parts.map((part) => part.id), ['hull', 'turret_1']);
+  assert.deepStrictEqual(split.parts.map((part) => part.bone), ['body', 'turret']);
+
+  const controller = secondaryWeaponTurretControllerDefinition({
+    weapons: [{ operable: true, rigRole: 'turret_1' }]
+  }, plan);
+  assert.ok(controller.includes('{bone "turret"'));
+  assert.ok(controller.includes('{limits -180 180}'));
+  assert.ok(controller.includes('("turret_medium" power_traverse(24))'));
+  assert.strictEqual(secondaryWeaponTurretControllerDefinition({
+    weapons: [{ operable: true, rigRole: 'body' }]
+  }, plan), '');
+});
+
+test('keeps cannonless mantlet children on a generated mantlet bone', () => {
+  const transform = (positionM) => ({
+    positionM, rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1
+  });
+  const layingDriveData = {
+    layingDrive: {
+      blueprint: {
+        elevation: { min: -1.5, max: 36 },
+        azimuth: { min: 0, max: 0 }
+      }
+    }
+  };
+  const ir = {
+    scene: { nodes: [
+      { objectVuid: 0, parentVuid: -1, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 10, parentVuid: 0, tags: ['turretRing'], transform: transform([0.2, 1, 1.2]) },
+      { objectVuid: 13, parentVuid: 10, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 18, parentVuid: 13, tags: ['mantlet'], transform: transform([0, 0.2, 0.4]) },
+      { objectVuid: 19, parentVuid: 18, tags: ['layingDrive'], componentData: layingDriveData, transform: transform([0, 0, 0]) },
+      { objectVuid: 20, parentVuid: 18, tags: ['trunnions'], transform: transform([0, 0, 0]) },
+      { objectVuid: 21, parentVuid: 20, tags: ['plateStructure'], transform: transform([0, 0, 0]) },
+      { objectVuid: 22, parentVuid: 21, tags: [], transform: transform([0.1, 0.2, 0.3]) }
+    ] },
+    structures: [
+      { objectVuid: 0, role: 'hull' },
+      { objectVuid: 13, role: 'turret' },
+      { objectVuid: 21, role: 'gun_mount' }
+    ],
+    weapons: []
+  };
+  const plan = resolveWeaponRigPlan(ir, 20);
+  assert.strictEqual(plan.profile, 'AUXILIARY_TURRETS');
+  assert.strictEqual(plan.turrets[0].guns.length, 0);
+  assert.strictEqual(plan.turrets[0].mounts.length, 1);
+  assert.strictEqual(plan.turrets[0].mounts[0].bone, 'gun_rot');
+  assert.deepStrictEqual(plan.turrets[0].mounts[0].gunMountStructureVuids, [21]);
+  assert.deepStrictEqual(plan.turrets[0].mounts[0].elevationDeg, { min: -1.5, max: 36 });
+
+  const mesh = {
+    material: 's2g_vehicle.mtl',
+    vertices: Array.from({ length: 9 }, (_unused, index) => ({
+      position: [index, 0, 0],
+      normal: [1, 0, 0],
+      uv: [0, 0]
+    })),
+    indices: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+    structures: ir.structures.map((structure, index) => ({
+      ...structure,
+      vertexStart: index * 3,
+      vertexCount: 3,
+      triangleStart: index,
+      triangleCount: 1
+    }))
+  };
+  const split = splitMeshForWeaponRigPlan(mesh, plan);
+  assert.deepStrictEqual(split.parts.map((part) => part.id), ['hull', 'turret_1', 'gun_mount_1']);
+  assert.deepStrictEqual(split.parts.map((part) => part.bone), ['body', 'turret', 'gun_rot']);
+
+  const nodesById = new Map(ir.scene.nodes.map((node) => [node.objectVuid, node]));
+  const binding = accessoryRigBinding(ir.scene.nodes.find((node) => node.objectVuid === 22), nodesById, null, plan);
+  assert.strictEqual(binding.role, 'gun_1');
+  assert.strictEqual(binding.rig.virtualMantlet, true);
+  const controller = secondaryWeaponMantletControllerDefinition({
+    weapons: [{ operable: true, rigRole: 'gun_1' }]
+  }, plan);
+  assert.ok(controller.includes('{bone "gun_rot"'));
+  assert.ok(controller.includes('{limits -1.5 36}'));
+});
+
 test('keeps casemate cannon rig separate from an MG-only auxiliary turret ring', () => {
   const transform = (positionM) => ({
     positionM, rotationRaw: [0, 0, 0, 0], scale: [1, 1, 1], mirrorVuid: -1
@@ -1079,6 +1204,40 @@ test('maps multiple cannons sharing one turret mount to separate GoH places', ()
   assert.ok(definition.includes('{place "gun1"'));
   assert.ok(definition.includes('{foresight "foresight2"}'));
   assert.ok(definition.includes('{type "coaxial"}'));
+});
+
+test('links explicitly grouped cannons and machine guns to one gunner only when configured', () => {
+  const cannons = [
+    { index: 1, objectVuid: 15, place: 'gun', gunnerPlace: 'gunner', chargerPlace: 'charger', aiInManual: false },
+    { index: 2, objectVuid: 16, place: 'gun1', gunnerPlace: 'commander', chargerPlace: 'charger2', aiInManual: false }
+  ];
+  const secondaryWeapons = {
+    weapons: [
+      { place: 's2g_mgun1', sourceObjectVuid: 248, operable: true, operator: { gohPlace: 'charger' } },
+      { place: 's2g_mgun2', sourceObjectVuid: 250, operable: true, operator: { gohPlace: 'commander' } }
+    ]
+  };
+  const unchanged = applyLinkedFireGroups(cannons, secondaryWeapons, {});
+  assert.deepStrictEqual(unchanged.cannons, cannons);
+  assert.deepStrictEqual(unchanged.secondaryWeapons, secondaryWeapons);
+
+  const grouped = applyLinkedFireGroups(cannons, secondaryWeapons, {
+    cannons: [{ weaponIndex: 0, linkedFireGroup: 'aa_main' }],
+    machineGuns: [{ sourceObjectVuid: 248, linkedFireGroup: 'aa_main' }],
+    linkedFireGroups: [{ id: 'aa_aux', gunnerPlace: 'gunner', machineGuns: [250], cannons: [1] }]
+  });
+  assert.strictEqual(grouped.cannons[0].gunnerPlace, 'gunner');
+  assert.strictEqual(grouped.secondaryWeapons.weapons[0].operator.gohPlace, 'gunner');
+  assert.strictEqual(grouped.cannons[1].gunnerPlace, 'gunner');
+  assert.strictEqual(grouped.cannons[1].linkedFireGroup, 'aa_aux');
+  assert.strictEqual(grouped.secondaryWeapons.weapons[1].operator.gohPlace, 'gunner');
+  assert.deepStrictEqual(grouped.secondaryWeapons.linkedFireGroups.map((entry) => entry.id), ['aa_main', 'aa_aux']);
+
+  const pairedCannons = applyLinkedFireGroups(cannons, { weapons: [] }, {
+    linkedFireGroups: [{ id: 'dual', gunnerPlace: 'gunner', cannons: [0, 1] }]
+  });
+  assert.deepStrictEqual(pairedCannons.cannons.map((cannon) => cannon.gunnerPlace), ['gunner', 'gunner']);
+  assert.strictEqual(pairedCannons.cannons[1].aiInManual, true);
 });
 
 test('maps independent turret cannons and shares same-caliber vehicle ammunition', () => {
@@ -4547,6 +4706,26 @@ test('derives automatic wheel positions and track bounds from the Sprocket IR', 
   assert.strictEqual(mirrorSprocketRunningGearWheelMeshSide('right', { kind: 'roller', suspensionKind: 'torsion_bar' }), false);
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('left', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), true);
   assert.strictEqual(mirrorSprocketRunningGearMeshSide('right', { kind: 'roadwheel', suspensionKind: 'torsion_bar' }), false);
+  assert.strictEqual(mirrorSprocketRunningGearMountModelSide(
+    'left',
+    { kind: 'roadwheel', suspensionKind: 'torsion_bar' },
+    { drivenBy: [{ type: 'torsionBar' }] }
+  ), false);
+  assert.strictEqual(mirrorSprocketRunningGearMountModelSide(
+    'right',
+    { kind: 'roadwheel', suspensionKind: 'torsion_bar' },
+    { drivenBy: [{ type: 'torsionBar' }] }
+  ), true);
+  assert.strictEqual(mirrorSprocketRunningGearMountModelSide(
+    'left',
+    { kind: 'roadwheel', suspensionKind: 'torsion_bar' },
+    { drivenBy: [{ type: 'axleRod' }] }
+  ), true);
+  assert.strictEqual(mirrorSprocketRunningGearMountModelSide(
+    'right',
+    { kind: 'roadwheel', suspensionKind: 'torsion_bar' },
+    { drivenBy: [{ type: 'axleRod' }] }
+  ), false);
 });
 
 test('maps paired VVSS roadwheels as four wheels per suspension bogie', () => {

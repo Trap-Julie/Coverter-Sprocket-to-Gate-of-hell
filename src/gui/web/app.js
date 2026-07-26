@@ -137,6 +137,9 @@ const I18N = {
     match: 'match',
     capacity: 'capacity',
     sharedInventory: 'Inventory shared with cannon {index}. Firing remains independent.',
+    linkedFireGroup: 'Linked fire group',
+    linkedFireGroupHelp: 'Same non-empty group name assigns those weapons to one gunner.',
+    linkedGroupPlaceholder: 'optional group',
     noCompatibleAmmo: 'No compatible shell type detected.',
     capacityExceeded: 'Quantity exceeds the Sprocket rack capacity.',
     gohGunTop5: 'GoH gun (TOP 5)',
@@ -317,6 +320,9 @@ const I18N = {
     match: 'correspondance',
     capacity: 'capacité',
     sharedInventory: 'Inventaire partagé avec le canon {index}. Le tir reste indépendant.',
+    linkedFireGroup: 'Groupe de tir lie',
+    linkedFireGroupHelp: 'Le meme nom non vide affecte ces armes au meme tireur.',
+    linkedGroupPlaceholder: 'groupe optionnel',
     noCompatibleAmmo: 'Aucun type d’obus compatible détecté.',
     capacityExceeded: 'La quantité dépasse la capacité du rack Sprocket.',
     gohGunTop5: 'Canon GoH (TOP 5)',
@@ -675,6 +681,19 @@ function labeledField(labelText, input, className = '') {
   return label;
 }
 
+function linkedFireGroupField(className, value = '') {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = className;
+  input.placeholder = t('linkedGroupPlaceholder');
+  input.maxLength = 40;
+  input.value = value || '';
+  input.addEventListener('input', refreshInventorySummary);
+  const field = labeledField(t('linkedFireGroup'), input, 'full');
+  field.append(createElement('span', 'editor-help', t('linkedFireGroupHelp')));
+  return field;
+}
+
 function fillCustomDefaults(section, defaults) {
   if (!defaults) return;
   section.querySelector('.custom-velocity').value = String(defaults.velocityMps);
@@ -931,6 +950,7 @@ function renderLoadout(analysis) {
       });
       card.append(labeledField(t('gohGunTop5'), select, 'full'));
     }
+    card.append(linkedFireGroupField('cannon-fire-group', cannon.linkedFireGroup));
     card.append(createElement('div', 'cannon-loadout-body'));
     renderCannonLoadoutFields(card, cannon, selectedCannonChoice(cannon, cannon.selectedGunId));
     elements.cannonEditor.append(card);
@@ -989,7 +1009,13 @@ function renderLoadout(analysis) {
       angles.append(labeledField(label, input));
     }
     const angleError = createElement('p', 'mg-angle-error', t('mgAngleInvalid'));
-    card.append(fields, createElement('p', 'editor-help', t('mgAnglesHelp')), angles, angleError);
+    card.append(
+      fields,
+      linkedFireGroupField('mg-fire-group', weapon.linkedFireGroup),
+      createElement('p', 'editor-help', t('mgAnglesHelp')),
+      angles,
+      angleError
+    );
     updateMgAngleLimits(card, false);
     elements.mgEditor.append(card);
   }
@@ -1086,6 +1112,8 @@ function serializeLoadout() {
           selectedGunId: card.querySelector('.gun-choice')
             ? card.querySelector('.gun-choice').value
             : card.dataset.selectedGunId || undefined,
+          linkedFireGroup: card.querySelector('.cannon-fire-group') &&
+            card.querySelector('.cannon-fire-group').value.trim() || undefined,
           ammunition: [...card.querySelectorAll('.ammo-rounds')].map((input) => ({
             type: input.dataset.ammoType,
             rounds: Math.max(0, Math.floor(Number(input.value) || 0))
@@ -1098,6 +1126,8 @@ function serializeLoadout() {
       sourceObjectVuid: Number(card.dataset.objectVuid),
       kind: card.querySelector('.mg-kind').value,
       reserveRounds: Math.max(0, Math.floor(Number(card.querySelector('.mg-reserve').value) || 0)),
+      linkedFireGroup: card.querySelector('.mg-fire-group') &&
+        card.querySelector('.mg-fire-group').value.trim() || undefined,
       movementLimitsDeg: {
         leftDeg: Number(card.querySelector('.mg-left').value),
         rightDeg: Number(card.querySelector('.mg-right').value),

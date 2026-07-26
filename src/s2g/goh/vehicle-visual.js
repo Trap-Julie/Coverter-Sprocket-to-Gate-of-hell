@@ -1268,11 +1268,12 @@ function multiRiggedHullFragment(
   hullLiftGem = 0,
   crewSeatBones = null
 ) {
-  if (!rigPlan || !riggedGeometry || !sprocketWeapons) return '';
+  if (!rigPlan || !riggedGeometry) return '';
   const parts = new Map(riggedGeometry.parts.map((part) => [part.id, part]));
   const hull = parts.get('hull');
   if (!hull) return '';
-  const weaponByIndex = new Map((sprocketWeapons.profile.weapons || [])
+  const weaponByIndex = new Map((sprocketWeapons && sprocketWeapons.profile &&
+    sprocketWeapons.profile.weapons || [])
     .map((weapon) => [Number(weapon.index), weapon]));
   const bodyDecals = (sprocketTextures && sprocketTextures.instances || [])
     .filter((instance) => instance.role === 'body')
@@ -1281,20 +1282,20 @@ function multiRiggedHullFragment(
   const turretBlocks = rigPlan.turrets.map((turret) => {
     const turretPart = parts.get(`turret_${turret.index}`);
     const turretRole = `turret_${turret.index}`;
-    const gunBlocks = turret.guns.map((gun) => {
+    const gunBlock = (gun, weapon = null) => {
       const gunPart = parts.get(`gun_mount_${gun.globalIndex}`);
-      const weapon = weaponByIndex.get(Number(gun.globalIndex));
       const gunRole = `gun_${gun.globalIndex}`;
+      const elevation = gun.elevationDeg || { min: -10, max: 25 };
       return [
         `  {bone revolute "${gun.bone}"`,
         `    {parameters "id=${gun.modelBone};"}`,
-        `    {limits ${gun.elevationDeg.min} ${gun.elevationDeg.max}}`,
+        `    {limits ${elevation.min} ${elevation.max}}`,
         '    {speed 0.008}',
         '    {matrix34',
         '      1 0 0',
         '      0 0 1',
         '      0 -1 0',
-        `      ${gun.pivotInTurretGem.join(' ')}`,
+        `      ${(gun.pivotInTurretGem || [0, 0, 0]).join(' ')}`,
         '    }',
         gunPart ? `    {VolumeView "${gunPart.fileName}"}` : null,
         volumeViewsForAsset(sprocketAccessories && sprocketAccessories.assets[gunRole], '    '),
@@ -1313,7 +1314,11 @@ function multiRiggedHullFragment(
         weapon ? '    }' : null,
         '  }'
       ].filter(Boolean).join('\n');
-    }).join('\n');
+    };
+    const gunBlocks = [
+      ...turret.guns.map((gun) => gunBlock(gun, weaponByIndex.get(Number(gun.globalIndex)))),
+      ...(turret.mounts || []).map((mount) => gunBlock(mount))
+    ].join('\n');
     return [
       `{bone revolute "${turret.bone}"`,
       `  {parameters "id=${turret.bone};"}`,
@@ -2165,20 +2170,24 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   );
   if (includeProceduralParts) appendProceduralParts(mesh, vehicleIr);
   fs.mkdirSync(paths.entityDirectory, { recursive: true });
-  const weaponRigPlan = includeProceduralParts
-    ? null
-    : resolveWeaponRigPlan(vehicleIr, mesh.statistics.scale);
-  const multiRigPlan = weaponRigPlan && weaponRigPlan.profile === 'MULTI_TURRET'
-    ? weaponRigPlan
-    : null;
-  const auxiliaryRigPlan = weaponRigPlan &&
-    weaponRigPlan.profile !== 'MULTI_TURRET' &&
-    Number(weaponRigPlan.auxiliaryTurretCount) > 0
-    ? weaponRigPlan
-    : null;
   const primaryRig = includeProceduralParts
     ? null
     : resolvePrimaryTurretRig(vehicleIr, mesh.statistics.scale);
+  const weaponRigPlan = includeProceduralParts
+    ? null
+    : resolveWeaponRigPlan(vehicleIr, mesh.statistics.scale);
+  const turretOnlyRigPlan = !primaryRig && weaponRigPlan && weaponRigPlan.profile === 'AUXILIARY_TURRETS'
+    ? weaponRigPlan
+    : null;
+  const multiRigPlan = weaponRigPlan &&
+    (weaponRigPlan.profile === 'MULTI_TURRET' || turretOnlyRigPlan)
+    ? weaponRigPlan
+    : null;
+  const auxiliaryRigPlan = weaponRigPlan &&
+    !multiRigPlan &&
+    Number(weaponRigPlan.auxiliaryTurretCount) > 0
+    ? weaponRigPlan
+    : null;
   const riggedGeometry = multiRigPlan
     ? splitMeshForWeaponRigPlan(mesh, multiRigPlan)
     : primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig, auxiliaryRigPlan) : null;
@@ -2206,7 +2215,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       : null;
   const runningGear = sprocketRunningGear || vanillaRunningGear;
   const sprocketWeapons = includeSprocketRunningGear
-    ? multiRigPlan
+    ? multiRigPlan && multiRigPlan.profile === 'MULTI_TURRET'
       ? buildSprocketMultiWeaponAssets(vehicleIr, paths.entityDirectory, {
         gemScale: mesh.statistics.scale,
         rigPlan: multiRigPlan,
@@ -2297,7 +2306,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     : staticPlayableVolumeFragment(mesh, runningGear);
   const ballisticCollision = enrichBallisticCollisionProfile(ballisticCollisionBase, physicalVolumes);
   const crewEntries = crewEntryFragment(mesh, runningGear);
-  const crewSeatBones = primaryRig || !riggedGeometry
+  const crewSeatBones = primaryRig || multiRigPlan || !riggedGeometry
     ? crewSeatBoneFragment(
       vehicleIr,
       mesh,
