@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sprocket to Gates of Hell Converter</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark">S2G</div>
+        <div>
+          <p class="eyebrow" data-i18n="brandEyebrow">Native converter</p>
+          <strong data-i18n="brandName">Sprocket → GoH</strong>
+        </div>
+      </div>
+      <nav class="side-nav">
+        <button class="nav-item active" type="button" data-nav-target="setup"><span>01</span><span data-i18n="navSetup">Setup</span></button>
+        <button class="nav-item" type="button" data-nav-target="vehicle"><span>02</span><span data-i18n="navVehicle">Vehicle</span></button>
+        <button class="nav-item" type="button" data-nav-target="loadout"><span>03</span><span data-i18n="navLoadout">Loadout</span></button>
+        <button class="nav-item" type="button" data-nav-target="preview"><span>04</span><span data-i18n="navPreview">Preview</span></button>
+        <button class="nav-item" type="button" data-nav-target="export"><span>05</span><span data-i18n="navExport">Export</span></button>
+        <button class="nav-item" type="button" data-nav-target="logs"><span>06</span><span data-i18n="navLogs">Logs / Tools</span></button>
+      </nav>
+      <div class="workflow-card">
+        <p class="eyebrow" data-i18n="workflowTitle">Workflow</p>
+        <ol>
+          <li data-i18n="workflowSetup">Detect paths</li>
+          <li data-i18n="workflowVehicle">Select vehicle</li>
+          <li data-i18n="workflowConfigure">Configure loadout</li>
+          <li data-i18n="workflowConvert">Convert and install</li>
+        </ol>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div>
+          <h1 data-i18n="appTitle">Sprocket to Gates of Hell Converter</h1>
+          <p id="currentVehicle" class="topbar-subtitle" data-i18n="noVehicleSelected">No vehicle selected</p>
+        </div>
+        <div class="topbar-actions">
+          <div id="connection" class="status-pill waiting"><i></i> <span data-i18n="initializing">Initializing</span></div>
+          <label class="language-control">
+            <span data-i18n="language">Language</span>
+            <select id="languageSelect" aria-label="Language">
+              <option value="en">EN</option>
+              <option value="fr">FR</option>
+            </select>
+          </label>
+        </div>
+      </header>
+
+      <main class="screen-stack">
+        <section id="setupScreen" class="panel app-screen active" data-screen="setup">
+          <div class="section-heading">
+            <div><span class="step">01</span><h2 data-i18n="setupTitle">Setup</h2></div>
+            <button id="detectPaths" class="button ghost" type="button" data-i18n="detectPaths">Detect paths</button>
+          </div>
+          <div class="status-grid">
+            <div class="status-card"><span data-i18n="sprocket">Sprocket</span><strong id="sprocketStatus">—</strong></div>
+            <div class="status-card"><span data-i18n="goh">Gates of Hell</span><strong id="gohStatus">—</strong></div>
+            <div class="status-card"><span data-i18n="blueprints">Blueprints</span><strong id="factionsStatus">—</strong></div>
+          </div>
+          <details class="advanced-panel" open>
+            <summary data-i18n="editPaths">Edit installation paths</summary>
+            <div class="path-grid">
+              <label><span data-i18n="sprocketPath">Sprocket path</span><input id="sprocketPath" type="text" spellcheck="false"></label>
+              <label><span data-i18n="gohPath">Gates of Hell path</span><input id="gohPath" type="text" spellcheck="false"></label>
+              <label class="wide"><span data-i18n="factionsPath">Sprocket factions path</span><input id="factionsPath" type="text" spellcheck="false"></label>
+            </div>
+          </details>
+        </section>
+
+        <section id="vehicleScreen" class="panel app-screen" data-screen="vehicle">
+          <div class="section-heading">
+            <div><span class="step">02</span><h2 data-i18n="vehicleTitle">Vehicle</h2></div>
+            <span id="vehicleCount" class="subtle" data-i18n="loading">Loading…</span>
+          </div>
+          <div class="vehicle-layout">
+            <div class="vehicle-primary">
+              <label class="wide"><span data-i18n="blueprint">Blueprint</span>
+                <select id="vehicleSelect"><option value="" data-i18n="chooseVehicle">Choose a vehicle…</option></select>
+              </label>
+              <div class="summary-card">
+                <p class="eyebrow" data-i18n="selectedVehicle">Selected vehicle</p>
+                <h3 id="selectedVehicleName" data-i18n="none">None</h3>
+                <dl>
+                  <div><dt data-i18n="faction">Faction</dt><dd id="selectedVehicleFaction">—</dd></div>
+                  <div><dt data-i18n="vehicleType">Vehicle type</dt><dd id="selectedVehicleType">—</dd></div>
+                  <div><dt data-i18n="blueprintState">Blueprint</dt><dd id="selectedBlueprintState">—</dd></div>
+                </dl>
+              </div>
+            </div>
+            <div class="vehicle-config">
+              <div class="form-grid compact">
+                <label><span data-i18n="modName">Mod name</span><input id="modName" type="text" value="sprocket_vehicle" spellcheck="false"></label>
+                <label><span data-i18n="scale">GEM scale</span><input id="scale" type="number" min="5" max="100" step="0.5" value="20"></label>
+                <label><span data-i18n="vehicleType">Vehicle type</span>
+                  <select id="vehicleType">
+                    <option value="" data-i18n="autoSprocket">Auto Sprocket</option>
+                    <option value="light_tank">Light tank</option>
+                    <option value="medium_tank">Medium tank</option>
+                    <option value="heavy_tank">Heavy tank</option>
+                    <option value="btr">BTR / armored car</option>
+                    <option value="tank_destroyer">Tank destroyer</option>
+                    <option value="spg">SPG / assault gun</option>
+                  </select>
+                </label>
+              </div>
+              <div class="destination-card">
+                <p class="eyebrow" data-i18n="exportDestination">Export destination</p>
+                <strong id="exportDestination">—</strong>
+                <p class="editor-help" data-i18n="destinationHelp">Default destination is resolved from the Sprocket faction. Advanced settings can override it.</p>
+              </div>
+              <details class="advanced-panel">
+                <summary data-i18n="advancedSettings">Advanced settings</summary>
+                <div class="form-grid">
+                  <label class="wide"><span data-i18n="vehicleFolder">Folder under -vehicle</span><input id="vehicleFolder" type="text" data-i18n-placeholder="vehicleFolderPlaceholder" placeholder="example: s2g/hungary/tank_light" spellcheck="false"></label>
+                  <label class="wide"><span data-i18n="localModPath">Existing local mod</span><input id="localModPath" type="text" data-i18n-placeholder="localModPathPlaceholder" placeholder="example: E:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\mods\my_local_mod" spellcheck="false"></label>
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <section id="loadoutPanel" class="panel app-screen loadout-panel hidden" data-screen="loadout">
+          <div class="section-heading">
+            <div><span class="step">03</span><h2 data-i18n="loadoutTitle">Loadout</h2></div>
+            <span id="auditStatus" class="audit-badge" data-i18n="analysis">Analysis</span>
+          </div>
+          <p id="loadoutSummary" class="loadout-summary" data-i18n="loadoutSummaryIdle">Analyze a blueprint to configure armament, crew, ammunition and audio.</p>
+          <div class="tabbar" role="tablist">
+            <button class="tab-button active" type="button" data-loadout-tab="armament" data-i18n="tabArmament">Armament</button>
+            <button class="tab-button" type="button" data-loadout-tab="mgs" data-i18n="tabMgs">Machine guns</button>
+            <button class="tab-button" type="button" data-loadout-tab="crew" data-i18n="tabCrew">Crew</button>
+            <button class="tab-button" type="button" data-loadout-tab="engine" data-i18n="tabEngine">Engine / Audio</button>
+          </div>
+          <div class="loadout-tab-panel active" data-loadout-panel="armament">
+            <div class="editor-title"><h3 data-i18n="cannonsAmmo">Cannons and ammunition</h3><span id="ammoTotal" class="subtle"></span></div>
+            <div id="cannonEditor" class="editor-grid wide-cards"></div>
+          </div>
+          <div class="loadout-tab-panel" data-loadout-panel="mgs">
+            <div class="editor-title"><h3 data-i18n="mgPositions">3D MG positions</h3><span id="mgTotal" class="subtle"></span></div>
+            <p class="editor-help" data-i18n="mgHelp">Each MG uses the Sprocket decoration position, orientation and calculated movement limits.</p>
+            <div id="mgEditor" class="editor-grid"></div>
+          </div>
+          <div class="loadout-tab-panel" data-loadout-panel="crew">
+            <div class="editor-title"><h3 data-i18n="visibleCrew">Visible crew</h3><span id="crewTotal" class="subtle"></span></div>
+            <p class="editor-help" data-i18n="crewHelp">Visible crew can be seen and exposed outside the vehicle. Internal crew remains protected inside.</p>
+            <div id="crewEditor" class="editor-grid"></div>
+          </div>
+          <div class="loadout-tab-panel" data-loadout-panel="engine">
+            <div class="engine-panel">
+              <div>
+                <h3 data-i18n="engineSound">Engine sound</h3>
+                <p class="editor-help" data-i18n="engineHelp">Auto keeps the current behavior. You can force a vanilla GoH engine profile.</p>
+              </div>
+              <label><span data-i18n="engineProfile">Engine profile</span><select id="engineSound"></select></label>
+            </div>
+            <span id="engineSoundHint" class="subtle"></span>
+          </div>
+        </section>
+
+        <section id="previewPanel" class="panel app-screen preview-panel hidden" data-screen="preview">
+          <div class="section-heading compact">
+            <div><span class="step">04</span><h2 data-i18n="previewTitle">3D Preview</h2></div>
+            <span id="previewStatus" class="subtle" data-i18n="noConversionLoaded">No conversion loaded</span>
+          </div>
+          <canvas id="previewCanvas" width="1060" height="560" aria-label="Converted vehicle 3D preview"></canvas>
+          <p id="previewMeta" class="editor-help" data-i18n="previewIdle">Convert the vehicle to inspect the generated GoH mesh before installation.</p>
+        </section>
+
+        <section id="exportScreen" class="panel app-screen" data-screen="export">
+          <div class="section-heading compact">
+            <div><span class="step">05</span><h2 data-i18n="exportTitle">Export</h2></div>
+            <strong id="progressPercent">0 %</strong>
+          </div>
+          <div class="review-card">
+            <div class="editor-title">
+              <div>
+                <p class="eyebrow" data-i18n="reviewTitle">Final review</p>
+                <h3 data-i18n="reviewHeading">Ready to convert</h3>
+              </div>
+            </div>
+            <p class="editor-help" data-i18n="reviewHelp">Check the selected configuration before generating the Gates of Hell files.</p>
+            <dl class="review-grid">
+              <div><dt data-i18n="reviewVehicle">Vehicle</dt><dd id="reviewVehicle">—</dd></div>
+              <div><dt data-i18n="reviewFaction">Faction</dt><dd id="reviewFaction">—</dd></div>
+              <div><dt data-i18n="reviewTargetMod">Target mod</dt><dd id="reviewMod">—</dd></div>
+              <div><dt data-i18n="reviewDestination">Destination</dt><dd id="reviewDestination">—</dd></div>
+              <div><dt data-i18n="reviewCannon">Cannon</dt><dd id="reviewCannon">—</dd></div>
+              <div><dt data-i18n="reviewAmmo">Ammunition</dt><dd id="reviewAmmo">—</dd></div>
+              <div><dt data-i18n="reviewMgs">MGs</dt><dd id="reviewMgs">—</dd></div>
+              <div><dt data-i18n="reviewCrew">Visible crew</dt><dd id="reviewCrew">—</dd></div>
+              <div><dt data-i18n="reviewEngine">Engine</dt><dd id="reviewEngine">—</dd></div>
+            </dl>
+            <div class="actions review-actions">
+              <button id="convertButton" class="button primary final-convert" type="button" data-i18n="convertVehicle">Convert vehicle</button>
+              <button id="cancelButton" class="button danger" type="button" disabled data-i18n="cancel">Cancel</button>
+            </div>
+          </div>
+          <div class="progress-card">
+            <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+            <div class="progress-copy">
+              <span id="progressStage" data-i18n="ready">Ready</span>
+              <span id="progressMessage" data-i18n="selectBlueprintStart">Select a blueprint to begin.</span>
+            </div>
+          </div>
+          <div class="actions export-actions">
+            <button id="previewButton" class="button ghost" type="button" disabled data-i18n="openPreview">Open preview</button>
+            <button id="installButton" class="button accent" type="button" disabled data-i18n="installToGoh">Install to Gates of Hell</button>
+          </div>
+          <div class="maintenance-card">
+            <p class="eyebrow" data-i18n="maintenance">Maintenance</p>
+            <div class="actions">
+              <button id="uninstallButton" class="button ghost" type="button" disabled data-i18n="uninstall">Uninstall</button>
+              <button id="restoreButton" class="button ghost" type="button" disabled data-i18n="restoreBackup">Restore backup</button>
+              <button id="cacheButton" class="button ghost" type="button" data-i18n="clearCache">Clear managed cache</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="logsScreen" class="panel app-screen" data-screen="logs">
+          <div class="section-heading compact">
+            <div><span class="step">06</span><h2 data-i18n="logsTitle">Logs and tools</h2></div>
+            <button id="clearLog" class="text-button" type="button" data-i18n="clearDisplay">Clear display</button>
+          </div>
+          <div id="log" class="log" role="log" aria-live="polite"><p class="muted" data-i18n="noOperation">No operation running.</p></div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <div id="toast" class="toast" aria-live="assertive"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

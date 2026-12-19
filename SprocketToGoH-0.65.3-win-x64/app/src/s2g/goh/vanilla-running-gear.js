@@ -1,0 +1,309 @@
+'use strict';
+
+const path = require('path');
+const { PakArchive } = require('./pak-reader');
+const {
+  roadwheelLongitudinalAxleStepM,
+  roadwheelLateralAxleStepM,
+  wheelArrayHeightAtM,
+  wheelArrayLateralOffsetM,
+  automaticWheelInstances: layoutAutomaticWheelInstances,
+  sprocketTrackEnvelope: layoutSprocketTrackEnvelope
+} = require('../geometry/sprocket-running-gear-layout');
+
+const AUTOMATIC_RUNNING_GEAR_PROFILES = {
+  t35auto: {
+    id: 't35auto',
+    archiveRelativePath: path.join('resource', 'entity', '-vehicle.pak'),
+    sourceDirectory: '-vehicle/ussr/tank_heavy/t35',
+    trackFiles: { left: 'trackl.ply', right: 'trackr.ply' },
+    wheelFiles: {
+      sprocket: { left: 'wheell1.ply', right: 'wheelr1.ply' },
+      idler: { left: 'wheell17.ply', right: 'wheelr17.ply' },
+      roller: { left: 'wheell11.ply', right: 'wheelr11.ply' },
+      roadwheel: { left: 'wheell3.ply', right: 'wheelr3.ply' }
+    }
+  }
+};
+
+const RUNNING_GEAR_PROFILES = {
+  t35: {
+    id: 't35',
+    archiveRelativePath: path.join('resource', 'entity', '-vehicle.pak'),
+    sourceDirectory: '-vehicle/ussr/tank_heavy/t35',
+    modelFile: 't35.mdl',
+    // Aligns the T-35 track bounds to z=0 and centers their 190-unit length.
+    rootPosition: [0.7512, 0, 24.3893],
+    trackBounds: {
+      size: [190.15, 9.79, 34.54]
+    },
+    directWheelNames: [1, 2, 11, 12, 13, 14, 15, 16, 17],
+    outboardOffset: 0
+  },
+  t35wide8: {
+    id: 't35wide8',
+    archiveRelativePath: path.join('resource', 'entity', '-vehicle.pak'),
+    sourceDirectory: '-vehicle/ussr/tank_heavy/t35',
+    modelFile: 't35.mdl',
+    rootPosition: [0.7512, 0, 24.3893],
+    trackBounds: {
+      size: [190.15, 9.79, 34.54]
+    },
+    directWheelNames: [1, 2, 11, 12, 13, 14, 15, 16, 17],
+    outboardOffset: 8
+  }
+};
+
+function extractBraceBlock(source, startIndex) {
+  const start = source.indexOf('{', startIndex);
+  if (start < 0) throw new Error('SDL block opening brace not found.');
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let index = start; index < source.length; index += 1) {
+    const character = source[index];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') quoted = false;
+      continue;
+    }
+    if (character === '"') {
+      quoted = true;
+      continue;
+    }
+    if (character === '{') depth += 1;
+    else if (character === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, index + 1);
+    }
+  }
+  throw new Error('Unterminated SDL brace block.');
+}
+
+function extractNamedBone(source, name) {
+  const escapedName = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const expression = new RegExp(`\\{bone(?:\\s+[a-zA-Z_]+)?\\s+"${escapedName}"`, 'i');
+  const match = expression.exec(source);
+  if (!match) throw new Error(`Vanilla running-gear bone not found: ${name}`);
+  return extractBraceBlock(source, match.index);
+}
+
+function indent(source, prefix) {
+  return source.split(/\r?\n/).map((line) => `${prefix}${line}`).join('\n');
+}
+
+function absoluteVolumeViews(block, sourceDirectory) {
+  return block.replace(/\{VolumeView\s+"([^"]+)"\}/g, (_match, fileName) =>
+    `{VolumeView "/entity/${sourceDirectory}/${fileName}"}`
+  );
+}
+
+function referencedVolumeViews(fragment) {
+  const result = [];
+  const expression = /\{VolumeView\s+"\/entity\/([^"]+)"\}/g;
+  let match;
+  while ((match = expression.exec(fragment))) result.push(match[1]);
+  return result;
+}
+
+function readBounds(archive, entry) {
+  const buffer = archive.read(entry);
+  if (buffer.length < 32 || buffer.toString('ascii', 0, 8) !== 'EPLYBNDS') {
+    throw new Error(`Invalid vanilla EPLY bounds: ${entry}`);
+  }
+  const min = [buffer.readFloatLE(8), buffer.readFloatLE(12), buffer.readFloatLE(16)];
+  const max = [buffer.readFloatLE(20), buffer.readFloatLE(24), buffer.readFloatLE(28)];
+  return { min, max, size: max.map((value, axis) => value - min[axis]) };
+}
+
+function matrix34(rows, position) {
+  return [
+    '{matrix34',
+    `  ${rows[0].join(' ')}`,
+    `  ${rows[1].join(' ')}`,
+    `  ${rows[2].join(' ')}`,
+    `  ${position.join(' ')}`,
+    '}'
+  ].join('\n');
+}
+
+function boneWithVolume(name, matrix, volumePath, parameters = null) {
+  return [
+    `{bone${parameters ? ' revolute' : ''} "${name}"`,
+    parameters ? `  {parameters "${parameters}"}` : null,
+    indent(matrix, '  '),
+    `  {VolumeView "${volumePath}"}`,
+    '}'
+  ].filter(Boolean).join('\n');
+}
+
+function buildAutomaticVanillaRunningGearFragment(gohInstall, ir, gemScale, profileId = 't35auto') {
+  const profile = AUTOMATIC_RUNNING_GEAR_PROFILES[profileId];
+  if (!profile) throw new Error(`Unknown automatic running-gear profile: ${profileId}`);
+  const archivePath = path.join(path.resolve(gohInstall), profile.archiveRelativePath);
+  const archive = new PakArchive(archivePath);
+  try {
+    const absolute = (fileName) => `/entity/${profile.sourceDirectory}/${fileName}`;
+    const entry = (fileName) => `${profile.sourceDirectory}/${fileName}`;
+    const envelope = layoutSprocketTrackEnvelope(ir);
+    const gear = ir.mobility.runningGear;
+    const clearanceM = Number(ir.physical && ir.physical.dimensionsM.groundClearance) || 0;
+    const runningGearGroundOffsetM = -envelope.heightMin;
+    const hullLiftGem = clearanceM * gemScale;
+    const trackTarget = {
+      length: envelope.lengthM * gemScale,
+      width: envelope.widthM * gemScale,
+      height: envelope.heightM * gemScale,
+      centerX: envelope.centerLengthM * gemScale,
+      centerZ: (envelope.heightM * gemScale) / 2
+    };
+    const references = [];
+    const blocks = [];
+    for (const side of gear.trackSides) {
+      const sideName = Number(side.transform.positionM[0]) < 0 ? 'left' : 'right';
+      const fileName = profile.trackFiles[sideName];
+      const sourceBounds = readBounds(archive, entry(fileName));
+      const scales = [
+        trackTarget.length / sourceBounds.size[0],
+        trackTarget.width / sourceBounds.size[1],
+        trackTarget.height / sourceBounds.size[2]
+      ];
+      const centerY = Number(side.transform.positionM[0]) * gemScale;
+      blocks.push(boneWithVolume(
+        `s2g_track_${sideName}`,
+        matrix34([
+          [scales[0], 0, 0],
+          [0, scales[1], 0],
+          [0, 0, scales[2]]
+        ], [trackTarget.centerX, centerY, trackTarget.centerZ]),
+        absolute(fileName)
+      ));
+      references.push(entry(fileName));
+    }
+
+    const wheelInstances = layoutAutomaticWheelInstances(ir);
+    for (const wheel of wheelInstances) {
+      const fileName = profile.wheelFiles[wheel.kind][wheel.side];
+      const sourceBounds = readBounds(archive, entry(fileName));
+      const targetDiameter = wheel.diameterM * gemScale;
+      const targetWidth = wheel.widthM * gemScale;
+      const diameterScale = targetDiameter / Math.max(sourceBounds.size[0], sourceBounds.size[1]);
+      const widthScale = targetWidth / sourceBounds.size[2];
+      const position = [
+        wheel.sourcePosition[2] * gemScale,
+        wheel.sourcePosition[0] * gemScale,
+        (wheel.sourcePosition[1] + runningGearGroundOffsetM) * gemScale
+      ];
+      blocks.push(boneWithVolume(
+        `s2g_${wheel.kind}_${wheel.side}_${wheel.index}`,
+        matrix34([
+          [diameterScale, 0, 0],
+          [0, 0, -widthScale],
+          [0, diameterScale, 0]
+        ], position),
+        absolute(fileName),
+        `id=track${wheel.side};`
+      ));
+      references.push(entry(fileName));
+    }
+    const missing = [...new Set(references)].filter((reference) => !archive.has(reference));
+    if (missing.length) throw new Error(`Missing automatic running-gear asset: ${missing[0]}`);
+    return {
+      profile: {
+        id: profile.id,
+        archivePath,
+        sourceDirectory: profile.sourceDirectory,
+        automaticPlacement: true,
+        gemScale,
+        groundClearanceM: clearanceM,
+        runningGearGroundOffsetM,
+        hullLiftGem,
+        envelope,
+        trackTarget,
+        wheelCount: wheelInstances.length
+      },
+      fragment: [
+        '{bone "s2g_automatic_running_gear"',
+        ...blocks.map((block) => indent(block, '  ')),
+        '}'
+      ].join('\n'),
+      references,
+      hullLiftGem
+    };
+  } finally {
+    archive.close();
+  }
+}
+
+function buildVanillaRunningGearFragment(gohInstall, profileId = 't35') {
+  const profile = RUNNING_GEAR_PROFILES[profileId];
+  if (!profile) throw new Error(`Unknown vanilla running-gear profile: ${profileId}`);
+  const archivePath = path.join(path.resolve(gohInstall), profile.archiveRelativePath);
+  const archive = new PakArchive(archivePath);
+  try {
+    const modelEntry = `${profile.sourceDirectory}/${profile.modelFile}`;
+    const source = archive.readText(modelEntry);
+    const blocksBySide = { l: [], r: [] };
+    for (const side of ['l', 'r']) {
+      for (const number of profile.directWheelNames) {
+        blocksBySide[side].push(extractNamedBone(source, `wheel${side}${number}`));
+      }
+      blocksBySide[side].push(extractNamedBone(source, `wheels${side}`));
+    }
+    const converted = Object.fromEntries(Object.entries(blocksBySide).map(([side, blocks]) => [
+      side,
+      blocks.map((block) => absoluteVolumeViews(block, profile.sourceDirectory))
+    ]));
+    const [x, y, z] = profile.rootPosition;
+    const outboard = Number(profile.outboardOffset) || 0;
+    const sideFragment = (side, offset) => [
+      `  {bone "s2g_vanilla_running_gear_${side === 'l' ? 'left' : 'right'}"`,
+      `    {Position 0 ${offset} 0}`,
+      ...converted[side].map((block) => indent(block, '    ')),
+      '  }'
+    ];
+    const fragment = [
+      '{bone "s2g_vanilla_running_gear"',
+      `  {Position ${x} ${y} ${z}}`,
+      ...sideFragment('l', outboard),
+      ...sideFragment('r', -outboard),
+      '}'
+    ].join('\n');
+    const references = referencedVolumeViews(fragment);
+    const missing = references.filter((entry) => !archive.has(entry));
+    if (missing.length) throw new Error(`Missing vanilla running-gear asset: ${missing[0]}`);
+    return {
+      profile: {
+        id: profile.id,
+        archivePath,
+        modelEntry,
+        sourceDirectory: profile.sourceDirectory,
+        rootPosition: [...profile.rootPosition],
+        trackBounds: profile.trackBounds,
+        outboardOffset: outboard
+      },
+      fragment,
+      references
+    };
+  } finally {
+    archive.close();
+  }
+}
+
+module.exports = {
+  RUNNING_GEAR_PROFILES,
+  AUTOMATIC_RUNNING_GEAR_PROFILES,
+  extractBraceBlock,
+  extractNamedBone,
+  absoluteVolumeViews,
+  referencedVolumeViews,
+  roadwheelLongitudinalAxleStepM,
+  roadwheelLateralAxleStepM,
+  wheelArrayHeightAtM,
+  wheelArrayLateralOffsetM,
+  automaticWheelInstances: layoutAutomaticWheelInstances,
+  sprocketTrackEnvelope: layoutSprocketTrackEnvelope,
+  buildVanillaRunningGearFragment,
+  buildAutomaticVanillaRunningGearFragment
+};

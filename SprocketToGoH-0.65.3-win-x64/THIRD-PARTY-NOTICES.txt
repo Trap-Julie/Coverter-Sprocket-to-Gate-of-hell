@@ -1,0 +1,25 @@
+Sprocket to Gates of Hell Converter - third-party notices
+=========================================================
+
+This portable distribution includes the following runtimes and tools:
+
+1. Node.js 24.17.0 (Windows x64)
+   Project: https://nodejs.org/
+   Source and license: https://github.com/nodejs/node
+   The complete Node.js LICENSE file is distributed as
+   licenses/NODEJS-LICENSE.txt.
+
+2. Microsoft .NET Runtime 8.0.28 (Windows x64)
+   Project: https://dotnet.microsoft.com/
+   The runtime's LICENSE.txt and ThirdPartyNotices.txt files are distributed
+   inside runtime/dotnet.
+
+3. AssetStudio
+   Project: https://github.com/Perfare/AssetStudio
+   License: MIT
+   The complete license is distributed as
+   licenses/ASSETSTUDIO-LICENSE.txt.
+
+No Sprocket or Call to Arms - Gates of Hell game asset is included in this
+distribution. Game assets are read and extracted locally from installations
+owned by the user.
