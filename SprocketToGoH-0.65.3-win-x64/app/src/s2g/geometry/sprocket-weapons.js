@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { encodeEply } = require('../goh/eply');
 const { calculateBounds } = require('../sprocket/geometry');
-const { loadCatalog } = require('../sprocket/addressables-catalog');
+const { loadSprocketCatalog } = require('../sprocket/addressables-catalog');
 const { extractAddressableMesh } = require('../sprocket/assetstudio-extractor');
 const { loadPartRegistry, sprocketDataDirectory } = require('../sprocket/part-registry');
 const { appendCannons } = require('./procedural-parts');
@@ -105,7 +105,7 @@ function loadSprocketPartContext(sprocketInstall, cacheDirectory) {
     return {
       sprocketInstall,
       registry: loadPartRegistry(sprocketInstall),
-      catalog: loadCatalog(path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json')),
+      catalog: loadSprocketCatalog(dataDirectory),
       cacheDirectory: path.resolve(cacheDirectory || path.join('out', 'cache', 'sprocket-addressables'))
     };
   } catch (error) {

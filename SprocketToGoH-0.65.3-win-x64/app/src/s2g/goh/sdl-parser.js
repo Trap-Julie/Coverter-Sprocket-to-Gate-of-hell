@@ -9,8 +9,10 @@ class SdlParseError extends Error {
   }
 }
 
-const SCIENTIFIC_NUMBER = /(^|[^A-Za-z0-9_.])([-+]?(?:\d+\.?\d*|\.\d+)[eE][-+]?\d+)(?=$|[^A-Za-z0-9_.])/gm;
-const NON_FINITE_NUMBER = /(^|[^A-Za-z0-9_.])(?:NaN|[-+]?Infinity)(?=$|[^A-Za-z0-9_.])/gm;
+// Only unquoted SDL atoms are numbers. A blueprint path in a comment
+// or a quoted identifier can itself contain a string such as "1e31".
+const SCIENTIFIC_NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)[eE][-+]?\d+$/;
+const NON_FINITE_NUMBER = /^(?:NaN|[-+]?Infinity)$/;
 
 function formatSdlNumber(value) {
   const number = Number(value);
@@ -20,31 +22,29 @@ function formatSdlNumber(value) {
   return fixed === '-0' ? '0' : fixed;
 }
 
+function numericIssues(source) {
+  return tokenize(source).filter(({ type, value }) =>
+    type === 'atom' && (SCIENTIFIC_NUMBER.test(value) || NON_FINITE_NUMBER.test(value))
+  );
+}
+
 function unsafeSdlNumbers(text) {
-  const source = String(text || '');
-  const matches = [];
-  for (const pattern of [SCIENTIFIC_NUMBER, NON_FINITE_NUMBER]) {
-    pattern.lastIndex = 0;
-    let match;
-    while ((match = pattern.exec(source)) !== null) {
-      matches.push(match[2] || match[0].trim());
-      if (match[0].length === 0) pattern.lastIndex += 1;
-    }
-  }
-  return matches;
+  return numericIssues(String(text || '')).map(token => token.value);
 }
 
 function normalizeSdlNumbers(text) {
   const source = String(text || '');
-  NON_FINITE_NUMBER.lastIndex = 0;
-  const invalid = NON_FINITE_NUMBER.exec(source);
-  if (invalid) {
-    const snippet = source.slice(Math.max(0, invalid.index - 60), invalid.index + invalid[0].length + 60)
-      .replace(/\s+/g, ' ');
-    throw new TypeError(`Non-finite SDL number: ${invalid[0].trim()} at offset ${invalid.index} near ${snippet}`);
+  let result = '';
+  let cursor = 0;
+  for (const { value, offset } of numericIssues(source)) {
+    if (!Number.isFinite(Number(value))) {
+      const snippet = source.slice(Math.max(0, offset - 60), offset + value.length + 60).replace(/\s+/g, ' ');
+      throw new TypeError('Non-finite SDL number: ' + value + ' at offset ' + offset + ' near ' + snippet);
+    }
+    result += source.slice(cursor, offset) + formatSdlNumber(value);
+    cursor = offset + value.length;
   }
-  SCIENTIFIC_NUMBER.lastIndex = 0;
-  return source.replace(SCIENTIFIC_NUMBER, (match, prefix, number) => `${prefix}${formatSdlNumber(number)}`);
+  return result + source.slice(cursor);
 }
 
 function tokenize(text) {

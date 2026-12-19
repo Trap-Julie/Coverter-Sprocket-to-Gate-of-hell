@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { calculateBounds } = require('../sprocket/geometry');
 const { encodeEply } = require('../goh/eply');
-const { loadCatalog } = require('../sprocket/addressables-catalog');
+const { loadSprocketCatalog } = require('../sprocket/addressables-catalog');
 const { loadPartRegistry, requirePart, sprocketDataDirectory } = require('../sprocket/part-registry');
 const { extractAddressableMesh } = require('../sprocket/assetstudio-extractor');
 const { parseObjFile, normalize, ensureGemWinding } = require('./obj-mesh');
@@ -1208,7 +1208,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const sprocketInstall = options.sprocketInstall;
   const gemScale = Number(options.gemScale);
   const dataDirectory = sprocketDataDirectory(sprocketInstall);
-  const catalog = loadCatalog(path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json'));
+  const catalog = loadSprocketCatalog(dataDirectory);
   const registry = loadPartRegistry(sprocketInstall);
   const cacheDirectory = path.resolve(options.cacheDirectory || path.join('out', 'cache', 'sprocket-addressables'));
   const powertrainPaint = (ir.appearance && ir.appearance.paintJobs || []).find((paint) =>

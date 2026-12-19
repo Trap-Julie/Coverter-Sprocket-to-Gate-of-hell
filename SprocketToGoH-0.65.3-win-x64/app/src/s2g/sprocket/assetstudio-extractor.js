@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { sprocketDataDirectory } = require('./part-registry');
-const { loadCatalog, resolveMeshGuid } = require('./addressables-catalog');
+const { loadSprocketCatalog, resolveMeshGuid } = require('./addressables-catalog');
 
 function filesRecursive(directory, extension) {
   if (!fs.existsSync(directory)) return [];
@@ -31,8 +31,7 @@ function chooseLod0Obj(directory) {
 
 function extractAddressableTextures(sprocketInstall, assetGuid, cacheDirectory, options = {}) {
   const dataDirectory = sprocketDataDirectory(sprocketInstall);
-  const catalogPath = path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json');
-  const catalog = options.catalog || loadCatalog(catalogPath);
+  const catalog = options.catalog || loadSprocketCatalog(dataDirectory);
   const resolved = resolveMeshGuid(catalog, assetGuid);
   const bundlePath = path.join(
     dataDirectory,
@@ -57,7 +56,7 @@ function extractAddressableTextures(sprocketInstall, assetGuid, cacheDirectory, 
       '--image_format', 'Png'
     ], { encoding: 'utf8', windowsHide: true });
     if (result.status !== 0) {
-      throw new Error(`AssetStudio failed for texture asset ${assetGuid}: ${(result.stderr || result.stdout || '').trim()}`);
+      throw new Error(`AssetStudio failed for texture asset ${assetGuid}: ${result.error ? result.error.message : (result.stderr || result.stdout || 'exit ' + result.status).trim()}`);
     }
     textures = filesRecursive(outputDirectory, '.png');
   }
@@ -67,8 +66,7 @@ function extractAddressableTextures(sprocketInstall, assetGuid, cacheDirectory, 
 
 function extractAddressableMesh(sprocketInstall, meshGuid, cacheDirectory, options = {}) {
   const dataDirectory = sprocketDataDirectory(sprocketInstall);
-  const catalogPath = path.join(dataDirectory, 'StreamingAssets', 'aa', 'catalog.json');
-  const catalog = options.catalog || loadCatalog(catalogPath);
+  const catalog = options.catalog || loadSprocketCatalog(dataDirectory);
   const resolved = resolveMeshGuid(catalog, meshGuid);
   const bundlePath = path.join(
     dataDirectory,
@@ -94,7 +92,7 @@ function extractAddressableMesh(sprocketInstall, meshGuid, cacheDirectory, optio
       '--group_assets', 'None'
     ], { encoding: 'utf8', windowsHide: true });
     if (result.status !== 0) {
-      throw new Error(`AssetStudio failed for ${meshGuid}: ${(result.stderr || result.stdout || '').trim()}`);
+      throw new Error(`AssetStudio failed for ${meshGuid}: ${result.error ? result.error.message : (result.stderr || result.stdout || 'exit ' + result.status).trim()}`);
     }
   }
   return {

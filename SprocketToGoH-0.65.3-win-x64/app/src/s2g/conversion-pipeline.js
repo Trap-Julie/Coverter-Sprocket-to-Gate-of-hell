@@ -3,6 +3,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { loadSprocketCatalog } = require('./sprocket/addressables-catalog');
+const { sprocketDataDirectory } = require('./sprocket/part-registry');
 const { analyzeBlueprint } = require('./sprocket');
 const { loadOrBuildReferenceIndex } = require('./goh/reference-index');
 const { matchVehicleGuns } = require('./balance/gun-matcher');
@@ -257,7 +259,20 @@ function convertVehicle(source, options = {}) {
   operation.checkpoint('weapon-matching', 38, 'Association des canons et munitions');
   const matches = matchVehicleGuns(ir, reference.index, options.matchLimit || 5);
   operation.emit('weapon-matching', 'completed', 45, `${matches.weapons.length} canon(s) associe(s)`);
-  operation.checkpoint('staging', 47, 'Initialisation du mod en staging');
+  // Check the installed Unity catalog before writing into an existing local mod.
+  operation.checkpoint('catalog', 46, 'Lecture du catalogue Sprocket');
+  let catalog;
+  try {
+    catalog = loadSprocketCatalog(sprocketDataDirectory(options.sprocketInstall));
+  } catch (error) {
+    error.code = error.code || 'S2G_CATALOG_INVALID';
+    operation.emit('catalog', 'failed', 46, error.message, { code: error.code });
+    throw error;
+  }
+  const format = catalog.version ? 'binaire v' + catalog.version : 'JSON';
+  operation.emit('catalog', 'completed', 47,
+    `Catalogue ${format} : ${catalog.sourcePath} (${catalog.assetCount || catalog.byKey.size} ${catalog.assetCount ? 'GUID' : 'cles'})`);
+  operation.checkpoint('staging', 48, 'Initialisation du mod en staging');
   const paths = initializeNativeMod(ir, options.gohInstall, modRoot, {
     mergeLocalMod: options.mergeLocalMod
   });
@@ -267,6 +282,8 @@ function convertVehicle(source, options = {}) {
     generatedAt: new Date().toISOString(),
     status: 'generating',
     source: {
+      catalogPath: catalog.sourcePath,
+      catalogFormat: format,
       path: absoluteSource,
       sha256: sha256File(absoluteSource),
       formatVersion: ir.source.formatVersion,
@@ -311,12 +328,14 @@ function convertVehicle(source, options = {}) {
       targetHullHeightM: options.targetHullHeightM,
       includeSprocketRunningGear: true,
       sprocketInstall: options.sprocketInstall,
+      sprocketCacheDirectory: path.resolve('out', 'cache', 'sprocket-addressables', catalog.cacheKey),
       gohInstall: options.gohInstall,
       runningGearComparisonReport: options.runningGearComparisonReport === true,
       loadoutOverrides: options.loadoutOverrides
     });
     const visualValidation = validateVehicleVisual(paths.root);
-    manifest.stages.push({ name: 'visual', valid: visualValidation.valid, errors: visualValidation.errors });
+    manifest.stages.push({ name: 'visual', valid: visualValidation.valid, errors: visualValidation.errors, warnings: visualValidation.warnings || [] });
+    for (const warning of visualValidation.warnings || []) operation.emit('visual', 'warning', 72, warning);
     manifest.output.visualEntityId = visual.entityId;
     const textures = visual.manifest.sprocketTextures || {};
     manifest.appearance = {
@@ -340,7 +359,8 @@ function convertVehicle(source, options = {}) {
       vehicleFolder: options.vehicleFolder
     });
     const playableValidation = validatePlayableVehicle(paths.root);
-    manifest.stages.push({ name: 'playable', valid: playableValidation.valid, errors: playableValidation.errors });
+    manifest.stages.push({ name: 'playable', valid: playableValidation.valid, errors: playableValidation.errors, warnings: playableValidation.warnings || [] });
+    for (const warning of playableValidation.warnings || []) operation.emit('playable', 'warning', 95, warning);
     manifest.output.playableEntityId = playableValidation.manifest && playableValidation.manifest.entityId || null;
     if (playableValidation.manifest) {
       manifest.vehicle.classification = playableValidation.manifest.vehicle.classification;
@@ -360,10 +380,12 @@ function convertVehicle(source, options = {}) {
     return { ir, audit, matches, manifest, paths, visual, playable, operation };
   } catch (error) {
     manifest.status = error.code === 'S2G_CONVERSION_CANCELLED' ? 'cancelled' : 'failed';
-    manifest.failure = { code: error.code || 'UNEXPECTED', message: error.message };
+    const lastEvent = operation.events[operation.events.length - 1];
+    const stage = error.stage || (lastEvent && lastEvent.stage) || 'conversion';
+    manifest.failure = { stage, code: error.code || 'UNEXPECTED', message: error.message };
     writeConversionState(paths, manifest);
     operation.emit(
-      error.stage || 'conversion',
+      stage,
       manifest.status,
       operation.events.length ? operation.events[operation.events.length - 1].percent : 0,
       error.message,
@@ -386,7 +408,7 @@ function validateConvertedMod(modRoot) {
   const playable = validatePlayableVehicle(paths.root);
   errors.push(...visual.errors, ...playable.errors);
   if (manifest && manifest.status !== 'ready') errors.push(`Conversion status is ${manifest.status}, expected ready.`);
-  return { valid: errors.length === 0, errors, warnings: playable.warnings || [], manifest, visual, playable, paths };
+  return { valid: errors.length === 0, errors, warnings: [...(visual.warnings || []), ...(playable.warnings || [])], manifest, visual, playable, paths };
 }
 
 function installConvertedMod(modRoot, gohInstall, options = {}) {
