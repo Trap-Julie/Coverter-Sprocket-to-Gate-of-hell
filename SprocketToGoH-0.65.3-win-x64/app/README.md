@@ -12,6 +12,17 @@ crews of Gates of Hell.
 > The converter can produce playable vehicles, but the result will not always
 > be a perfect reproduction of the original vehicle.
 
+## Graphics build 0.65.4-graphics.3
+
+See Rapport-S2G.md at the portable root for measurements, scope and limitations.
+This build automatically bakes plate UVs, rivets and available PNG markings,
+exports GEM DDS textures with mipmaps and generates continuous skinned tracks.
+The third graphics build corrects track scrolling on both sides.
+The second graphics build restores link alpha, corrects the lower belt path and
+OBJ texture orientation, adds a dedicated barrel material and hides crew by
+default unless explicit visibility is requested.
+The launcher remains unchanged. The included test suite is specific to this build.
+
 ## Main Features
 
 Depending on the blueprint configuration, the converter can generate:
@@ -44,14 +55,10 @@ before producing a good result.
   mounts may still produce an incorrect result.
 - Complex weapon layouts, especially vehicles with multiple independent turrets
   or guns, may only be partially supported.
-- **Hand-made custom textures are not supported yet.** This includes textures
-  created manually in software such as Microsoft Paint and then imported into
-  Sprocket.
-- The converter does not currently transfer Sprocket's **Condition** or
-  **Dirt** settings, and it does not use Sprocket's default texture. Before
-  conversion, assign a non-default custom texture or camouflage to the vehicle
-  inside Sprocket; otherwise its surfaces may be missing or displayed
-  incorrectly in Gates of Hell.
+- PNG paint and decals depend on the original user files and their paths.
+  Unsupported or missing references can fall back to a plain surface. Verify
+  the exported warnings and check colour, wear, surface relief and projection
+  in GEM. Some source materials and details may differ from Sprocket.
 - Visual or functional bugs may still occur, even when a vehicle has been
   successfully converted and validated.
 

@@ -2188,6 +2188,10 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     Number(weaponRigPlan.auxiliaryTurretCount) > 0
     ? weaponRigPlan
     : null;
+  // Unwrap while all surfaces are still in the same space. Rigid splitting
+  // copies these UVs with the positions into the turret and gun-local meshes.
+  const plates = includeSprocketRunningGear && !(options.enableAtlas || options.enableVehicleAtlas)
+    ? require('../geometry/plate-atlas').unwrap(mesh) : null;
   const riggedGeometry = multiRigPlan
     ? splitMeshForWeaponRigPlan(mesh, multiRigPlan)
     : primaryRig ? splitMeshForPrimaryRig(mesh, primaryRig, auxiliaryRigPlan) : null;
@@ -2221,7 +2225,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
         rigPlan: multiRigPlan,
         sprocketInstall: options.sprocketInstall,
         cacheDirectory: options.sprocketCacheDirectory,
-        material: 's2g_vehicle.mtl'
+        material: plates ? 's2g_barrel.mtl' : 's2g_vehicle.mtl'
       })
       : buildSprocketWeaponAssets(vehicleIr, paths.entityDirectory, {
       gemScale: mesh.statistics.scale,
@@ -2230,7 +2234,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       hullBounds: mesh.statistics.bounds,
       sprocketInstall: options.sprocketInstall,
       cacheDirectory: options.sprocketCacheDirectory,
-      material: 's2g_vehicle.mtl'
+      material: plates ? 's2g_barrel.mtl' : 's2g_vehicle.mtl'
       })
     : null;
   const weaponAnimations = copyDefaultWeaponAnimations(
@@ -2248,7 +2252,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       rig: primaryRig,
       rigPlan: accessoryRigPlan,
       cacheDirectory: options.sprocketCacheDirectory,
-      material: 's2g_vehicle.mtl'
+      material: plates ? 's2g_coat.mtl' : 's2g_vehicle.mtl'
     })
     : null, options.loadoutOverrides);
   const sprocketTextures = includeSprocketRunningGear
@@ -2257,6 +2261,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       rig: primaryRig,
       sprocketInstall: options.sprocketInstall,
       cacheDirectory: options.sprocketCacheDirectory,
+      plates,
       includeDecals: options.includeSprocketDecals === true || options.includeDecals === true,
       enableAtlas: options.enableAtlas === true || options.enableVehicleAtlas === true,
       skinTemplateMeshes: skinTemplateMeshesForVisual(mesh, riggedGeometry),
@@ -2504,9 +2509,9 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     problemsDetected: [...validation.errors, ...validation.warnings],
     correctionsApplied: [
       'Track belt lateral placement follows Sprocket track-side centreline plus the requested outward clearance; belt width scales the mesh only.',
-      'Track-link meshes recentered on their Sprocket belt centreline before left/right placement.',
+      'Skinned track strips with repeated source tread and preserved Sprocket belt centreline.',
       'Placed 3D parts transformed with Unity Quaternion.Euler Z-X-Y surface frames.',
-      'Sprocket paint, condition, grime, roughness, metallic and normal data baked into source-UV runtime textures.',
+      'Sprocket paint and detail maps baked for GEM with plate UVs and separate tiling material for unassigned parts.',
       'Editable custom-skin PNG templates are exported as manual sidecars; active runtime texture paths are unchanged.'
     ],
     filesModified: [...new Set([

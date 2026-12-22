@@ -694,9 +694,9 @@ function createDestroyedVisualModels(entityDirectory, modelFileName) {
         return match;
       }
       const material = parsed.materials && parsed.materials[0] && parsed.materials[0].name;
-      if (material !== 's2g_vehicle.mtl') return match;
+      if (!['s2g_vehicle.mtl','s2g_coat.mtl','s2g_barrel.mtl'].includes(material)) return match;
       const mesh = {
-        material: materialName,
+        material: material === 's2g_vehicle.mtl' ? materialName : material.slice(0,-4) + '_' + suffix + '.mtl',
         skin: parsed.skin,
         vertices: parsed.vertices.map((vertex) => {
           const result = {
@@ -1170,7 +1170,8 @@ function placementVisibleByOverride(placement, visibility) {
   if (visibility.byPlace.has(String(placement.place))) {
     return visibility.byPlace.get(String(placement.place)).visible === true;
   }
-  return placement.place !== 'driver';
+  // Same default as crewVisibilityRows in the UI. Explicit open seats still win.
+  return false;
 }
 
 function placementRequiredByOverride(placement, visibility) {

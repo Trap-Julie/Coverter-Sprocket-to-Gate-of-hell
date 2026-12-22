@@ -1,5 +1,6 @@
 'use strict';
 
+const {encodeDDS,toGemNormal}=require('./gem-dds');
 const fs = require('fs');
 const path = require('path');
 const { extractAddressableTextures } = require('../sprocket/assetstudio-extractor');
@@ -40,7 +41,7 @@ function inspectSprocketPartMaterial(options) {
   const base = chooseTexture(extracted.textures, /(?:basecolou?r|albedo|diffuse)/i) || extracted.textures[0];
   const normal = chooseTexture(extracted.textures, /normal/i);
   const arm = chooseTexture(extracted.textures, /(?:^|[_-])arm(?:[_.-]|$)/i);
-  const mask = chooseTexture(extracted.textures, /(?:dpmask|damage.*paint.*mask)/i);
+  const mask = chooseTexture(extracted.textures, /(?:dpm(?:ask)?|damage.*paint.*mask)/i);
   return {
     materialGuid: String(options.materialGuid),
     extracted,
@@ -59,20 +60,20 @@ function exportSprocketPartMaterial(options) {
   const inspection = options.inspection || inspectSprocketPartMaterial(options);
   const { extracted, base, normal, arm, mask } = inspection;
   const references = [];
-  const diffuseName = `${id}_diffuse.tga`;
+  const diffuseName = `${id}_diffuse.dds`;
   const bumpName = normal ? `${id}_normal_bc3.dds` : null;
-  const specularName = `${id}_specular.tga`;
+  const specularName = `${id}_specular.dds`;
   const baseImage = decodePng(fs.readFileSync(base));
-  const paintedDiffuse = applyPaintJob(baseImage, options.paintJob);
+  const paintedDiffuse = options.paintJob ? applyPaintJob(baseImage, options.paintJob) : baseImage;
   const bakedDiffuse = mask
     ? blendWithPaintMask(baseImage, paintedDiffuse, decodePng(fs.readFileSync(mask)), 1)
     : paintedDiffuse;
-  fs.writeFileSync(path.join(runtimeDirectory, diffuseName), encodeTga(bakedDiffuse));
-  if (normal) fs.writeFileSync(path.join(runtimeDirectory, bumpName), encodeDdsBc3(decodePng(fs.readFileSync(normal))));
+  fs.writeFileSync(path.join(runtimeDirectory, diffuseName), encodeDDS(bakedDiffuse,'alpha'));
+  if (normal) fs.writeFileSync(path.join(runtimeDirectory, bumpName), encodeDDS(toGemNormal(decodePng(fs.readFileSync(normal))),'normal'));
   const specularImage = arm
     ? specularFromArm(decodePng(fs.readFileSync(arm)), options.paintJob)
     : solidImage(32, 32, 32);
-  fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularImage));
+  fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeDDS(specularImage));
   references.push(`textures/runtime/${diffuseName}`);
   if (bumpName) references.push(`textures/runtime/${bumpName}`);
   references.push(`textures/runtime/${specularName}`);

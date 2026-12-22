@@ -327,10 +327,13 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
   if (rigPlan && Array.isArray(rigPlan.turrets) && rigPlan.turrets.length) {
     const ancestors = new Set(ancestry(node, nodesById).map((entry) => Number(entry.objectVuid)));
     for (const turret of rigPlan.turrets) {
+      // The mixed primary + auxiliary exporter names its main groups gun and turret.
+      const primary = rig && rigPlan.profile === 'AUXILIARY_TURRETS' &&
+        Number(turret.ringObjectVuid) === Number(rig.ringObjectVuid);
       for (const gun of turret.guns) {
         if (ancestors.has(Number(gun.trunnionsObjectVuid)) || ancestors.has(Number(gun.weaponObjectVuid))) {
           return {
-            role: `gun_${gun.globalIndex}`,
+            role: primary ? "gun" : `gun_${gun.globalIndex}`,
             rig: {
               gunPivotGem: gun.pivotGem,
               gunLocalAxes: GUN_LOCAL_AXES,
@@ -349,7 +352,7 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
           (Number.isInteger(mantletObjectVuid) && ancestors.has(mantletObjectVuid))
         ) {
           return {
-            role: `gun_${mount.globalIndex}`,
+            role: primary ? "gun" : `gun_${mount.globalIndex}`,
             rig: {
               gunPivotGem: mount.pivotGem,
               gunLocalAxes: GUN_LOCAL_AXES,
@@ -362,7 +365,7 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
       }
       if (ancestors.has(Number(turret.ringObjectVuid))) {
         return {
-          role: `turret_${turret.index}`,
+          role: primary ? "turret" : `turret_${turret.index}`,
           rig: { turretPivotGem: turret.pivotGem }
         };
       }
@@ -1142,7 +1145,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     return spareMaterialAssetsByKey.get(key);
   };
   const resolveModelMaterial = (model, part, node) => {
-    if (!accessoryUsesNativeDecorationTexture(part)) return material;
+    // Resolve the part's material before falling back to the tile.
     const materialGuid = modelMaterialGuid(model);
     if (!materialGuid) return material;
     if (materialFailuresByGuid.has(materialGuid)) return material;
@@ -1167,7 +1170,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
       }
     }
     const inspection = materialInspectionsByGuid.get(materialGuid);
-    if (inspection.hasPaintMask) return material;
+    // A paint mask preserves the underlying metal, wood and rubber.
     if (!materialAssetsByGuid.has(materialGuid)) {
       const materialIndex = materialAssetsByGuid.size + 1;
       const materialId = `s2g_accessory_${materialIndex}_${safeAssetId(part && part.name, 'part')}`;
@@ -1176,8 +1179,8 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
           id: materialId,
           materialGuid,
           inspection,
-          paintJob: null,
-          nativeDecorationTexture: true,
+          paintJob: inspection.hasPaintMask ? ir.appearance?.paintJobs?.[0] : null,
+          nativeDecorationTexture: !inspection.hasPaintMask,
           sprocketInstall,
           entityDirectory,
           cacheDirectory,

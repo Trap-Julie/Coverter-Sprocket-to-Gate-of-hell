@@ -59,7 +59,7 @@ function planarUv(point, normal) {
   return [point[0] * scale, point[1] * scale];
 }
 
-function appendFace(mesh, sourcePoints, solidCenter) {
+function appendFace(mesh, sourcePoints, solidCenter, uvMap=null) {
   let points = sourcePoints;
   let normal = faceNormal(points);
   if (!normal) return 0;
@@ -69,7 +69,7 @@ function appendFace(mesh, sourcePoints, solidCenter) {
   }
   const offset = mesh.vertices.length;
   for (const position of points) {
-    mesh.vertices.push({ position: [...position], normal, uv: planarUv(position, normal) });
+    mesh.vertices.push({ position: [...position], normal, uv: uvMap?.get(position) || planarUv(position, normal) });
   }
   for (let index = 1; index + 1 < points.length; index += 1) {
     mesh.indices.push(offset + index + 1, offset + index, offset);
@@ -131,7 +131,7 @@ function appendWidthCylinder(mesh, sourceToGem, center, radius, width, sides = 1
   return appendSolid(mesh, faces);
 }
 
-function appendLocalFrustum(mesh, localToGem, startZ, endZ, startRadius, endRadius, sides = 12) {
+function appendLocalFrustum(mesh, localToGem, startZ, endZ, startRadius, endRadius, sides = 12, barrel=null) {
   const rings = [
     { z: startZ, radius: startRadius },
     { z: endZ, radius: endRadius }
@@ -145,6 +145,25 @@ function appendLocalFrustum(mesh, localToGem, startZ, endZ, startRadius, endRadi
     faces.push([rings[0][index], rings[0][next], rings[1][next], rings[1][index]]);
   }
   faces.push([...rings[0]].reverse(), [...rings[1]]);
+  if(barrel && mesh.material==='s2g_barrel.mtl'){
+    // Duplicate the circumference seam, not the geometry. Map length across all segments.
+    const center=mean(faces.flat());
+    return faces.reduce((count,face,i)=>{
+      const uvMap=new Map();
+      for(const [j,point] of face.entries()){
+        if(i<sides){
+          uvMap.set(point,[(i+(j===1||j===2?1:0))/sides*.74+.005,
+            .005+.99*(j<2?startZ:endZ)/barrel.length]);
+        }else{
+          const ang=2*Math.PI*rings[i-sides].indexOf(point)/sides;
+          const muzzle=i===sides+1 && Math.abs(endZ-barrel.length)<1e-6 && barrel.open;
+          const radius=muzzle ? Math.min(.115,.065*endRadius/Math.max(.0001,barrel.bore)) : .08;
+          uvMap.set(point,[.875+radius*Math.cos(ang),(muzzle?.25:.75)+radius*Math.sin(ang)]);
+        }
+      }
+      return count+appendFace(mesh,face,center,uvMap);
+    },0);
+  }
   return appendSolid(mesh, faces);
 }
 
@@ -376,6 +395,7 @@ function appendCannons(mesh, ir, scale, options = {}) {
         : applyWorldTransform(point, weapon.objectVuid, nodesById),
       scale
     );
+    const tubeLength=definitions.reduce((n,d)=>n+Math.max(0,Number(d.lengthMm)||0)/1000,0);
     let startZ = 0;
     let lastRadius = null;
     let caliberRadiusM = null;
@@ -392,7 +412,8 @@ function appendCannons(mesh, ir, scale, options = {}) {
       const endRadius = Number.isFinite(endWallM) && Number.isFinite(caliberRadiusM)
         ? caliberRadiusM + endWallM
         : fallbackRadius;
-      appendLocalFrustum(mesh, localToGem, startZ, startZ + lengthM, startRadius, endRadius);
+      appendLocalFrustum(mesh, localToGem, startZ, startZ + lengthM, startRadius, endRadius, 12,
+        {length:tubeLength,bore:caliberRadiusM,open:!sprocketMuzzleDescriptor(weapon)});
       startZ += lengthM;
       lastRadius = endRadius;
       segments += 1;

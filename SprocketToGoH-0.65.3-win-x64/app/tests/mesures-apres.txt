@@ -1,0 +1,9 @@
+PASS GEM belt scroll direction and pitch
+PASS DDS, GEM normals, barycentric anchors, UV isolation, belt closure
+PASS hidden crew, optional visible seat, track tangency, suspension interpolation, OBJ V
+{"name":"SAB - 5A","links":96,"v":163700,"t":147830,"trackV":3088,"trackT":3072,"tex":67890232,"bytes":104492211,"materials":39,"transparent":[0.2103,0.2103,0.3192,0.3192],"rivets":2059,"skip":0,"decals":0,"missing":[]}
+{"name":"AAT-1m","links":45,"v":190996,"t":172496,"trackV":1456,"trackT":1440,"tex":89358560,"bytes":128832712,"materials":51,"transparent":[0.2103,0.2103,0.3192,0.3192],"rivets":0,"skip":0,"decals":0,"missing":["Sprocket/Paint/black_tan_camo.png"]}
+{"name":"Panzerwagen auf 15t Lastkraft traktor Ausf├╝hrung A3 Imp","links":153,"v":438748,"t":335708,"trackV":4912,"trackT":4896,"tex":90623848,"bytes":154180855,"materials":46,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":1041,"skip":0,"decals":0,"missing":["fd9c35a6-4842-471d-9e74-047b67b431d8","Sprocket/Decals/OGVm.png","Sprocket/Decals/Miku Beam.png","Sprocket/Decals/20260714205520_1.jpg","Sprocket/Decals/20260902012946_1.jpg","Sprocket/Decals/20260927011628_1.jpg"]}
+{"name":"TP - 1A","links":85,"v":145976,"t":130946,"trackV":2736,"trackT":2720,"tex":75714920,"bytes":112159710,"materials":38,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":1529,"skip":0,"decals":4,"missing":[]}
+{"name":"ME. 2 (1915) GOH","links":58,"v":85890,"t":70034,"trackV":1872,"trackT":1856,"tex":56323232,"bytes":91673132,"materials":30,"transparent":[0.2103,0.2103,0.3192,0.3192],"rivets":156,"skip":0,"decals":0,"missing":[]}
+{"name":"AV-3 WW1","links":78,"v":182048,"t":162566,"trackV":2512,"trackT":2496,"tex":101253344,"bytes":140799293,"materials":51,"transparent":[0.2103,0.2103,0.3192,0.3192],"rivets":0,"skip":0,"decals":0,"missing":[]}

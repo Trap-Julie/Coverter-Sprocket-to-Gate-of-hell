@@ -158,6 +158,7 @@ function extractMeshGeometry(mesh) {
   const meshData = mesh && mesh.meshData && mesh.meshData.mesh;
   if (!meshData) return { vertices: [], faces: [] };
   return {
+    rivets: mesh.meshData.rivets || null,
     vertices: vector3List(meshData.vertices),
     faces: (Array.isArray(meshData.faces) ? meshData.faces : []).map((face) => ({
       indices: numberArray(face && face.v).map((value) => Math.trunc(value)),

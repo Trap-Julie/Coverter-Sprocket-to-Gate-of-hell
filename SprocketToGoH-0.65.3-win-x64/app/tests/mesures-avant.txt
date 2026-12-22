@@ -1,0 +1,6 @@
+PASS DDS, GEM normals, barycentric anchors, UV isolation, belt closure
+{"name":"SAB - 5A","links":96,"v":275428,"t":234230,"trackV":114816,"trackT":89472,"tex":107481232,"bytes":154638116,"materials":12}
+{"name":"AAT-1m","links":45,"v":243360,"t":212996,"trackV":53820,"trackT":41940,"tex":37925500,"bytes":91128290,"materials":11}
+{"name":"TP - 1A","links":85,"v":212260,"t":183306,"trackV":69020,"trackT":55080,"tex":40717336,"bytes":86629724,"materials":10}
+{"name":"ME. 2 (1915) GOH","links":58,"v":153386,"t":122234,"trackV":69368,"trackT":54056,"tex":36347888,"bytes":78560893,"materials":8}
+{"name":"AV-3 WW1","links":78,"v":272824,"t":232766,"trackV":93288,"trackT":72696,"tex":41420944,"bytes":98379783,"materials":12}

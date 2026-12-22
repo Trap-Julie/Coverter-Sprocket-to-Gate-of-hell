@@ -707,7 +707,7 @@ function customSkinTemplateReadme(metadata) {
   ].join('\n');
 }
 
-function generateCustomSkinTemplates(entityDirectory, bakedPaint, options = {}) {
+function generateCustomSkinTemplates(entityDirectory, tile, options = {}) {
   const size = Math.max(64, Math.min(4096, Math.floor(Number(options.size) || DEFAULT_CUSTOM_SKIN_TEMPLATE_SIZE)));
   const directory = path.join(entityDirectory, 'textures', 'custom_skin_templates');
   fs.mkdirSync(directory, { recursive: true });
@@ -871,6 +871,47 @@ function decalMesh(ir, decal, rig, gemScale, material, atlas = null) {
   return { mesh, role };
 }
 
+const {encodeDDS,toGemNormal,half}=require('./gem-dds');
+function barrelFinish(src) {
+  const {image,normalAt}=require('./gem-dds');
+  const diffuse=image(512),normal=image(512),specular=image(512);
+  // Machined steel under the vehicle tint, with a separate radial muzzle zone.
+  for(let y=0;y<512;y++)for(let x=0;x<512;x++){
+    const u=(x+.5)/512,v=(y+.5)/512,i=4*(512*y+x);
+    const cap=u>.75,r=Math.hypot(u-.875,v-.25);
+    const bore=cap && r<.065;
+    const ring=cap && Math.abs(r-.067)<.004;
+    const mark=Math.sin(y*1.41)+.55*Math.cos(x*2.7+y*.8);
+    const soot=cap?0:Math.pow(v,12);
+    const offset=4*(Math.floor(src.height*v)*src.width+Math.floor(src.width*u));
+    for(let k=0;k<3;k++){
+      const colour=.62*src.rgba[offset+k]+.38*[68,71,73][k]+mark*2;
+      diffuse.rgba[i+k]=bore?9:ring?115:Math.min(255,colour*(.92-.33*soot));
+      specular.rgba[i+k]=bore?8:ring?132:Math.round(68+mark*4-24*soot);
+    }
+    diffuse.rgba[i+3]=specular.rgba[i+3]=255;
+    normalAt(normal.rgba,i,ring?(u-.875)*6:0,ring?(v-.25)*6:mark*.02);
+  }
+  return {diffuse,normal,specular};
+}
+function exportCoating(directory,refs,src,name='s2g_coat') {
+  // Separate tiling material for barrels, mounts and paintable parts without a dedicated asset.
+  const write=(name,bytes)=>{
+    fs.writeFileSync(path.join(directory,name),bytes);refs.push(name);
+  };
+  const maps={...src};
+  for(const key of Object.keys(maps)){
+    while(Math.max(maps[key].width,maps[key].height)>1024)maps[key]=half(maps[key],key==='normal');
+  }
+  const id='textures/runtime/'+name;
+  write(id+'_bp.dds',encodeDDS(maps.normal,'normal'));
+  for(const [suffix,amount] of [['',0],['_x',.45],['_xx',.72]]){
+    const base=id+suffix;
+    write(base+'.dds',encodeDDS(amount?damagedTextureVariant(maps.diffuse,amount):maps.diffuse));
+    write(base+'_sp.dds',encodeDDS(amount?damagedTextureVariant(maps.specular,amount):maps.specular));
+    write(name+suffix+'.mtl',textureMaterial(base,'test',{bump:id+'_bp',specular:base+'_sp'}));
+  }
+}
 function exportSprocketTextures(ir, entityDirectory, options = {}) {
   const appearance = ir.appearance || { paintJobs: [], decals: [] };
   const sourceDecals = Array.isArray(appearance.decals) ? appearance.decals : [];
@@ -909,32 +950,57 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
     sourcePaint = solidImage(190, 190, 190, 255, 1024);
     if (primaryPaint && primaryPaint.colourMapUrl) unresolved.push(primaryPaint.colourMapUrl);
   }
-  const bakedPaint = applyPaintJob(sourcePaint, primaryPaint || {});
+  let bakedPaint = applyPaintJob(sourcePaint, primaryPaint || {});
   const armSource = paintResolution && paintResolution.armSource;
   const arm = armSource && path.extname(armSource).toLowerCase() === '.png'
     ? decodePng(fs.readFileSync(armSource))
     : solidImage(255, 255, 0, 255, 4);
-  const specularPaint = specularFromArm(arm, primaryPaint || {});
+  let specularPaint = specularFromArm(arm, primaryPaint || {});
   const normalSource = paintResolution && paintResolution.normalSource;
-  const normalPaint = normalSource && path.extname(normalSource).toLowerCase() === '.png'
+  let normalPaint = normalSource && path.extname(normalSource).toLowerCase() === '.png'
     ? decodePng(fs.readFileSync(normalSource))
     : solidImage(128, 128, 255, 255, 4);
-  const runtimeName = 's2g_vehicle_diffuse.tga';
-  const specularName = 's2g_vehicle_specular.tga';
+  const tile=bakedPaint;
+  normalPaint=toGemNormal(normalPaint);
+  let surface=null;
+  if(options.plates){
+    const src={diffuse:bakedPaint,normal:normalPaint,specular:specularPaint};
+    const cache=new Map();
+    const read=url=>{
+      if(!cache.has(url)){
+        const file=resolveUserTexture(ir.source.path,url);
+        let img=null;
+        if(file && /\.png$/i.test(file)){
+          try{ img=decodePng(fs.readFileSync(file)); }catch(e){unresolved.push(url+' '+e.message);}
+        }
+        if(!img)unresolved.push(url);
+        cache.set(url,img);
+      }
+      return cache.get(url);
+    };
+    const baked=require('./plate-atlas').bake(options.plates,ir,src,read);
+    surface=baked.stats;
+    for(const d of surface.decals)if(!d.pixels)unresolved.push(d.url+' (no plate intersection)');
+    exportCoating(entityDirectory,references,src);
+    if(ir.weapons?.length)exportCoating(entityDirectory,references,barrelFinish(tile),'s2g_barrel');
+    bakedPaint=baked.maps.diffuse;normalPaint=baked.maps.normal;specularPaint=baked.maps.specular;
+  }
+  const runtimeName = 's2g_vehicle_diffuse.dds';
+  const specularName = 's2g_vehicle_specular.dds';
   const normalName = 's2g_vehicle_normal_bc3.dds';
-  const xRuntimeName = 's2g_vehicle_x_diffuse.tga';
-  const xxRuntimeName = 's2g_vehicle_xx_diffuse.tga';
-  const xSpecularName = 's2g_vehicle_x_specular.tga';
-  const xxSpecularName = 's2g_vehicle_xx_specular.tga';
+  const xRuntimeName = 's2g_vehicle_x_diffuse.dds';
+  const xxRuntimeName = 's2g_vehicle_xx_diffuse.dds';
+  const xSpecularName = 's2g_vehicle_x_specular.dds';
+  const xxSpecularName = 's2g_vehicle_xx_specular.dds';
   const xDamageMask = resolveDamageMask('x', options);
   const xxDamageMask = resolveDamageMask('xx', options);
-  fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeTga(bakedPaint));
-  fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeTga(specularPaint));
-  fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDdsBc3(normalPaint));
-  fs.writeFileSync(path.join(runtimeDirectory, xRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.45, xDamageMask && xDamageMask.image)));
-  fs.writeFileSync(path.join(runtimeDirectory, xxRuntimeName), encodeTga(damagedTextureVariant(bakedPaint, 0.72, xxDamageMask && xxDamageMask.image)));
-  fs.writeFileSync(path.join(runtimeDirectory, xSpecularName), encodeTga(damagedTextureVariant(specularPaint, 0.65)));
-  fs.writeFileSync(path.join(runtimeDirectory, xxSpecularName), encodeTga(damagedTextureVariant(specularPaint, 0.9)));
+  fs.writeFileSync(path.join(runtimeDirectory, runtimeName), encodeDDS(bakedPaint));
+  fs.writeFileSync(path.join(runtimeDirectory, specularName), encodeDDS(specularPaint));
+  fs.writeFileSync(path.join(runtimeDirectory, normalName), encodeDDS(normalPaint,'normal'));
+  fs.writeFileSync(path.join(runtimeDirectory, xRuntimeName), encodeDDS(damagedTextureVariant(bakedPaint, 0.45, xDamageMask && xDamageMask.image)));
+  fs.writeFileSync(path.join(runtimeDirectory, xxRuntimeName), encodeDDS(damagedTextureVariant(bakedPaint, 0.72, xxDamageMask && xxDamageMask.image)));
+  fs.writeFileSync(path.join(runtimeDirectory, xSpecularName), encodeDDS(damagedTextureVariant(specularPaint, 0.65)));
+  fs.writeFileSync(path.join(runtimeDirectory, xxSpecularName), encodeDDS(damagedTextureVariant(specularPaint, 0.9)));
   const textureMetadata = {
     schemaVersion: '1.0.0',
     paint: primaryPaint,
@@ -978,7 +1044,7 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   };
   const customSkinTemplates = options.generateCustomSkinTemplates === false
     ? null
-    : generateCustomSkinTemplates(entityDirectory, bakedPaint, {
+    : generateCustomSkinTemplates(entityDirectory, tile, {
       size: options.skinTemplateSize,
       sources: options.skinTemplateMeshes
     });
@@ -1063,6 +1129,13 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
   if (exportRuntimeDecals && textureMetadata.decals.skippedCount > 0) {
     textureMetadata.decals.skippedReason = 'source decal texture unresolved or unsupported';
   }
+  const mappedCount=surface?surface.decals.filter(d=>d.pixels).length:instances.length;
+  if(surface){
+    textureMetadata.surface=surface;
+    textureMetadata.runtimeUvMode='GEM plate atlas';
+    textureMetadata.decals={runtimeExportEnabled:true,sourceCount:sourceDecals.length,
+      exportedCount:mappedCount,skippedCount:sourceDecals.length-mappedCount};
+  }
   return {
     references,
     vehicleDiffuse,
@@ -1092,19 +1165,19 @@ function exportSprocketTextures(ir, entityDirectory, options = {}) {
       specular: vehicleSpecular
     }),
     primaryPaint,
-    bakeMethod: 'normal runtime vehicle texture; native Sprocket UVs; BC3/DXT5 normal map; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic',
-    runtimeUvMode: 'native_vehicle_uv_bc3_normal',
+    bakeMethod: surface?'plate atlas, baked details, GEM DDS': 'normal runtime vehicle texture; native Sprocket UVs; BC3/DXT5 normal map; Sprocket saturation/tint/condition/grime plus ARM roughness/metallic',
+    runtimeUvMode: surface?'plate_atlas':'native_vehicle_uv_bc3_normal',
     paintSource,
     paintResolution,
     atlas: null,
     customSkinTemplates,
     textureMetadata,
-    uniqueEmblemCount: assetsByImage.size,
-    decalCount: instances.length,
+    uniqueEmblemCount: surface?new Set(surface.decals.filter(d=>d.pixels).map(d=>d.url)).size:assetsByImage.size,
+    decalCount: mappedCount,
     sourceDecalCount: sourceDecals.length,
     skippedDecalCount: textureMetadata.decals.skippedCount,
-    decalsEnabled: exportRuntimeDecals,
-    decalRuntimeMode: exportRuntimeDecals ? 'runtime_ply_enabled' : 'runtime_ply_disabled_safe_mode',
+    decalsEnabled: Boolean(surface)||exportRuntimeDecals,
+    decalRuntimeMode: surface?'baked_plates':exportRuntimeDecals ? 'runtime_ply_enabled' : 'runtime_ply_disabled_safe_mode',
     unresolved: [...new Set(unresolved.filter(Boolean))],
     instances
   };

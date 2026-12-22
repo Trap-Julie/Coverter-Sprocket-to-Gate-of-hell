@@ -114,19 +114,25 @@ function wheelGuidedTrackPath(circles, arcSampleCount = 18) {
     .sort((left, right) => right.center[0] - left.center[0]);
   if (lower.length < 2 || upper.length < 2) return null;
 
+  // The lower run is taut. Underneath a raised idler the old route joined
+  // the lowest point of each circle, cut through the wheel, then doubled back.
+  // Sweep the support direction through the lower half-plane instead. A
+  // change of supporting wheel produces the external common tangent.
   const points = [];
-  for (const circle of lower) {
-    appendUniquePoint(points, [circle.center[0], circle.center[1] - circle.radius]);
+  const steps=Math.max(360,arcSampleCount*40);
+  for(let i=0;i<=steps;i++){
+    const angle=Math.PI*(1+i/steps),nx=Math.cos(angle),nz=Math.sin(angle);
+    let best=-Infinity,contact;
+    for(const wheel of lower){
+      const value=wheel.center[0]*nx+wheel.center[1]*nz+wheel.radius;
+      if(value>best){best=value;contact=wheel;}
+    }
+    appendUniquePoint(points,[contact.center[0]+nx*contact.radius,contact.center[1]+nz*contact.radius]);
   }
-  for (const point of arcPoints(front, -Math.PI / 2, Math.PI / 2, arcSampleCount)) {
-    appendUniquePoint(points, point);
-  }
-  for (const circle of upper) {
-    appendUniquePoint(points, [circle.center[0], circle.center[1] + circle.radius]);
-  }
-  for (const point of arcPoints(rear, Math.PI / 2, Math.PI * 1.5, arcSampleCount)) {
-    appendUniquePoint(points, point);
-  }
+  // Keep the original route across the return rollers.
+  for(const p of arcPoints(front,0,Math.PI/2,arcSampleCount))appendUniquePoint(points,p);
+  for(const circle of upper)appendUniquePoint(points,[circle.center[0],circle.center[1]+circle.radius]);
+  for(const p of arcPoints(rear,Math.PI/2,Math.PI,arcSampleCount))appendUniquePoint(points,p);
   const closingDistance = Math.hypot(
     points[0][0] - points[points.length - 1][0],
     points[0][1] - points[points.length - 1][1]
@@ -574,33 +580,30 @@ function trackSkinGroups(roadwheelGroups) {
   });
 }
 
-function trackSkinInfluence(pointM, groups, pitchM) {
-  const body = { skinWeight: 1, boneIndices: [1, 0, 0, 0], kind: 'body', groupIndex: null };
-  if (!groups.length) return body;
-  const [x, z] = pointM.map(Number);
-  const candidates = groups.map((group) => ({
-    group,
-    outsideDistanceM: x < group.minXM ? group.minXM - x : x > group.maxXM ? x - group.maxXM : 0
-  }));
-  candidates.sort((left, right) => left.outsideDistanceM - right.outsideDistanceM ||
-    Math.abs(x - left.group.centerXM) - Math.abs(x - right.group.centerXM));
-  const { group, outsideDistanceM } = candidates[0];
-  // Vanilla GoH tracks bind the upper run and the sprocket/idler arcs to body.
-  // Only the lower contact patches under the roadwheels follow prismatic bones.
-  if (z > group.centerZM - group.radiusM * 0.2) return body;
-  const fadeWidthM = Math.max(Number(pitchM) * 1.5, group.radiusM * 0.3);
-  if (outsideDistanceM >= fadeWidthM) return body;
-  const weight = outsideDistanceM <= 1e-9 ? 1 : 1 - outsideDistanceM / fadeWidthM;
-  const boneIndex = group.index + 2;
-  if (weight >= 0.999) {
-    return { skinWeight: 1, boneIndices: [boneIndex, 0, 0, 0], kind: 'suspension', groupIndex: group.index };
-  }
-  return {
-    skinWeight: weight,
-    boneIndices: [boneIndex, 1, 0, 0],
-    kind: 'blend',
-    groupIndex: group.index
-  };
+function lowerBeltWeights(wheelGroups,circles) {
+  // The supports are sorted by position, but the palette uses the original
+  // suspension indices. Interpolate directly between neighbouring bogies.
+  const fixed=circles.filter(c=>c.kind==='idler'||c.kind==='sprocket');
+  const anchors=fixed.map(c=>({x:c.center[0],bone:1}));
+  wheelGroups.forEach((group,index)=>{
+    for(const w of group)anchors.push({x:Number(w.sourcePosition[2]),bone:index+2});
+  });
+  anchors.sort((a,b)=>a.x-b.x);
+  return (point,tangent)=>trackSkinInfluence(point,anchors,tangent);
+}
+
+function trackSkinInfluence(point,anchors,tangent){
+  const rigid=bone=>({skinWeight:1,boneIndices:[bone,0,0,0],
+    kind:bone===1?'body':'suspension',groupIndex:bone===1?null:bone-2});
+  if(!anchors.length||tangent[0]<=0)return rigid(1);
+  const x=point[0],idx=anchors.findIndex(a=>a.x>=x);
+  if(idx<1)return rigid(1);
+  const a=anchors[idx-1],b=anchors[idx];
+  if(a.bone===b.bone)return rigid(a.bone);
+  const amount=clamp((x-a.x)/Math.max(1e-8,b.x-a.x),0,1);
+  if(amount<.0001)return rigid(a.bone);
+  if(amount>.9999)return rigid(b.bone);
+  return {skinWeight:1-amount,boneIndices:[a.bone,b.bone,0,0],kind:'blend',groupIndex:null};
 }
 
 function downsamplePoints(points, maximum = 96) {
@@ -625,32 +628,12 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material,
   const requestedPitchM = Number(belt.pitchM);
   const linkCount = Math.max(8, Math.round(metrics.perimeter / requestedPitchM));
   const appliedPitchM = metrics.perimeter / linkCount;
-  const links = Array.from({ length: linkCount }, (_unused, index) =>
-    transformedTrackLink(source, sampleClosedPolyline(metrics, index * appliedPitchM), scales, gemScale, material)
-  );
-  const minimumZ = Math.min(...links.flatMap((mesh) => mesh.vertices.map((vertex) => vertex.position[2])));
-  const groundOffsetGem = -minimumZ;
   const skinGroups = trackSkinGroups(roadwheelGroups);
-  const skinStatistics = { bodyLinks: 0, suspensionLinks: 0, blendedLinks: 0 };
-  for (const link of links) {
-    const influence = trackSkinInfluence(link.trackPointM, skinGroups, appliedPitchM);
-    if (influence.kind === 'body') skinStatistics.bodyLinks += 1;
-    else if (influence.kind === 'suspension') skinStatistics.suspensionLinks += 1;
-    else skinStatistics.blendedLinks += 1;
-    for (const vertex of link.vertices) {
-      vertex.skinWeight = influence.skinWeight;
-      vertex.boneIndices = [...influence.boneIndices];
-    }
-  }
-  const maxLinksPerMesh = Math.max(1, Math.floor(65000 / source.vertices.length));
-  const chunks = [];
-  for (let start = 0; start < links.length; start += maxLinksPerMesh) {
-    chunks.push(addMeshTangents(mergeMeshes(
-      links.slice(start, start + maxLinksPerMesh),
-      material,
-      groundOffsetGem
-    )));
-  }
+  const {chunks, groundOffsetGem, skinStatistics} = require('./track-belt').sweep(
+    source, scales, gemScale, material, linkCount, appliedPitchM,
+    distance => sampleClosedPolyline(metrics, distance),
+    lowerBeltWeights(roadwheelGroups,circles)
+  );
   const widthBoundsBeforeCentering = calculateBounds(chunks.flatMap((mesh) =>
     mesh.vertices.map((vertex) => vertex.position)
   ));
@@ -1303,6 +1286,20 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     if (!models.length) continue;
     mountAssets[kind] = {};
     const wheelMaterialName = wheelAssets[kind].material.materialName;
+    const mountMaterials = new Map();
+    for (const model of models) {
+      const ids = [...new Set((model.materialGuids || []).filter(Boolean))];
+      if (!ids.length) continue;
+      if (ids.length > 1) {
+        extraction.push({kind:kind+'_mount',materialFallback:wheelMaterialName,reason:'multiple slots in a single extracted OBJ'});
+        continue;
+      }
+      try {
+        mountMaterials.set(model,requireMaterial(ids[0], 's2g_mount_' + kind + '_' + (mountMaterials.size+1)).materialName);
+      } catch (error) {
+        extraction.push({kind:kind+'_mount',materialFallback:wheelMaterialName,reason:error.message});
+      }
+    }
     const partMaximumRadiusM = Math.max(0, ...models
       .map(wheelMountMaximumRadiusM)
       .filter((value) => Number.isFinite(Number(value)) && Number(value) > 0));
@@ -1355,6 +1352,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           (torsionBarRoadwheelModel && modelHasDriverType(model, 'torsionBar'))
           ? alignAxleRodInward(transformed, side)
           : null;
+        transformed.material = mountMaterials.get(model) || wheelMaterialName;
         meshes.push(transformed);
         modelDetails.push({
           fileId: model.fileId,
@@ -1422,11 +1420,23 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         : visibleRoadwheelSuspensionMount
           ? centerMountBetweenPairedRoadwheels(mesh)
         : alignAxleRodInward(mesh, side);
-      addMeshTangents(mesh);
-      const fileName = `s2g_${kind}_mount_${side}.ply`;
-      fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
+      // Align the assembly once, then split by material. Merge retains the
+      // vertex objects, so the final offsets are identical for every subset.
+      const byMaterial = new Map();
+      for (const component of meshes) {
+        if (!byMaterial.has(component.material)) byMaterial.set(component.material, []);
+        byMaterial.get(component.material).push(component);
+      }
+      const files = [];
+      for (const [material, group] of byMaterial) {
+        const partMesh = addMeshTangents(mergePartModelMeshes(group, material));
+        const suffix = files.length ? '_' + (files.length+1) : '';
+        const name = ['s2g',kind,'mount',side].join('_') + suffix + '.ply';
+        fs.writeFileSync(path.join(entityDirectory,name),encodeEply(partMesh));
+        files.push(name);
+      }
       mountAssets[kind][side] = {
-        fileName,
+        fileName: files[0], files,
         partGuid: part.guid,
         partName: part.name,
         modelCount: models.length,
@@ -1460,6 +1470,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     trackMaterialName,
     suspensionGroups.left
   );
+  require('./track-belt').bakeLink(beltSource, trackMaterialAsset, entityDirectory);
   const trackLocalBounds = calculateBounds(tracks.chunks.flatMap((mesh) =>
     mesh.vertices.map((vertex) => vertex.position)
   ));
@@ -1533,7 +1544,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     return [
       `{bone "${name}"`,
       `  {Position ${position.join(' ')}}`,
-      `  {VolumeView "${asset.fileName}"}`,
+      ...asset.files.map(file=>'  {VolumeView "'+file+'"}'),
       '}'
     ].join('\n');
   };
@@ -1608,7 +1619,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       ...Object.values(wheelAssets).flatMap((asset) =>
         ['left', 'right'].map((side) => asset[side] && asset[side].fileName).filter(Boolean)
       ),
-      ...Object.values(mountAssets).flatMap((sides) => Object.values(sides).map((asset) => asset.fileName)),
+      ...Object.values(mountAssets).flatMap((sides) => Object.values(sides).flatMap((asset) => asset.files)),
       ...[...materialsByGuid.values()].flatMap((material) => material.references)
     ],
     profile: {
@@ -1661,6 +1672,10 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       },
       track: {
         segmentPartGuid: beltPart.guid,
+        optimization: { method:'swept skinned belt with projected source tread',
+          sourceTrianglesPerPitch: beltSource.indices.length / 3,
+          trianglesPerSide: tracks.chunks.reduce((n,m)=>n+m.indices.length/3,0),
+          verticesPerSide: tracks.chunks.reduce((n,m)=>n+m.vertices.length,0) },
         segmentPartName: beltPart.name,
         linkCountPerSide: tracks.linkCount,
         perimeterM: tracks.perimeterM,
@@ -1704,7 +1719,7 @@ module.exports = {
   mountHasVisibleSuspension,
   trackMeshesFromObj,
   trackSkinGroups,
-  trackSkinInfluence,
+  trackSkinInfluence, lowerBeltWeights,
   addMeshTangents,
   resolveLateralPlacement,
   runningGearWheelPositionGem,

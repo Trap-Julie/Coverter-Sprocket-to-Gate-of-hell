@@ -77,7 +77,10 @@ function parseObj(source, material = 'material.mtl') {
 }
 
 function parseObjFile(filePath, material) {
-  return parseObj(fs.readFileSync(filePath, 'utf8'), material);
+  const mesh = parseObj(fs.readFileSync(filePath, 'utf8'), material);
+  // AssetStudio exports OBJ V from the bottom. GEM addresses the top row first.
+  for (const vertex of mesh.vertices) vertex.uv[1] = 1 - vertex.uv[1];
+  return mesh;
 }
 
 function ensureGemWinding(mesh) {

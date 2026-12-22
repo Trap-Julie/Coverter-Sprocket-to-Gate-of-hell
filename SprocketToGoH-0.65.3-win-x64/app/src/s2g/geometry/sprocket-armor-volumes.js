@@ -257,7 +257,7 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
       }
       if (dot(normal, subtract(mean(points), structureCenter)) < -1e-6) {
         points = [...points].reverse();
-        normal = polygonNormal(points);
+        normal = polygonNormal(points) || normal.map(x => -x);
       }
       const thicknessMm = thicknessMean(face);
       const localPoints = points.map((point) => roleLocalPoint(point, role, rig, hullLiftGem));

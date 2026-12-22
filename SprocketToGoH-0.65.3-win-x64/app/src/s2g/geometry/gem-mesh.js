@@ -162,6 +162,7 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
   const vertices = [];
   const indices = [];
   const structures = [];
+  const panels = [];
   let skippedFaces = 0;
   let flippedFaces = 0;
   let normalizedGunMountStructures = 0;
@@ -199,7 +200,7 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
       const startTriangle = indices.length / 3;
       let structureTriangles = 0;
 
-      for (const face of structure.mesh && structure.mesh.faces || []) {
+      for (const [faceIndex, face] of (structure.mesh && structure.mesh.faces || []).entries()) {
         const sourceIndices = Array.isArray(face.indices) ? face.indices : [];
         if (sourceIndices.length < 3 || sourceIndices.some((index) =>
           !Number.isInteger(index) || index < 0 || index >= worldVertices.length
@@ -213,12 +214,16 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
           skippedFaces += 1;
           continue;
         }
+        const original = points;
         const faceCenter = mean(points);
         if (dot(normal, subtract(faceCenter, structureCenter)) < -1e-6) {
           points = [...points].reverse();
-          normal = polygonNormal(points);
+          normal = polygonNormal(points) || normal.map(x => -x);
           flippedFaces += 1;
         }
+        panels.push({ start: vertices.length, faceIndex, object: structure.objectVuid,
+          mirrored: variant.mirrored, role: structure.role, points, original, normal,
+          back: doubleSidedArmorVisual, rivets: structure.mesh.rivets });
         const addedTriangles = appendVisualPolygon(vertices, indices, points, normal, doubleSidedArmorVisual);
         structureTriangles += addedTriangles;
         if (doubleSidedArmorVisual) {
@@ -271,7 +276,7 @@ function buildGemVehicleMesh(ir, material = 's2g_vehicle.mtl', options = {}) {
       resultingHullHeightGem: scaleCalibration.sourceHullHeightM * scaleCalibration.scale,
       resultingHullHeightM: (scaleCalibration.sourceHullHeightM * scaleCalibration.scale) / APPLIED_HUMAN_SCALE
     },
-    structures
+    structures, panels
   };
 }
 
