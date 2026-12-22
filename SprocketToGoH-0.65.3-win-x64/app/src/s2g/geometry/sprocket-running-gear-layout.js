@@ -1112,7 +1112,7 @@ function runningGearMountAnchorPositionGem(wheel, lateralPlacement, gemScale, gr
   const sideSign = wheel.side === 'left' ? -1 : 1;
   const endpointPreserveShiftM = wheel && (wheel.kind === 'sprocket' || wheel.kind === 'idler')
     ? 0
-    : sideSign * Number(lateralPlacement.outwardShiftM || 0);
+    : sideSign * Number(lateralPlacement.mountDatumM || 0);
   return [
     source[2] * gemScale,
     -(source[0] + endpointPreserveShiftM) * gemScale,

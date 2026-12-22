@@ -119,6 +119,30 @@ function checkGemDirection(vertices) {
   }
   assert(lower>0&&upper>0,'missing upper or lower track run');
 }
+const {resolveLateralPlacement,verticalPlacement,runningGearWheelPositionGem}=require('../src/s2g/geometry/sprocket-running-gear');
+const near=(x,y)=>assert(Math.abs(x-y)<1e-6,x+' != '+y);
+function placement(side,width){
+  const mount={transform:{positionM:[-.1,0,0]},mountOffsetM:[0,0,0]};
+  return resolveLateralPlacement({mobility:{
+    tracks:[{separationM:2*side}],trackBelts:[{widthM:width}],
+    runningGear:{trackSides:[-side,side].map(x=>({transform:{positionM:[x,0,0]}})),sprockets:[mount],idlers:[mount]}
+  }},1.168,.02,[]);
+}
+const tp=placement(.7455,.3);
+near(tp.trackCenterM,.9955);
+near(tp.innerEdgeM,.8455);
+near(placement(.7455,.45).innerEdgeM,tp.innerEdgeM);
+near(placement(.95,.3).trackCenterM,1.2);
+for(const sign of [-1,1]){
+ const wheel={side:sign<0?'left':'right',kind:'sprocket',sourcePosition:[sign*.9385,.45,2.0675],widthM:.129,perAxle:1};
+ const point=runningGearWheelPositionGem(wheel,tp,20,3.76);
+ near(point[1],-sign*1.003*20);near(point[2],.638*20);
+}
+const tr=verticalPlacement([{kind:'roadwheel',center:[0,-.09713],radius:.1104},
+  {kind:'roller',center:[1,.68],radius:.1}],.04,.188);
+near(tr.roadLiftM,.24753);
+near(tr.circles[1].center[1]+tr.roadLiftM,.868);
+console.log('PASS track spacing, wheel spans, hull-relative and ground-relative heights');
 function audit(root){
  const json=f=>JSON.parse(fs.readFileSync(path.join(root,f+'.json'),'utf8'));
  const visual=json('s2g-vehicle-visual'),g=visual.sprocketRunningGear;
@@ -140,6 +164,17 @@ function audit(root){
  const mdl=fs.readdirSync(dir).find(f=>/\.mdl$/i.test(f)&&!/_xx?\.mdl$/.test(f));
  const used=Array.from(read(mdl).toString().matchAll(/"([^"]+\.ply)"/gi),m=>m[1]);
  assert(used.includes('body.ply'));
+ if(g.rigidOffsetGem!==undefined){
+   const lat=g.lateralPlacement;
+   near(lat.trackCenterM,lat.trackSideDatumM+lat.mountDatumM+lat.beltHalfWidthM);
+   for(const [side,sign] of [['l',1],['r',-1]]){
+     const bone=read(mdl).toString().split('{bone "track'+side+'"')[1];
+     const pos=bone.match(/\{Position\s+0\s+(\S+)\s+0\}/);
+     near(Number(pos[1])/g.gemScale,sign*lat.trackCenterM);
+   }
+   result.trackSpacingM=2*lat.trackCenterM;
+   result.rigidLiftM=g.rigidOffsetGem/g.gemScale;
+ }
  const cache=new Map();
  for(const f of used){
    if(!cache.has(f))cache.set(f,parseEply(read(f)));

@@ -1,3 +1,33 @@
+# S2G 0.65.4-graphics.4 | Position des chenilles
+
+Utiliser SprocketToGoH.exe dans le dossier complet S2G-Graphics-4. Pour une nouvelle conversion, choisir le plan original. Les anciens plans retouchés pour compenser le décalage conservent leurs réglages manuels, qui pourraient produire une double correction. Pour revenir en arrière, relancer S2G-Graphics-3. Aucun plan ni fichier du jeu n'a été modifié par le convertisseur pendant les essais.
+
+## Comparaison du TP-3A
+
+Le plan International Metallurgical Federation - IMF donne une séparation de 1 491 mm, un patin de 300 mm et une garde au sol de 188 mm. La copie Gate of hell version augmente la séparation de 86 mm et abaisse les roues d'extrémité et les rouleaux de 83 mm.
+
+Le convertisseur ajoutait systématiquement 200 mm par côté. Le nouveau calcul déduit le bord intérieur des supports d'extrémité et ajoute la demi-largeur de la chenille pour placer son axe. Il tient compte de la largeur de la rangée de roues et de leurs intervalles. Les roues fixes sont référencées à la caisse. Les galets reposent sur la bande. La hauteur du char ne dépend plus du coin le plus bas d'un ancien maillon rigide virtuel. Cette interprétation provient de la comparaison des plans, des maillages et des captures.
+
+| Mesure en mm | IMF avec graphics.3 | Copie ajustée avec graphics.3 | IMF avec graphics.4 |
+| --- | ---: | ---: | ---: |
+| Distance entre axes des bandes | 1891 | 1977 | 1991 |
+| Bord intérieur au plan médian | 795,35 | 838,35 | 845,35 |
+| Sommet du brin central au-dessus de l'origine de caisse | 940,9 | 826,1 | 837,3 |
+| Point le plus haut de la bande au-dessus de cette origine | 986,0 | 864,9 | 875,8 |
+| Pas par côté | 62 | 61 | 61 |
+
+Les mesures proviennent de l'export, au repos. Le brin central est mesuré sur les 2,34 m du milieu. Le flanc principal de la caisse se situe à 833 mm du centre dans le plan. Le jeu latéral nominal passe d'une pénétration de 37,65 mm à un espace de 12,35 mm. Les ailes et reliefs locaux ne sont pas inclus dans ce calcul. Le contrôle de volume global peut encore signaler le recouvrement des ailes en projection.
+
+## Vérifications
+
+Les quatre exports ont passé les tests de maillage, de défilement, de position et de références. Les mesures se trouvent dans app/tests/mesures-graphics.4.txt, dans l'ordre TP-3A IMF, TP-1A IMF, SAB-5A original, SAB-5A adapté. Le TP-3A conserve les quatre marquages et le rendu des accessoires. Entre les deux conversions du même TP-3A IMF, seuls les deux fichiers de chenilles et les trois modèles .mdl changent sous resource. Le placement des addons structurels n'a pas été modifié.
+
+Le mod tp3a_imf est issu du plan IMF original. Activer ce mod seul pour le test et ouvrir -vehicle / s2g / tank_light / s2g_tp_3a_native_playable. Le rendu exact en mouvement doit encore être confirmé dans GEM.
+
+---
+
+# Historique des versions précédentes
+
 # S2G 0.65.4-graphics.3 | Sens de défilement des chenilles
 
 Utiliser SprocketToGoH.exe dans le dossier complet S2G-Graphics-3. Le lanceur charge directement le code mis à jour. Pour le SAB-5A, placer sab_graphics_c dans le dossier mods du jeu et désactiver les autres mods SAB avant de l'activer. Pour revenir en arrière, désactiver sab_graphics_c, réactiver sab_graphics_b et utiliser S2G-Graphics-2.

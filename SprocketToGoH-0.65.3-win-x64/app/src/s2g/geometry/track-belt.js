@@ -87,24 +87,21 @@ function bakeLink(mesh,asset,entityDirectory){
     if(file)fs.writeFileSync(path.join(entityDirectory,file+'.dds'),encodeDDS(m,kind));
   }
 }
-function sweep(source,scales,gemScale,material,linkCount,pitch,at,influence) {
+function sweep(source,scales,gemScale,material,linkCount,pitch,at,influence,roadLiftM=null) {
   const box=boundsOf(source);
   const half=box[0].span*scales.width/2;
   const inner=box[1].min*scales.thickness,outer=box[1].max*scales.thickness;
-  // Recover the exact old contact datum from the unexpanded link vertices.
-  let bottom=Infinity,top=-Infinity,left=Infinity,right=-Infinity;
+  // A continuous belt follows the wheel envelope. Projecting the corners
+  // of rigid source links here made the ground datum depend on link phase.
   const stats={bodyLinks:0,suspensionLinks:0,blendedLinks:0};
+  let bottom=Infinity;
   for(let i=0;i<linkCount;i++){
     const {point,tangent,outward}=at(i*pitch);
     const kind=influence(point,tangent).kind;
     stats[kind==='blend'?'blendedLinks':kind+'Links']++;
-    for(const v of source.vertices){
-      const h=v.position[1]*scales.thickness,t=v.position[2]*scales.length;
-      const x=point[0]+outward[0]*h+tangent[0]*t,z=point[1]+outward[1]*h+tangent[1]*t;
-      left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,z);top=Math.max(top,z);
-    }
+    bottom=Math.min(bottom,point[1]+outward[1]*outer);
   }
-  const groundOffsetGem=-bottom*gemScale;
+  const groundOffsetGem=(roadLiftM??-bottom)*gemScale;
   const chunks=[];
   const maxSteps=8000;
   // Two rings per pitch retain a shallow tread notch. Shared ring weights avoid cracks.
@@ -139,14 +136,6 @@ function sweep(source,scales,gemScale,material,linkCount,pitch,at,influence) {
     }
     chunks.push(addMeshTangents(ensureGemWinding({vertices,indices,material})));
   }
-  // Fit deviations over 1 mm on long pitches, leaving all pivots untouched.
-  const ranges=chunks.map(boundsOf);
-  for(const [k,lo,hi] of [[0,left*gemScale,right*gemScale],[2,0,(top-bottom)*gemScale]]){
-    const min=Math.min(...ranges.map(r=>r[k].min)),max=Math.max(...ranges.map(r=>r[k].max));
-    if(max<=min||Math.max(Math.abs(min-lo),Math.abs(max-hi))<=gemScale*.001)continue;
-    for(const chunk of chunks)for(const v of chunk.vertices)v.position[k]=lo+(v.position[k]-min)*(hi-lo)/(max-min);
-  }
-  for(const chunk of chunks)addMeshTangents(chunk);
   return {chunks,groundOffsetGem,skinStatistics:stats};
 }
 module.exports={bakeLink,sweep,boundsOf};

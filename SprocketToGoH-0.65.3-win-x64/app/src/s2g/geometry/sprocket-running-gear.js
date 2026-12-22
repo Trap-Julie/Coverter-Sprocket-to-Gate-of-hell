@@ -617,12 +617,29 @@ function downsamplePoints(points, maximum = 96) {
   });
 }
 
-function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material, roadwheelGroups = []) {
+function verticalPlacement(circles,thicknessM,clearanceM) {
+  const road=circles.filter(c=>c.kind==='roadwheel');
+  const fixed=circles.filter(c=>c.kind!=='roadwheel');
+  const lift=items=>Math.max(...items.map(c=>c.radius+thicknessM-c.center[1]));
+  const roadLiftM=lift(road.length?road:circles);
+  const hullLiftM=Number.isFinite(clearanceM)&&clearanceM>=0 ? clearanceM : roadLiftM;
+  const rigidLiftM=Math.max(hullLiftM,lift(fixed));
+  return {roadLiftM,rigidLiftM,circles:circles.map(c=>c.kind==='roadwheel'?c:{
+    ...c,center:[c.center[0],c.center[1]+(rigidLiftM-roadLiftM)]
+  })};
+}
+
+function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material, roadwheelGroups = [], clearanceM = null) {
   const scales = {
     width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
     thickness: Number(belt.heightM) / (Number(partInfo.thickness) / 1000),
     length: Number(belt.depthM) / (Number(partInfo.length) / 1000)
   };
+  // Road wheels rest on the belt. Rigid wheels are attached to the hull,
+  // whose origin is already lifted by the chassis ground clearance.
+  const thicknessM=require('./track-belt').boundsOf(source)[1].max*scales.thickness;
+  const placement=verticalPlacement(circles,thicknessM,clearanceM);
+  circles=placement.circles;
   const pathPoints = sprocketTrackPath(circles);
   const metrics = closedPolylineMetrics(pathPoints);
   const requestedPitchM = Number(belt.pitchM);
@@ -632,7 +649,7 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material,
   const {chunks, groundOffsetGem, skinStatistics} = require('./track-belt').sweep(
     source, scales, gemScale, material, linkCount, appliedPitchM,
     distance => sampleClosedPolyline(metrics, distance),
-    lowerBeltWeights(roadwheelGroups,circles)
+    lowerBeltWeights(roadwheelGroups,circles), placement.roadLiftM
   );
   const widthBoundsBeforeCentering = calculateBounds(chunks.flatMap((mesh) =>
     mesh.vertices.map((vertex) => vertex.position)
@@ -652,6 +669,7 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material,
   return {
     chunks,
     groundOffsetGem,
+    rigidOffsetGem: placement.rigidLiftM*gemScale,
     linkCount,
     requestedPitchM,
     appliedPitchM,
@@ -1083,22 +1101,19 @@ function representativeWheelTrackCenterM(instances) {
 }
 
 function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelInstances = null) {
-  const requestedOutwardClearanceM = 0.20;
-  const sidePositions = ir.mobility.runningGear.trackSides.map((side) =>
-    Math.abs(Number(side.transform.positionM[0]))
-  );
-  const trackSideDatumM = Math.max(...sidePositions);
-  const separationHalfM = Number.isFinite(Number(ir.mobility.tracks && ir.mobility.tracks[0] && ir.mobility.tracks[0].separationM))
-    ? Number(ir.mobility.tracks[0].separationM) / 2
-    : trackSideDatumM;
-  // In Sprocket 0.2 blueprints the generated track-side objects are placed at
-  // +/- track.separation / 2.  The official track-belt segment meshes are
-  // width-centred around their origin (e.g. bounds roughly -0.5..+0.5 on the
-  // width axis for a 1000 mm source belt), so that datum is the belt centreline,
-  // not the belt inner edge.  Do not add half belt width or a visual clearance
-  // offset to the bone position; width only scales the belt mesh.
-  const sourceTrackCenterM = Number.isFinite(trackSideDatumM) ? trackSideDatumM : separationHalfM;
-  const trackCenterM = sourceTrackCenterM + requestedOutwardClearanceM;
+  const gear=ir.mobility.runningGear;
+  const sidePositions=gear.trackSides.map(side=>Math.abs(Number(side.transform.positionM[0]))).filter(Number.isFinite);
+  const separationHalfM=Number(ir.mobility.tracks?.[0]?.separationM)/2;
+  const trackSideDatumM=sidePositions.length ? Math.max(...sidePositions) : separationHalfM;
+  // The generated end mounts locate the belt's inboard edge relative to
+  // the side datum. Remove any individual mount adjustment before measuring.
+  const mounts=[gear.sprockets?.[0],gear.idlers?.[0]].filter(Boolean);
+  const datums=mounts.map(m=>Math.abs(Number(m.transform?.positionM?.[0]))-Number(m.mountOffsetM?.[0]||0))
+    .filter(x=>Number.isFinite(x)&&x>=0);
+  const mountDatumM=datums.length ? median(datums) : 0;
+  const sourceTrackCenterM=trackSideDatumM;
+  const requestedOutwardClearanceM=mountDatumM+Number(ir.mobility.trackBelts[0].widthM)/2;
+  const trackCenterM=trackSideDatumM+requestedOutwardClearanceM;
   const wheelTrackCenterM = representativeWheelTrackCenterM(
     wheelInstances || automaticWheelInstances(ir)
   );
@@ -1111,15 +1126,13 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
   const minimumOutsideCenterM = measuredHullHalfWidthM + beltHalfWidthM + Number(clearanceM);
   const innerEdgeM = innerEdgeDatumM;
   const hullOverlapM = Math.max(0, measuredHullHalfWidthM - innerEdgeM);
-  // Wheel definitions are already authored relative to the same track-side
-  // centreline.  Keep their Sprocket xOffset/zOffset results intact.  Sprocket
-  // may deliberately place sprockets, idlers or paired wheels away from the
-  // belt centreline, so do not force wheel centres onto the belt centre.
+  // Keep the side datum and effective belt centre separate in the report.
   const wheelCenterDatumM = trackSideDatumM;
   const outwardShiftM = trackCenterM - wheelCenterDatumM;
   const trackOutwardCorrectionM = 0;
   return {
     sourceTrackCenterM,
+    mountDatumM,
     trackSideDatumM,
     separationHalfM,
     innerEdgeDatumM,
@@ -1133,7 +1146,7 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
     outwardShiftM,
     trackOutwardCorrectionM,
     exactSourcePlacement: Math.abs(outwardShiftM) <= 1e-6,
-    placementMethod: 'Sprocket track-side transform / separation is the belt centreline; converter applies the requested 0.20 m outward clearance to the belt/roadwheel running gear while sprocket/idler endpoints keep their authored Sprocket lateral positions',
+    placementMethod: 'side datum + end mount datum + half the authored belt width',
     innerEdgeM,
     hullOverlapM,
     possibleHullIntersection: hullOverlapM > Number(clearanceM),
@@ -1141,15 +1154,18 @@ function resolveLateralPlacement(ir, hullHalfWidthM, clearanceM = 0.02, wheelIns
   };
 }
 
-function wheelUsesAuthoredEndpointLateralPosition(wheel) {
-  return wheel && (wheel.kind === 'sprocket' || wheel.kind === 'idler');
+function wheelCentreShiftM(wheel, placement) {
+  // xOffset is measured to the inner face. The layout already distributes
+  // individual wheels about the axle midpoint and applies the array offset.
+  const count=Math.max(1,Number(wheel.perAxle)||1);
+  const halfSpan=(count*wheel.widthM+(count-1)*Math.max(0,Number(wheel.spacingOnAxleM)||0))/2;
+  const mountDatum=wheel.array ? placement.mountDatumM : 0;
+  return mountDatum+halfSpan;
 }
 
 function runningGearWheelPositionGem(wheel, lateralPlacement, gemScale, groundOffsetGem = 0) {
   const sideSign = wheel.side === 'left' ? -1 : 1;
-  const endpointPreserveShiftM = wheelUsesAuthoredEndpointLateralPosition(wheel)
-    ? 0
-    : sideSign * Number(lateralPlacement.outwardShiftM || 0);
+  const endpointPreserveShiftM = sideSign * wheelCentreShiftM(wheel,lateralPlacement);
   return [
     wheel.sourcePosition[2] * gemScale,
     -(wheel.sourcePosition[0] + endpointPreserveShiftM) * gemScale,
@@ -1468,7 +1484,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     circles,
     gemScale,
     trackMaterialName,
-    suspensionGroups.left
+    suspensionGroups.left,
+    ir.physical.dimensionsM.groundClearance
   );
   require('./track-belt').bakeLink(beltSource, trackMaterialAsset, entityDirectory);
   const trackLocalBounds = calculateBounds(tracks.chunks.flatMap((mesh) =>
@@ -1510,13 +1527,13 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
     wheel,
     lateralPlacement,
     gemScale,
-    tracks.groundOffsetGem
+    wheel.kind === "roadwheel" ? tracks.groundOffsetGem : tracks.rigidOffsetGem
   );
   const mountPosition = (wheel) => runningGearMountAnchorPositionGem(
     wheel,
     lateralPlacement,
     gemScale,
-    tracks.groundOffsetGem
+    wheel.kind === "roadwheel" ? tracks.groundOffsetGem : tracks.rigidOffsetGem
   );
   const wheelBlock = (wheel, position) => {
     wheelCounters[wheel.side] += 1;
@@ -1630,6 +1647,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       groundClearanceM: Number(ir.physical.dimensionsM.groundClearance || 0),
       hullLiftGem,
       groundOffsetGem: tracks.groundOffsetGem,
+      rigidOffsetGem: tracks.rigidOffsetGem,
       wheelCount: instances.length,
       materials: [...materialsByGuid.values()],
       wheelMounts: mountAssets,
@@ -1721,7 +1739,7 @@ module.exports = {
   trackSkinGroups,
   trackSkinInfluence, lowerBeltWeights,
   addMeshTangents,
-  resolveLateralPlacement,
+  resolveLateralPlacement, verticalPlacement,
   runningGearWheelPositionGem,
   mirrorSprocketRunningGearMeshSide,
   mirrorSprocketRunningGearWheelMeshSide,
