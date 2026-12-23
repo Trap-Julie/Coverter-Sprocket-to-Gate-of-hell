@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { calculateBounds } = require('../sprocket/geometry');
+const { compileSuspension, mean:meanPoint, sub:relativeTo } = require('./suspension');
 const { encodeEply } = require('../goh/eply');
 const { loadSprocketCatalog } = require('../sprocket/addressables-catalog');
 const { loadPartRegistry, requirePart, sprocketDataDirectory } = require('../sprocket/part-registry');
@@ -272,6 +273,7 @@ function sprocketSuspensionProfile(ir) {
     targetAngleDeg: hasTargetAngle ? targetAngleDeg : null,
     armLengthRaw: hasArmLength ? armLengthRaw : null,
     armLengthM,
+    coil: source?.coil || null,
     damperRaw: hasDamper ? damperRaw : null,
     upTravelLimitRaw: Number.isFinite(Number(source && source.upTravelLimitRaw))
       ? Number(source.upTravelLimitRaw)
@@ -490,6 +492,8 @@ function effectiveWheelMountRearFacing(wheel) {
   const suspensionKind = String(wheel && wheel.suspensionKind || '').toLowerCase();
   if (kind === 'roller') return false;
   if (kind === 'roadwheel') {
+    // Torsion supports always face inboard. Rear-facing must never swap the hull and wheel sides.
+    if (suspensionKind === 'torsion_bar') return false;
     if (suspensionKind === 'lss') return false;
     if (suspensionKind === 'vvss') return Boolean(wheel && wheel.mountRearFacing);
     if (suspensionKind === 'hvss') return false;
@@ -500,6 +504,7 @@ function effectiveWheelMountRearFacing(wheel) {
 function wheelMountRearFacingAxis(model, wheel) {
   const suspensionKind = String(wheel && wheel.suspensionKind || '').toLowerCase();
   if (suspensionKind === 'torsion_bar') return 'lateral';
+  if (suspensionKind === 'christie') return 'vertical';
   if (isRearFacingVvssRoadwheel(wheel) && modelHasDriverType(model, 'suspensionArm')) return 'vertical';
   if (modelHasDriverType(model, 'suspensionArm')) {
     return 'axle';
@@ -629,7 +634,7 @@ function verticalPlacement(circles,thicknessM,clearanceM) {
   })};
 }
 
-function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material, roadwheelGroups = [], clearanceM = null) {
+function beltPlacement(source, belt, partInfo, circles, clearanceM) {
   const scales = {
     width: Number(belt.widthM) / (Number(partInfo.width) / 1000),
     thickness: Number(belt.heightM) / (Number(partInfo.thickness) / 1000),
@@ -639,6 +644,11 @@ function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material,
   // whose origin is already lifted by the chassis ground clearance.
   const thicknessM=require('./track-belt').boundsOf(source)[1].max*scales.thickness;
   const placement=verticalPlacement(circles,thicknessM,clearanceM);
+  return {scales,placement};
+}
+
+function trackMeshesFromObj(source, belt, partInfo, circles, gemScale, material, roadwheelGroups = [], clearanceM = null) {
+  const {scales,placement}=beltPlacement(source,belt,partInfo,circles,clearanceM);
   circles=placement.circles;
   const pathPoints = sprocketTrackPath(circles);
   const metrics = closedPolylineMetrics(pathPoints);
@@ -1197,8 +1207,8 @@ function mirrorSprocketRunningGearWheelMeshSide(side, wheel = null) {
 function mirrorSprocketRunningGearMountModelSide(side, wheel = null, model = null) {
   const torsionBarModel = wheel &&
     wheel.kind === 'roadwheel' &&
-    String(wheel.suspensionKind || '').toLowerCase() === 'torsion_bar' &&
-    modelHasDriverType(model, 'torsionBar');
+    String(wheel.suspensionKind || '').toLowerCase() === 'torsion_bar';
+  if (wheel?.kind === 'roadwheel' && wheel.suspensionKind === 'hvss') return side === 'right';
   if (torsionBarModel) return mirrorSprocketRunningGearWheelMeshSide(side, wheel);
   return mirrorSprocketRunningGearMeshSide(side, wheel);
 }
@@ -1216,7 +1226,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const instances = automaticWheelInstances(ir);
   if (!instances.length) throw new Error('Sprocket blueprint has no convertible running gear.');
   const leftInstances = instances.filter((wheel) => wheel.side === 'left');
-  const suspensionGroups = groupRoadwheelsForSuspension(instances);
+  let suspensionGroups = groupRoadwheelsForSuspension(instances);
   const boundaryValidation = validateRunningGearBoundary(instances, suspensionGroups);
   if (!boundaryValidation.ok && options.strictRunningGearBoundary === true) {
     throw new Error(runningGearBoundaryErrorMessage(boundaryValidation));
@@ -1230,6 +1240,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   );
   const wheelAssets = {};
   const mountAssets = {};
+  const assemblies = {}, originalMounts = new Map();
   const materialsByGuid = new Map();
   const extraction = [];
   const belt = ir.mobility.trackBelts[0];
@@ -1377,12 +1388,12 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           role: dynamicScale.role,
           endpointOrientation: endpointSupport
             ? hvssRoadwheelMount
-              ? 'HVSS support keeps non-mirrored Sprocket side orientation'
+              ? 'HVSS support faces inward from the authored pivot'
               : sideWheel.kind === 'idler' && !sideWheel.mountRearFacing
               ? 'upright front support, longitudinally reflected around model centre'
               : 'upright rear support, reversed around vehicle vertical axis'
             : hvssRoadwheelMount
-              ? 'HVSS suspension component keeps non-mirrored Sprocket side orientation'
+              ? 'HVSS suspension component faces inward from the authored pivot'
               : `suspension component uses Sprocket rearFacing around ${rearFacingAxis} axis`,
           sourceAxisConvention,
           sourceAxisScale,
@@ -1400,8 +1411,8 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
           sourceAxleOffsetRaw: dynamicScale.sourceAxleOffsetRaw || null,
           sourceForwardFacing: dynamicScale.sourceForwardFacing === undefined ? null : dynamicScale.sourceForwardFacing,
           alignment: hvssRoadwheelMount
-            ? 'HVSS component keeps non-mirrored Sprocket side orientation; assembled mount is aligned once after merge'
-            : 'component keeps Sprocket-relative lateral offset; assembled mount is aligned once after merge',
+            ? 'HVSS component faces inward from the authored pivot; preserve axle centerline'
+            : 'component keeps Sprocket-relative lateral offset; preserve axle centerline',
           bounds: calculateBounds(transformed.vertices.map((vertex) => vertex.position))
         });
         extraction.push({
@@ -1427,7 +1438,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         String(wheel.suspensionKind || '').toLowerCase() === 'lss';
       const pairedRoadwheelMount = kind === 'roadwheel' && Number(wheel.perAxle || 1) > 1 && !torsionBarRoadwheelMount;
       const visibleRoadwheelSuspensionMount = kind === 'roadwheel' && !torsionBarRoadwheelMount && mountHasVisibleSuspension(models);
-      const mountAlignment = torsionBarRoadwheelMount
+      const mountAlignment = torsionBarRoadwheelMount || (kind === 'roadwheel' && wheel.suspensionKind === 'hvss')
         ? keepAuthoredMountAlignment(mesh)
         : lssRoadwheelMount
         ? keepAuthoredMountAlignment(mesh)
@@ -1438,6 +1449,9 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         : alignAxleRodInward(mesh, side);
       // Align the assembly once, then split by material. Merge retains the
       // vertex objects, so the final offsets are identical for every subset.
+      if (kind === 'roadwheel') {
+        assemblies[side] = meshes.map((mesh,i)=>({mesh,model:models[i],detail:modelDetails[i]}));
+      }
       const byMaterial = new Map();
       for (const component of meshes) {
         if (!byMaterial.has(component.material)) byMaterial.set(component.material, []);
@@ -1445,10 +1459,11 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       }
       const files = [];
       for (const [material, group] of byMaterial) {
-        const partMesh = addMeshTangents(mergePartModelMeshes(group, material));
+        const partMesh = mergePartModelMeshes(group, material);
         const suffix = files.length ? '_' + (files.length+1) : '';
         const name = ['s2g',kind,'mount',side].join('_') + suffix + '.ply';
-        fs.writeFileSync(path.join(entityDirectory,name),encodeEply(partMesh));
+        if (kind === 'roadwheel') originalMounts.set(name,partMesh);
+        else fs.writeFileSync(path.join(entityDirectory,name),encodeEply(addMeshTangents(partMesh)));
         files.push(name);
       }
       mountAssets[kind][side] = {
@@ -1477,6 +1492,66 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   const trackMaterialName = trackMaterialAsset.materialName;
   const extractedBelt = extractAddressableMesh(sprocketInstall, beltInfo.meshGuid, cacheDirectory, { catalog });
   const beltSource = parseObjFile(extractedBelt.objPath, trackMaterialName);
+  // The lift is independent of the final axle palette. Resolve it before
+  // skinning so the belt only needs a single sweep, including for bogies.
+  const clearance=ir.physical.dimensionsM.groundClearance;
+  const {placement}=beltPlacement(beltSource,belt,beltInfo,circles,clearance);
+  const suspensionProfile = sprocketSuspensionProfile(ir);
+  const wheelPosition = (wheel) => runningGearWheelPositionGem(
+    wheel,
+    lateralPlacement,
+    gemScale,
+    (wheel.kind === "roadwheel" ? placement.roadLiftM : placement.rigidLiftM)*gemScale
+  );
+  const mountPosition = (wheel) => runningGearMountAnchorPositionGem(
+    wheel,
+    lateralPlacement,
+    gemScale,
+    (wheel.kind === "roadwheel" ? placement.roadLiftM : placement.rigidLiftM)*gemScale
+  );
+  function groupCenter(group) {
+    const origin=group[0]?.array?.sourcePlacement?.unitFinalPositionM;
+    return Array.isArray(origin) ? wheelPosition({...group[0],sourcePosition:origin})
+      : meanPoint(group.map(wheelPosition));
+  }
+  const family = mountAssets.roadwheel?.left?.partName || 'unknown';
+  // The blueprint groups describe physical assemblies. GEM needs a
+  // separate slider for each longitudinal axle, shared by its paired tyres.
+  const sides={}, drives={};
+  for (const side of ['left','right']) {
+    const groups=suspensionGroups[side], sliders=[];
+    const stations=[];
+    for (const group of groups) {
+      const axles=new Map();
+      for (const wheel of group) {
+        const key=wheel.axleIndex;
+        if(!axles.has(key))axles.set(key,[]);
+        axles.get(key).push(wheel);
+      }
+      const singles=['torsionBarSuspension','christieSuspension'].includes(family);
+      const units=singles ? [...axles.values()].map(w=>[w]) : [[...axles.values()]];
+      for (const unit of units) {
+        const center=groupCenter(unit.flat());
+        const hubs=unit.map(wheels=>{
+          sliders.push(wheels);
+          const position=relativeTo(meanPoint(wheels.map(wheelPosition)),center);
+          const hub={position,slot:sliders.length+1};
+          if (family==='torsionBarSuspension') {
+            const sign=side==='left'?1:-1;
+            const inner=Math.min(...wheels.map(w=>sign*wheelPosition(w)[1]-w.widthM*gemScale/2));
+            hub.innerFace=sign*inner-center[1];
+          }
+          return hub;
+        });
+        stations.push({id:stations.length,center,hubs});
+      }
+    }
+    const names=sliders.map((_,i)=>'suspension_'+side[0]+(i+1));
+    drives[side]=sliders;
+    sides[side]={parts:assemblies[side],mountScale:groups[0]?.[0].mountScale||1,stations,bones:['body',...names]};
+  }
+  const {built,...mechanics}=compileSuspension({family,sides,profile:suspensionProfile,scale:gemScale});
+  if (built) suspensionGroups=drives;
   const tracks = trackMeshesFromObj(
     beltSource,
     belt,
@@ -1522,19 +1597,27 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   }
   const wheelCounters = { left: 0, right: 0 };
   const suspensionMetadata = [];
-  const suspensionProfile = sprocketSuspensionProfile(ir);
-  const wheelPosition = (wheel) => runningGearWheelPositionGem(
-    wheel,
-    lateralPlacement,
-    gemScale,
-    wheel.kind === "roadwheel" ? tracks.groundOffsetGem : tracks.rigidOffsetGem
-  );
-  const mountPosition = (wheel) => runningGearMountAnchorPositionGem(
-    wheel,
-    lateralPlacement,
-    gemScale,
-    wheel.kind === "roadwheel" ? tracks.groundOffsetGem : tracks.rigidOffsetGem
-  );
+  if (built) {
+    mechanics.batches=[];
+    for (const side of ['left','right']) {
+      const asset=mountAssets.roadwheel[side];
+      asset.files=built[side].map(b=>b.file);
+      asset.fileName=asset.files[0];
+      for (const {data,...info} of built[side]) {
+        fs.writeFileSync(path.join(entityDirectory,info.file),data);
+        mechanics.batches.push({...info,side});
+      }
+      // GEM treats consecutive VolumeView entries as LOD alternatives.
+      // Keep every material visible simultaneously, including the axle rods.
+      asset.files.forEach((file,index)=>{
+        const name='susp'+side[0]+(index?'_part'+index:'');
+        blocks.push(['{bone "'+name+'"','  {parameters "id=body;"}','  {Position 0 0 0}',
+          '  {VolumeView "'+file+'"}','}'].join('\n'));
+      });
+    }
+  } else {
+    for(const [name,mesh] of originalMounts)fs.writeFileSync(path.join(entityDirectory,name),encodeEply(addMeshTangents(mesh)));
+  }
   const wheelBlock = (wheel, position) => {
     wheelCounters[wheel.side] += 1;
     const wheelBoneName = `wheel${wheel.side === 'left' ? 'l' : 'r'}${wheelCounters[wheel.side]}`;
@@ -1578,23 +1661,13 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
   for (const side of ['left', 'right']) {
     for (const [groupIndex, group] of suspensionGroups[side].entries()) {
       const positions = group.map(wheelPosition);
-      const lssUnitPosition = group[0] &&
-        group[0].array &&
-        group[0].array.sourcePlacement &&
-        Array.isArray(group[0].array.sourcePlacement.unitFinalPositionM)
-        ? group[0].array.sourcePlacement.unitFinalPositionM
-        : null;
-      const center = lssUnitPosition
-        ? wheelPosition({ ...group[0], sourcePosition: lssUnitPosition })
-        : [0, 1, 2].map((axis) =>
-            positions.reduce((sum, position) => sum + position[axis], 0) / positions.length
-          );
+      const center = built ? meanPoint(positions) : groupCenter(group);
       const suspensionName = `suspension_${side === 'left' ? 'l' : 'r'}${groupIndex + 1}`;
       const children = group.map((wheel, index) => {
         const relative = positions[index].map((value, axis) => value - center[axis]);
         return wheelBlock(wheel, relative);
       });
-      const mount = mountBlock(group[0], `${suspensionName}_geometry`, [0, 0, 0]);
+      const mount = built ? null : mountBlock(group[0], `${suspensionName}_geometry`, [0, 0, 0]);
       blocks.push([
         `{bone prizmatic "${suspensionName}"`,
         `  {limits ${suspensionProfile.limitsM.join(' ')}}`,
@@ -1611,7 +1684,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
         positionGem: center,
         travelM: [...suspensionProfile.limitsM],
         responseSpeed: suspensionProfile.responseSpeed,
-        geometry: mountAssets.roadwheel && mountAssets.roadwheel[side] || null,
+        geometry: built ? { files: mountAssets.roadwheel[side].files, partName:family } : mountAssets.roadwheel?.[side] || null,
         wheelBones: children.map((child) => child.name),
         wheelObjectVuids: children.map((child) => child.source.objectVuid)
       });
@@ -1672,6 +1745,7 @@ function buildSprocketRunningGearAssets(ir, entityDirectory, options) {
       suspension: {
         enabled: true,
         type: 'prizmatic',
+        mechanics,
         groupCount: suspensionMetadata.length,
         sourceProfile: suspensionProfile,
         groups: suspensionMetadata

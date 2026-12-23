@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {hideCustomTrunnion}=require('../src/s2g/geometry/sprocket-accessories');
+const shaft={guid:'e11ce433-c0b3-4e52-899f-898bfe6d3fd3',parentVuid:12};
+const blank={guid:'222f379f-f58c-4e09-9d8b-e81de7acab48'};
+const nodes=new Map([[12,blank]]);
+assert(hideCustomTrunnion(shaft,nodes));
+assert(!hideCustomTrunnion({...shaft,guid:'other'},nodes));
+nodes.set(12,{guid:'6d676083-ba2c-4862-be90-c7c3d97224e0'});
+assert(!hideCustomTrunnion(shaft,nodes));
+assert(!hideCustomTrunnion(shaft,new Map()));
+console.log('PASS hidden blank-mantlet shaft, standard mantlet and unrelated parts');

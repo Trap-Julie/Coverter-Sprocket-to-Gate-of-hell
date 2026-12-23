@@ -27,14 +27,21 @@ const {
 } = require('../geometry/sprocket-weapons');
 const { buildSprocketAccessoryAssets } = require('../geometry/sprocket-accessories');
 const { exportSprocketTextures, remapMeshUvToAtlas } = require('../geometry/sprocket-textures');
-const { buildSprocketArmorVolumes } = require('../geometry/sprocket-armor-volumes');
+const { buildSprocketArmorVolumes, crewCutoutForBounds, splitBoundsAroundOpenCutout } = require('../geometry/sprocket-armor-volumes');
 const {
   resolvePrimaryTurretRig,
-  resolveWeaponRigPlan,
+  resolveWeaponRigPlan, withWeaponFrames,
   bindSingleTurretAddons,
   splitMeshForPrimaryRig,
   splitMeshForWeaponRigPlan
 } = require('../geometry/sprocket-rig');
+
+// The .mdl name is repeated in development and in the destroyed variants.
+// Reserve space for the actual game/mod folder, not only the staging root.
+function compactVisualId(full) {
+  const digest = require('node:crypto').createHash('sha256').update(full).digest('hex').slice(0,12);
+  return full.slice(0,11).replace(/_+$/, '') + '_' + digest;
+}
 
 function visualEntityId(
   vehicleName,
@@ -49,12 +56,12 @@ function visualEntityId(
     : includeProceduralParts ? 'p1' : 'clean';
   if (explicitScale !== null && explicitScale !== undefined) {
     const scaleLabel = String(Math.round(Number(explicitScale) * 1000) / 1000).replace('.', 'p');
-    return `${entitySlug(vehicleName)}_visual_scale${scaleLabel}_${variant}`;
+    return compactVisualId(`${entitySlug(vehicleName)}_visual_scale${scaleLabel}_${variant}`);
   }
   if (targetHullHeightM !== null && targetHullHeightM !== undefined) {
-    return `${entitySlug(vehicleName)}_visual_hull${Math.round(Number(targetHullHeightM) * 100)}cm_${variant}`;
+    return compactVisualId(`${entitySlug(vehicleName)}_visual_hull${Math.round(Number(targetHullHeightM) * 100)}cm_${variant}`);
   }
-  return `${entitySlug(vehicleName)}_visual_hs${APPLIED_HUMAN_SCALE}_${variant}`;
+  return compactVisualId(`${entitySlug(vehicleName)}_visual_hs${APPLIED_HUMAN_SCALE}_${variant}`);
 }
 
 function visualPaths(modRoot, entityId) {
@@ -236,6 +243,20 @@ function riggedVolumeFragment(
   const volumes = [];
   const addBox = (name, bone, bounds, role) => {
     if (!bounds) return;
+    if (armorPolyhedra?.multi && role.startsWith('armor_')) {
+      // Only emit collision for real parts. A hull gun can lack a separate
+      // mantlet or turret. Keep each box in its own moving bone's space.
+      const points = armorPolyhedra.seats.filter(s => s.parentBone === bone).map(s => s.localPositionGem);
+      const cutout = points.length && crewCutoutForBounds(points,bounds,armorPolyhedra.gemScale);
+      const segments = cutout ? splitBoundsAroundOpenCutout(bounds,cutout) : [{bounds}];
+      for (const segment of segments) {
+        const id = cutout ? name + '_open_' + segment.suffix : name;
+        definitions.push(boxVolume(id,bone,segment.bounds));
+        volumes.push({name:id,bone,shape:'box',role,bounds:segment.bounds,
+          optimization:cutout ? 'crew_cutout_bounds' : 'component_bounds'});
+      }
+      return;
+    }
     definitions.push(boxVolume(name, bone, bounds));
     volumes.push({ name, bone, shape: 'box', role, bounds });
   };
@@ -274,7 +295,7 @@ function riggedVolumeFragment(
       addBox(part.id === 'turret_1' ? 'turret_s2g' : `${part.id}_s2g`, part.bone, part.mesh.statistics.bounds, 'armor_turret');
     }
     for (const part of riggedGeometry.parts.filter((entry) => /^gun_mount_\d+$/.test(entry.id))) {
-      addBox(part.id === 'gun_mount_1' ? 'mantlet_s2g' : `${part.id}_s2g`, part.bone, part.mesh.statistics.bounds, 'armor_mantlet');
+      addBox(part.id === 'gun_mount_1' ? 'mantlet_s2g' : `mantlet_${part.gunIndex}_s2g`, part.bone, part.mesh.statistics.bounds, 'armor_mantlet');
     }
   }
 
@@ -498,7 +519,7 @@ function crewSeatBoneFragment(vehicleIr, mesh, rig = null, rigPlan = null, hullL
     pivotGem: rig.turretPivotGem
   } : null;
   const allTurrets = [
-    ...turretPlans.map((turret) => ({ bone: turret.bone, pivotGem: turret.pivotGem })),
+    ...turretPlans.filter(t=>!t.hullMount).map((turret) => ({ bone: turret.bone, pivotGem: turret.pivotGem, axes:turret.localAxes })),
     ...(primaryTurret ? [primaryTurret] : [])
   ].filter((turret) => Array.isArray(turret.pivotGem));
 
@@ -528,7 +549,10 @@ function crewSeatBoneFragment(vehicleIr, mesh, rig = null, rigPlan = null, hullL
       ? positionGem.map((value, axis) => Number(value) -
         (Number(turret.pivotGem[axis]) + (axis === 2 ? lift : 0)))
       : sourcePositionGem;
-    const localPosition = inwardVisibleCrewLocalPosition(rawLocalPosition, gohPlace, scale);
+    const seatPosition = turret?.axes
+      ? turret.axes.map(axis=>axis.reduce((sum,v,i)=>sum+v*rawLocalPosition[i],0))
+      : rawLocalPosition;
+    const localPosition = inwardVisibleCrewLocalPosition(seatPosition, gohPlace, scale);
     const fragment = [
       `{bone "${bone}"`,
       `  {Position ${localPosition.join(' ')}}`,
@@ -1293,9 +1317,7 @@ function multiRiggedHullFragment(
         `    {limits ${elevation.min} ${elevation.max}}`,
         '    {speed 0.008}',
         '    {matrix34',
-        '      1 0 0',
-        '      0 0 1',
-        '      0 -1 0',
+        ...(gun.axesInTurret || [[1,0,0],[0,0,1],[0,-1,0]]).map(axis => '      ' + axis.join(' ')),
         `      ${(gun.pivotInTurretGem || [0, 0, 0]).join(' ')}`,
         '    }',
         gunPart ? `    {VolumeView "${gunPart.fileName}"}` : null,
@@ -1325,6 +1347,7 @@ function multiRiggedHullFragment(
       `  {parameters "id=${turret.bone};"}`,
       `  {limits ${turret.traverseDeg.min} ${turret.traverseDeg.max}}`,
       '  {speed 0.007}',
+      turret.localAxes ? `  {orientation ${turret.localAxes.flat().join(' ')}}` : null,
       `  {Position ${[
         Number(turret.pivotGem[0]),
         Number(turret.pivotGem[1]),
@@ -1411,7 +1434,7 @@ function fightingCompartmentCollisionProfile(vehicleIr, primaryRig, loadoutOverr
   const reasons = [];
   let crewCutoutObjectVuids = [];
   if (visibilityOverrides.visibleCount > 0) reasons.push('explicit visible crew override');
-  if (visibilityOverrides.explicitCount === 0 && casemateLike && nonTurretCrew.length > 0) {
+  if (rigProfile !== 'MULTI_TURRET' && visibilityOverrides.explicitCount === 0 && casemateLike && nonTurretCrew.length > 0) {
     reasons.push('non-driver crew in casemate/body fighting compartment');
     crewCutoutObjectVuids = nonTurretCrew.map((seat) => Number(seat.objectVuid)).filter(Number.isFinite);
   } else if (visibilityOverrides.visibleCount > 0) {
@@ -1974,7 +1997,9 @@ function validateVehicleVisual(modRoot) {
     if (!cutoutArmor.length) {
       errors.push('Open fighting compartment mode lacks optimized crew cutout armor volumes.');
     }
-    for (const globalName of ['body_s2g', 'turret_s2g']) {
+    const closedNames = manifest.riggedVisual?.weaponRigPlan?.profile === 'MULTI_TURRET'
+      ? cutoutArmor.map(v => v.name.split('_open_')[0]) : ['body_s2g', 'turret_s2g'];
+    for (const globalName of closedNames) {
       if (modelSource.includes(`{volume "${globalName}"`)) {
         errors.push(`Open fighting compartment cutout mode still emits global ballistic envelope ${globalName}.`);
       }
@@ -2151,7 +2176,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     vehicleIr.identity.name,
     targetHullHeightM,
     includeProceduralParts,
-    includeSprocketRunningGear ? 'sprocketnative27' : vanillaRunningGearProfile,
+    includeSprocketRunningGear ? 'sprocketnative28' : vanillaRunningGearProfile,
     explicitScale
   );
   const paths = visualPaths(modRoot, entityId);
@@ -2162,6 +2187,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     error.code = 'GOH_VISUAL_MOD_UNMANAGED';
     throw error;
   }
+  if (!includeProceduralParts) vehicleIr = withWeaponFrames(vehicleIr);
   const mesh = buildGemVehicleMesh(
     vehicleIr,
     's2g_vehicle.mtl',
@@ -2224,6 +2250,7 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       ? buildSprocketMultiWeaponAssets(vehicleIr, paths.entityDirectory, {
         gemScale: mesh.statistics.scale,
         rigPlan: multiRigPlan,
+        riggedGeometry,
         sprocketInstall: options.sprocketInstall,
         cacheDirectory: options.sprocketCacheDirectory,
         material: plates ? 's2g_barrel.mtl' : 's2g_vehicle.mtl'
@@ -2279,9 +2306,18 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       sprocketAccessories
     )
     : null;
+  const crewSeatBones = primaryRig || multiRigPlan || !riggedGeometry
+    ? crewSeatBoneFragment(
+      vehicleIr,
+      mesh,
+      primaryRig,
+      multiRigPlan,
+      runningGear ? runningGear.hullLiftGem : 0
+    )
+    : null;
   const ballisticCollisionBase = fightingCompartmentCollisionProfile(
     vehicleIr,
-    primaryRig,
+    multiRigPlan || primaryRig,
     options.loadoutOverrides
   );
   const armorPolyhedra = riggedGeometry && !multiRigPlan
@@ -2292,7 +2328,10 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
       mode: ballisticCollisionBase.mode,
       crewCutoutObjectVuids: ballisticCollisionBase.crewCutoutObjectVuids || []
     })
-    : null;
+    : multiRigPlan ? {
+      multi:true, gemScale:mesh.statistics.scale,
+      seats:crewSeatBones.seats.filter(s => ballisticCollisionBase.crewCutoutObjectVuids.includes(Number(s.objectVuid)))
+    } : null;
   const damageModules = buildDamageModules(
     vehicleIr,
     mesh,
@@ -2312,15 +2351,6 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
     : staticPlayableVolumeFragment(mesh, runningGear);
   const ballisticCollision = enrichBallisticCollisionProfile(ballisticCollisionBase, physicalVolumes);
   const crewEntries = crewEntryFragment(mesh, runningGear);
-  const crewSeatBones = primaryRig || multiRigPlan || !riggedGeometry
-    ? crewSeatBoneFragment(
-      vehicleIr,
-      mesh,
-      primaryRig,
-      multiRigPlan,
-      runningGear ? runningGear.hullLiftGem : 0
-    )
-    : null;
   const damageEffects = primaryRig
     ? damageEffectsFragment(
       mesh,

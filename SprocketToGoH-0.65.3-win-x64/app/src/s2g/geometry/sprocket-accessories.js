@@ -40,6 +40,12 @@ const ALREADY_CONVERTED_COMPONENT_KEYS = new Set([
   'wheelMountArray'
 ]);
 
+function hideCustomTrunnion(node, nodesById) {
+  // Sprocket trunnionsPart and blankMantletPart.
+  return node.guid === 'e11ce433-c0b3-4e52-899f-898bfe6d3fd3' &&
+    nodesById.get(node.parentVuid)?.guid === '222f379f-f58c-4e09-9d8b-e81de7acab48';
+}
+
 const INTERNAL_COMPONENT_KEYS = new Set([
   'powertrainSteering',
   'fuelTank',
@@ -336,7 +342,7 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
             role: primary ? "gun" : `gun_${gun.globalIndex}`,
             rig: {
               gunPivotGem: gun.pivotGem,
-              gunLocalAxes: GUN_LOCAL_AXES,
+              gunLocalAxes: gun.localAxes || GUN_LOCAL_AXES, useWorldFrame: !!gun.localAxes,
               weaponObjectVuid: gun.weaponObjectVuid,
               trunnionsObjectVuid: gun.trunnionsObjectVuid,
               barrelLengthM: gun.barrelLengthM || (Number(gun.barrelLengthMm) > 0 ? Number(gun.barrelLengthMm) / 1000 : null)
@@ -355,7 +361,7 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
             role: primary ? "gun" : `gun_${mount.globalIndex}`,
             rig: {
               gunPivotGem: mount.pivotGem,
-              gunLocalAxes: GUN_LOCAL_AXES,
+              gunLocalAxes: mount.localAxes || GUN_LOCAL_AXES, useWorldFrame: !!mount.localAxes,
               trunnionsObjectVuid: mount.trunnionsObjectVuid,
               mantletObjectVuid: mount.mantletObjectVuid,
               virtualMantlet: true
@@ -366,7 +372,7 @@ function accessoryRigBinding(node, nodesById, rig, rigPlan = null) {
       if (ancestors.has(Number(turret.ringObjectVuid))) {
         return {
           role: primary ? "turret" : `turret_${turret.index}`,
-          rig: { turretPivotGem: turret.pivotGem }
+          rig: { turretPivotGem: turret.pivotGem, turretAxes:turret.localAxes }
         };
       }
     }
@@ -404,6 +410,10 @@ function hasImplicitMirroredSibling(node, nodesById) {
 
 function roleTransform(position, normal, role, rig) {
   if (role === 'turret' || role.startsWith('turret_')) {
+    if (rig.turretAxes) return {
+      position: toBasis(subtract(position,rig.turretPivotGem),rig.turretAxes),
+      normal: toBasis(normal,rig.turretAxes)
+    };
     return {
       position: mirrorTurretLocalPoint(subtract(position, rig.turretPivotGem)),
       normal: mirrorTurretLocalPoint(normal)
@@ -493,7 +503,7 @@ function weaponLocalVectorToGeneratedGunLocal(vector) {
 }
 
 function gunLocalPointFromNodeLocal(point, node, nodesById, rig, gemScale, unityEuler = true) {
-  if (!node || !rig || !Number.isInteger(Number(rig.weaponObjectVuid))) return null;
+  if (!node || !rig || rig.useWorldFrame || !Number.isInteger(Number(rig.weaponObjectVuid))) return null;
   const weaponVuid = Number(rig.weaponObjectVuid);
   const weaponLocal = transformPointToAncestorLocal(point, node.objectVuid, weaponVuid, nodesById, unityEuler);
   if (!weaponLocal) return null;
@@ -507,7 +517,7 @@ function gunLocalPointFromNodeLocal(point, node, nodesById, rig, gemScale, unity
 }
 
 function gunLocalNormalFromNodeLocal(localNormal, node, nodesById, rig, unityEuler = true) {
-  if (!node || !rig || !Number.isInteger(Number(rig.weaponObjectVuid))) return null;
+  if (!node || !rig || rig.useWorldFrame || !Number.isInteger(Number(rig.weaponObjectVuid))) return null;
   const vector = vectorToAncestorLocal(localNormal, node.objectVuid, Number(rig.weaponObjectVuid), nodesById, unityEuler);
   return vector ? weaponLocalVectorToGeneratedGunLocal(vector) : null;
 }
@@ -1396,6 +1406,12 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
     const models = collectPartModels(part);
     if (!models.length) continue;
     const category = accessoryExportCategory(node);
+    // Skip only the exposed shaft, keeping the pivot and its children.
+    if (hideCustomTrunnion(node, nodesById)) {
+      skipped.push({objectVuid:node.objectVuid, partGuid:part.guid, partName:part.name,
+        reason:'custom_mantlet_hidden_trunnion'});
+      continue;
+    }
     if (category === 'already_converted_or_unrendered') {
       skipped.push({
         objectVuid: node.objectVuid,
@@ -1706,7 +1722,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
         renderableSceneNodeCount: instances.length + internalInstances.length + skipped.length,
         directlyExportedNodeCount: instances.length + internalInstances.length,
         delegatedOrUnrenderedNodeCount: skipped.filter((entry) =>
-          entry.reason === 'already_converted_or_unrendered'
+          entry.reason === 'already_converted_or_unrendered' || entry.reason === 'custom_mantlet_hidden_trunnion'
         ).length,
         failedModelCount: skipped.filter((entry) => entry.reason.startsWith('mesh_export_failed:')).length
       },
@@ -1716,6 +1732,7 @@ function buildSprocketAccessoryAssets(ir, entityDirectory, options) {
 }
 
 module.exports = {
+  hideCustomTrunnion,
   SECONDARY_WEAPON_PARTS,
   EXCLUDED_COMPONENT_KEYS,
   ALREADY_CONVERTED_COMPONENT_KEYS,

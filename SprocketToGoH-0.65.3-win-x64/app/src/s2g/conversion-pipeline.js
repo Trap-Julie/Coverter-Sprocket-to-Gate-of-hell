@@ -337,6 +337,13 @@ function convertVehicle(source, options = {}) {
     manifest.stages.push({ name: 'visual', valid: visualValidation.valid, errors: visualValidation.errors, warnings: visualValidation.warnings || [] });
     for (const warning of visualValidation.warnings || []) operation.emit('visual', 'warning', 72, warning);
     manifest.output.visualEntityId = visual.entityId;
+    const suspension = visual.manifest.sprocketRunningGear?.suspension?.mechanics;
+    if (suspension) {
+      const {level, family, mode, reason} = suspension;
+      manifest.suspension = {level, family, mode, reason};
+      operation.emit('visual','running',72,'Suspension ' + family + ' - niveau ' + level +
+        ' (' + mode + ')' + (reason ? ' - ' + reason : ''));
+    }
     const textures = visual.manifest.sprocketTextures || {};
     manifest.appearance = {
       editablePaint: false,

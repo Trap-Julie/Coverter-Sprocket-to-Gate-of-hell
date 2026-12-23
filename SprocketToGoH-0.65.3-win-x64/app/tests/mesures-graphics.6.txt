@@ -1,0 +1,38 @@
+PASS structural hinges, nested transforms, Euler order, scales, mirror and GEM axes
+PASS single-turret coaxial addon binding and multi-turret isolation
+PASS suspension, five atomic fallbacks and source mesh preservation
+PASS GEM belt scroll direction and pitch
+PASS DDS, GEM normals, barycentric anchors, UV isolation, belt closure
+PASS hidden crew, optional visible seat, track tangency, suspension interpolation, OBJ V
+PASS track spacing, wheel spans, hull-relative and ground-relative heights
+{"name":"Panther","links":94,"v":171930,"t":144774,"trackV":3024,"trackT":3008,"tex":91463992,"bytes":128566546,"materials":44,"trackSpacingM":2.545000078,"rigidLiftM":0.483,"transparent":[0.2495,0.2495,0.5172,0.5172],"rivets":23,"skip":0,"decals":0,"missing":["cec1dea9-6f23-4b70-a4ef-30d95a7b62c1"]}
+{"name":"Panther","links":94,"v":171930,"t":144774,"trackV":3024,"trackT":3008,"tex":91463992,"bytes":129051266,"materials":44,"trackSpacingM":2.545000078,"rigidLiftM":0.483,"transparent":[0.2495,0.2495,0.5172,0.5172],"rivets":23,"skip":0,"decals":0,"missing":["cec1dea9-6f23-4b70-a4ef-30d95a7b62c1"]}
+{"name":"CI-1 A","links":61,"v":175218,"t":159634,"trackV":1968,"trackT":1952,"tex":88995408,"bytes":125841290,"materials":45,"trackSpacingM":2.171000066,"rigidLiftM":0.288,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":994,"skip":0,"decals":0,"missing":[]}
+{"name":"CI-1 A","links":61,"v":151794,"t":137298,"trackV":1968,"trackT":1952,"tex":88995408,"bytes":125591449,"materials":45,"trackSpacingM":2.171000066,"rigidLiftM":0.288,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":994,"skip":0,"decals":0,"missing":[]}
+{"name":"M24 Heliot","links":75,"v":123548,"t":103078,"trackV":2416,"trackT":2400,"tex":88340560,"bytes":124113662,"materials":45,"trackSpacingM":2.2350000000000003,"rigidLiftM":0.561,"transparent":[0.1989,0.1989,0.4759,0.4759],"rivets":0,"skip":0,"decals":0,"missing":["66f3174c-bb44-41d4-82e1-cf8bc6fb9eb7"]}
+{"name":"M24 Heliot","links":74,"v":128876,"t":107558,"trackV":2384,"trackT":2368,"tex":88340560,"bytes":124610579,"materials":45,"trackSpacingM":2.2350000000000003,"rigidLiftM":0.561,"transparent":[0.1989,0.1989,0.4759,0.4759],"rivets":0,"skip":0,"decals":0,"missing":["66f3174c-bb44-41d4-82e1-cf8bc6fb9eb7"]}
+{"name":"SAB - 5A","links":94,"v":165454,"t":149278,"trackV":3024,"trackT":3008,"tex":67890232,"bytes":104728547,"materials":39,"trackSpacingM":2.6000002,"rigidLiftM":0.342,"transparent":[0.2103,0.2103,0.3192,0.3192],"rivets":2061,"skip":0,"decals":0,"missing":[]}
+{"name":"SAB - 5A","links":94,"v":165454,"t":149278,"trackV":3024,"trackT":3008,"tex":67890232,"bytes":106057886,"materials":39,"trackSpacingM":2.6000002,"rigidLiftM":0.342,"transparent":[0.2103,0.2103,0.3192,0.3192],"rivets":2061,"skip":0,"decals":0,"missing":[]}
+{"name":"TP - 3A","links":61,"v":169232,"t":174140,"trackV":1968,"trackT":1952,"tex":78086264,"bytes":115526837,"materials":45,"trackSpacingM":1.991,"rigidLiftM":0.188,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":2715,"skip":0,"decals":4,"missing":[]}
+{"name":"TP - 3A","links":61,"v":169232,"t":174140,"trackV":1968,"trackT":1952,"tex":78086264,"bytes":116115979,"materials":45,"trackSpacingM":1.991,"rigidLiftM":0.188,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":2715,"skip":0,"decals":4,"missing":[]}
+{"name":"TP - 1A","links":85,"v":157238,"t":140430,"trackV":2736,"trackT":2720,"tex":80343304,"bytes":117472088,"materials":42,"trackSpacingM":2.4000000960000003,"rigidLiftM":0.188,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":1529,"skip":0,"decals":4,"missing":[]}
+{"name":"TP - 1A","links":85,"v":157238,"t":140430,"trackV":2736,"trackT":2720,"tex":80343304,"bytes":118062072,"materials":42,"trackSpacingM":2.4000000960000003,"rigidLiftM":0.188,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":1529,"skip":0,"decals":4,"missing":[]}
+{"name":"SAB-9 A","links":55,"v":149442,"t":129936,"trackV":1776,"trackT":1760,"tex":92361392,"bytes":129192067,"materials":49,"trackSpacingM":1.654000116,"rigidLiftM":0.302,"transparent":[0.2474,0.2474,0.3179,0.3179],"rivets":1667,"skip":0,"decals":0,"missing":["7df1ce88-cc63-4e24-8cff-8ce830492b43"]}
+{"name":"SAB-9 A","links":55,"v":149442,"t":129936,"trackV":1776,"trackT":1760,"tex":92361392,"bytes":129862166,"materials":49,"trackSpacingM":1.654000116,"rigidLiftM":0.302,"transparent":[0.2474,0.2474,0.3179,0.3179],"rivets":1667,"skip":0,"decals":0,"missing":["7df1ce88-cc63-4e24-8cff-8ce830492b43"]}
+{"name":"SAB - 4A","links":78,"v":141108,"t":129774,"trackV":2512,"trackT":2496,"tex":75702192,"bytes":112874043,"materials":44,"trackSpacingM":2.20000011,"rigidLiftM":0.273,"transparent":[0.2474,0.2474,0.3179,0.3179],"rivets":1663,"skip":0,"decals":0,"missing":[]}
+{"name":"SAB - 4A","links":78,"v":129780,"t":120110,"trackV":2512,"trackT":2496,"tex":75702192,"bytes":112626164,"materials":44,"trackSpacingM":2.20000011,"rigidLiftM":0.273,"transparent":[0.2474,0.2474,0.3179,0.3179],"rivets":1663,"skip":0,"decals":0,"missing":[]}
+{"name":"A24 Pamafor","links":67,"v":150723,"t":127992,"trackV":2160,"trackT":2144,"tex":82017688,"bytes":117859398,"materials":48,"trackSpacingM":2.150000072,"rigidLiftM":0.42699999999999994,"transparent":[0.2517,0.2517,0.5898,0.5898],"rivets":27,"skip":0,"decals":0,"missing":["44248c69-4beb-42a7-8d53-fbb20fa5ede7"]}
+{"name":"A24 Pamafor","links":67,"v":156063,"t":131796,"trackV":2160,"trackT":2144,"tex":82017688,"bytes":118258665,"materials":48,"trackSpacingM":2.150000072,"rigidLiftM":0.42699999999999994,"transparent":[0.2517,0.2517,0.5898,0.5898],"rivets":27,"skip":0,"decals":0,"missing":["44248c69-4beb-42a7-8d53-fbb20fa5ede7"]}
+{"family":"torsionBarSuspension","mode":"GEM_SKIN","level":2,"fixed":10416,"mixed":3152,"moving":672,"triangles":10144,"checked":3024,"sliders":16}
+{"family":"christieSuspension","mode":"GEM_SKIN","level":2,"fixed":528,"mixed":1760,"moving":1264,"triangles":2960,"checked":0,"sliders":8}
+{"family":"hvss","mode":"GEM_SKIN","level":2,"fixed":8824,"mixed":2976,"moving":448,"triangles":8696,"checked":0,"sliders":8}
+{"family":"vvss","mode":"GEM_SKIN","level":2,"fixed":17280,"mixed":10760,"moving":1920,"triangles":24240,"checked":3024,"sliders":20}
+{"family":"leafSpringSuspension","mode":"GEM_SKIN","level":2,"fixed":8250,"mixed":192,"moving":9168,"triangles":15216,"checked":1968,"sliders":24}
+{"family":"leafSpringSuspension","mode":"GEM_SKIN","level":2,"fixed":8250,"mixed":192,"moving":9168,"triangles":15216,"checked":2736,"sliders":24}
+{"family":"vvss","mode":"GEM_SKIN","level":2,"fixed":10392,"mixed":6528,"moving":1056,"triangles":14544,"checked":1776,"sliders":12}
+{"family":"christieSuspension","mode":"GEM_SKIN","level":2,"fixed":544,"mixed":1696,"moving":1312,"triangles":2960,"checked":0,"sliders":8}
+{"family":"torsionBarSuspension","mode":"GEM_SKIN","level":2,"fixed":6510,"mixed":1970,"moving":420,"triangles":6340,"checked":2160,"sliders":10}
+volsuspd { count: 3, points: 976, maxErrorM: 2.2229731850758014e-8 }
+volsuspe { count: 3, points: 380, maxErrorM: 8.760400831396622e-8 }
+volsuspf { count: 3, points: 444, maxErrorM: 2.0380614824236453e-8 }
+volsuspg { count: 16, points: 1300, maxErrorM: 9.089842232061305e-8 }

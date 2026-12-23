@@ -389,6 +389,7 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
 
 module.exports = {
   armorRole,
+  crewCutoutForBounds, splitBoundsAroundOpenCutout,
   buildFacePrism,
   mergePlateMeshes,
   meshBounds,

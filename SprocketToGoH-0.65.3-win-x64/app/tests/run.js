@@ -1,5 +1,6 @@
 'use strict';
 require('./structure-transform');
+require('./suspension-fallback');
 const fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
 const {parseEply}=require('../src/s2g/goh/eply');
 const {image,encodeDDS,toGemNormal}=require('../src/s2g/geometry/gem-dds');
@@ -108,10 +109,18 @@ function coverage(b){
 }
 // Confirm the sign on both runs from slope dV/dX, including mirrored meshes.
 function checkGemDirection(vertices) {
-  const z=vertices.map(v=>v.position[2]),lo=Math.min(...z),hi=Math.max(...z);
+  // The tread notch changes radius on alternate rings. Measure direction
+  // on the centreline instead of mistaking deep teeth for belt slope.
+  const rings=[];
+  for(let i=0;i<vertices.length;i+=8){
+    const row=vertices.slice(i,i+8);
+    assert.equal(row.length,8);
+    rings.push({position:[0,1,2].map(k=>row.reduce((sum,v)=>sum+v.position[k]/8,0)),uv:row[0].uv});
+  }
+  const z=rings.map(v=>v.position[2]),lo=Math.min(...z),hi=Math.max(...z);
   let lower=0,upper=0;
-  for(let i=8;i<vertices.length;i+=8){
-    const a=vertices[i-8],b=vertices[i];
+  for(let i=1;i<rings.length;i++){
+    const a=rings[i-1],b=rings[i];
     const dx=b.position[0]-a.position[0],dz=b.position[2]-a.position[2];
     if(Math.abs(dx)<1e-5||Math.abs(dz)>.15*Math.abs(dx))continue;
     const sign=Math.sign((b.uv[1]-a.uv[1])/dx);

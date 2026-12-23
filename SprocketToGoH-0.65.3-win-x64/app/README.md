@@ -12,9 +12,28 @@ crews of Gates of Hell.
 > The converter can produce playable vehicles, but the result will not always
 > be a perfect reproduction of the original vehicle.
 
-## Graphics build 0.65.4-graphics.5
+## Graphics build 0.65.4-graphics.11
 
-See Rapport-Structures.md for addon placement, tests and suspension analysis.
+Hide the exposed shaft on blank mantlets only. Re-export affected vehicles.
+
+## Graphics build 0.65.4-graphics.10
+
+Re-export affected vehicles. Local model names are shortened independently of the vehicle identifier. Multi-gun assemblies use the original ring orientation and the local trunnion axes. Mantlet sizing no longer scales weapon offsets. For a placeholder tube shorter than one caliber, the muzzle can follow a circular rim on a moving custom barrel. Run node tests/graphics-ten.js to check the frame and naming rules.
+
+## Graphics build 0.65.4-graphics.9
+
+Re-export the source blueprint with SprocketToGoH.exe. Sherman HVSS uses the two authored axles and the uniform array gap. A short wheelbase may reduce bogie span to avoid the sprocket and idler.
+
+Each cannon has a separate selection, muzzle and elevation controller. A missing dedicated rack on a multi-gun vehicle uses a compatible shared pool when possible, otherwise one spare magazine from the selected weapon. For small breeches up to 12.7 mm the closest machine gun is proposed first. MG choices use the native belt and reserve profile. Check the choice before export.
+
+## Graphics build 0.65.4-graphics.8
+
+Manual uniform return rollers and torsion road wheels start one radius from the array edge. Torsion supports sit inboard of the wheels. Re-export the original blueprint without manual spacing compensation.
+
+Graphics.6 binds suspension mounts to the hull and axles to native GEM sliders.
+Use the original blueprint. See Rapport-Suspensions.md for the five supported
+families, limitations of linear skinning and the automatic rigid fallback.
+Rapport-Structures.md documents the earlier Graphics.5 addon fix.
 Use original blueprints without manual hinge compensation. See Rapport-S2G.md at the portable root for measurements, scope and limitations.
 This build automatically bakes plate UVs, rivets and available PNG markings,
 exports GEM DDS textures with mipmaps and generates continuous skinned tracks.

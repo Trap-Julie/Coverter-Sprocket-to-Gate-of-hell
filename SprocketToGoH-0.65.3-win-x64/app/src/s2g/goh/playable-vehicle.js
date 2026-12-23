@@ -745,6 +745,8 @@ function playableGunProfileFromMatch(match, referenceIndex = null, rank = 1, fal
     matchedGunId: match.gunId,
     matchedGun: {
       id: match.reference.id,
+      machineGun: match.reference.machineGun,
+      magazineRounds: match.reference.magazineRounds || 1,
       filling,
       ammunitionTypes,
       shellIds
@@ -1957,6 +1959,16 @@ function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
     ? 'shell blueprint id'
     : (ir.weapons || []).length === 1 ? 'single-cannon caliber fallback' : 'no unambiguous rack match';
   const selectedRacks = exactRacks.length ? exactRacks : (ir.weapons || []).length === 1 ? caliberRacks : [];
+  if (gun.machineGun) {
+    const mg = gun.machineGun;
+    return {
+      method: 'Native GoH machine gun belt and reserve', machineGun:true,
+      operable:true, gunId:proxy.matchedGunId, weaponIndex, filling,
+      availableTypes:[], racks:[], beltRounds:mg.beltRounds,
+      initialItem:mg.initialFilling || null, totalRounds:mg.reserveRounds,
+      loadout:[{item:mg.ammoInventoryItem, rounds:mg.reserveRounds}]
+    };
+  }
   const racks = selectedRacks
     .map((rack) => {
       const ammoType = selectGohAmmoType(rack.shell || mainWeapon && mainWeapon.shell, gun.ammunitionTypes);
@@ -1975,6 +1987,17 @@ function sprocketMainAmmunitionProfile(ir, proxy, weaponIndex = 0) {
         rounds
       };
     });
+  // Some multi-gun designs only have racks for the primary gun.
+  // Never feed the other breeches a different caliber.
+  if (ir.weapons.length > 1 && !racks.some(r => r.rounds && r.item) && gun.shellIds?.length) {
+    const shell = gun.shellIds.find(id => id.endsWith('.ap')) || gun.shellIds[0];
+    const item = shell.replace(/\./g, ' ');
+    const rounds = gun.magazineRounds || 1;
+    return {method:'One native reserve magazine (no dedicated Sprocket rack)', fallbackMagazine:true,
+      gunId:proxy.matchedGunId, weaponIndex, operable:true, filling, availableTypes:gun.ammunitionTypes,
+      racks:[], loadout:[{item, rounds, ammoType:shell.split('.').pop()}],
+      totalRounds:rounds, initialItem:item, beltRounds:rounds};
+  }
   const totals = new Map();
   for (const rack of racks) {
     if (rack.item && rack.rounds > 0) totals.set(rack.item, (totals.get(rack.item) || 0) + rack.rounds);
@@ -2290,12 +2313,17 @@ ${armorVolume('mantlet_s2g', mantlet, 'mantlet')}
   };
 }
 
+function cannonWeaponToken(gunId, ammunition) {
+  const fill = ammunition.initialItem
+    ? `filling "${ammunition.initialItem}" ${ammunition.beltRounds || 1}`
+    : 'filled';
+  return `{weapon "${gunId}" ${fill}}`;
+}
+
 function cannonWeaponDefinition(cannons) {
   return cannons.map((cannon, index) => `    {place "${cannon.place}"
       ${index === 0 || cannon.independentRig ? '{RestoreIKAfterAim}' : '{type "coaxial"}'}
-      {weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
-        ? `filling "${cannon.ammunition.initialItem}" 1`
-        : 'filled'}}
+      ${cannonWeaponToken(cannon.gunId, cannon.ammunition)}
       {foresight "${cannon.foresightBone}"}
       {gunner "${cannon.gunnerPlace || 'gunner'}"}
       {charger "${cannon.chargerPlace || 'charger'}"}
@@ -2345,11 +2373,12 @@ function assignCannonCrew(cannons, crew) {
   const chargerSlots = slots.filter((slot) => slot === 'charger' || /^charger\d+$/.test(slot));
   const fallback = slots.filter((slot) => slot !== 'driver');
   const turretAssignments = new Map();
+  const operators = [...new Set([...gunnerSlots, ...fallback.filter(s => !chargerSlots.includes(s)), ...chargerSlots])];
   let turretIndex = 0;
   return cannons.map((cannon) => {
     const key = cannon.turretBone || `fixed:${cannon.gunBone || cannon.place}`;
     if (!turretAssignments.has(key)) {
-      const gunnerPlace = gunnerSlots[turretIndex] || fallback[turretIndex] || gunnerSlots[0] || 'gunner';
+      const gunnerPlace = operators[turretIndex] || operators[0] || 'gunner';
       const chargerPlace = chargerSlots[turretIndex] ||
         fallback.find((slot) => slot !== gunnerPlace) || gunnerPlace;
       turretAssignments.set(key, { gunnerPlace, chargerPlace });
@@ -2385,7 +2414,8 @@ function cannonControllerDefinition(cannons, fallbackElevation, fallbackTraverse
 function shareEmptyCannonAmmunition(ir, profiles) {
   const claimedRackOwners = new Map();
   return profiles.map((profile, index) => {
-    const rackIds = (profile && profile.racks || []).map((rack) => Number(rack.objectVuid));
+    if (profile?.machineGun) return profile;
+    const rackIds = (profile && profile.racks || []).map((rack) => profile.gunId + ':' + rack.objectVuid);
     const existingOwner = rackIds.map((id) => claimedRackOwners.get(id)).find((owner) => owner !== undefined);
     if (profile && profile.initialItem && rackIds.length && existingOwner !== undefined &&
       rackIds.every((id) => claimedRackOwners.has(id))) {
@@ -2398,19 +2428,21 @@ function shareEmptyCannonAmmunition(ir, profiles) {
         sharedPoolWeaponIndex: existingOwner
       };
     }
-    if (profile && profile.initialItem) {
+    if (profile && profile.initialItem && !profile.fallbackMagazine) {
       for (const id of rackIds) claimedRackOwners.set(id, index);
       return profile;
     }
     const caliber = Number(ir.weapons[index] && ir.weapons[index].caliberMm);
     const donorIndex = profiles.findIndex((candidate, candidateIndex) =>
       candidateIndex !== index && candidate && candidate.initialItem &&
+      !candidate.machineGun && !candidate.fallbackMagazine && candidate.gunId === profile?.gunId &&
       Number(ir.weapons[candidateIndex] && ir.weapons[candidateIndex].caliberMm) === caliber
     );
     if (donorIndex < 0) return profile;
     const donor = profiles[donorIndex];
     const shared = {
       ...profile,
+      fallbackMagazine:false, beltRounds:donor.beltRounds,
       method: 'shared vehicle ammunition pool from same-caliber Sprocket cannon',
       rackMatchMethod: 'same-caliber shared inventory',
       operable: true,
@@ -2430,12 +2462,13 @@ function applyCannonAmmunitionOverrides(profiles, guns, overrides = {}) {
   const requested = new Map((overrides.cannons || []).map((entry) => [Number(entry.weaponIndex), entry]));
   return profiles.map((profile, index) => {
     const override = requested.get(index);
-    if (!override) return profile;
+    if (!override || profile.machineGun) return profile;
     const hasAmmunitionLoadout = Array.isArray(override.ammunition) && override.ammunition.some((entry) =>
       Math.max(0, Math.floor(Number(entry.rounds) || 0)) > 0
     );
     const hasCustomShells = override.customShell && override.customShell.enabled === true ||
       (Array.isArray(override.customShells) && override.customShells.some((entry) => entry && entry.enabled === true));
+    if (!hasAmmunitionLoadout && !hasCustomShells && !override.ammunition?.length) return profile;
     if (profile.sharedPoolWeaponIndex !== undefined) {
       if (!hasAmmunitionLoadout && !hasCustomShells) return profile;
       const error = new Error(`Cannon ${index + 1} uses the shared ammunition pool of cannon ${profile.sharedPoolWeaponIndex + 1}.`);
@@ -3305,13 +3338,8 @@ function validatePlayableVehicle(modRoot) {
       if (!primaryAmmunition || !primaryAmmunition.operable || !(primaryAmmunition.totalRounds > 0)) {
         errors.push('Playable manifest lacks a usable Sprocket main-gun ammunition loadout.');
       } else {
-        if (!definition.includes(`{weapon "${manifest.weapon.gunId}" filling "${primaryAmmunition.initialItem}" 1}`)) {
+        if (!definition.includes(cannonWeaponToken(manifest.weapon.gunId, primaryAmmunition))) {
           errors.push('Playable definition lacks the initial Sprocket main-gun round.');
-        }
-        for (const entry of primaryAmmunition.loadout || []) {
-          if (!definition.includes(`{item "${entry.item}" ${entry.rounds}}`)) {
-            errors.push(`Playable definition lacks ${entry.rounds} rounds of ${entry.item}.`);
-          }
         }
       }
     } else if (manifest.weapon && manifest.weapon.gunId) {
@@ -3320,9 +3348,7 @@ function validatePlayableVehicle(modRoot) {
     for (const cannon of manifestCannons) {
       for (const token of [
         `{place "${cannon.place}"`,
-        `{weapon "${cannon.gunId}" ${cannon.ammunition.initialItem
-          ? `filling "${cannon.ammunition.initialItem}" 1`
-          : 'filled'}}`,
+        cannonWeaponToken(cannon.gunId, cannon.ammunition),
         `{foresight "${cannon.foresightBone}"}`
       ]) {
         if (!definition.includes(token)) errors.push(`Cannon ${cannon.place} lacks ${token}.`);
@@ -3354,11 +3380,11 @@ function validatePlayableVehicle(modRoot) {
           errors.push(`Cannon ${cannon.place} lacks revolute visual turret ${cannon.turretBone}.`);
         }
       }
-      for (const entry of cannon.ammunition.loadout || []) {
-        if (!definition.includes(`{item "${entry.item}" ${entry.rounds}}`)) {
-          errors.push(`Cannon ${cannon.place} lacks ${entry.rounds} rounds of ${entry.item}.`);
-        }
-      }
+    }
+    const expectedInventory = vehicleAmmoInventory(manifestCannons.map(c => c.ammunition),
+      manifest.weapon.secondary, manifest.weapon.smokeLaunchers, manifest.weapon.utilityInventory);
+    for (const token of expectedInventory.match(/\{item "[^"]+" \d+\}/g) || []) {
+      if (!definition.includes(token)) errors.push(`Invalid combined vehicle inventory: ${token}.`);
     }
     if (!manifest.crew || !manifest.crew.template ||
       (!definition.includes(`("${manifest.crew.template}")`) &&
@@ -3739,6 +3765,11 @@ function validatePlayableVehicle(modRoot) {
           : volume.role === 'armor_mantlet'
             ? { prefix: 'mantlet', bone: 'gun_rot' }
             : null;
+      const numbered = /^(turret|mantlet)_(\d+)_s2g/.exec(volume.name);
+      if (route && numbered && Number(numbered[2]) > 1) {
+        const suffix = Number(numbered[2]) - 1;
+        route.bone = (route.prefix === 'turret' ? 'aux_turret' : 'gun_rot') + suffix;
+      }
       if (route && !volume.name.startsWith(route.prefix)) {
         errors.push(`Exact armor volume ${volume.name} bypasses ${route.prefix} durability routing.`);
       }

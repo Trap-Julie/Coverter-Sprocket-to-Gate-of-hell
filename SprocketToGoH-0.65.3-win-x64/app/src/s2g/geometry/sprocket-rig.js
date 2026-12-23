@@ -110,7 +110,7 @@ function virtualMantletMountsForTurret(ir, nodesById, ringObjectVuid, turretPivo
   return [...nodesById.values()]
     .filter((node) =>
       nodeHasTag(node, 'trunnions') &&
-      isDescendantOf(nodesById, node.objectVuid, ringObjectVuid) &&
+      ancestorWithTag(nodesById, node.objectVuid, 'turretRing')?.objectVuid === ringObjectVuid &&
       !usedTrunnions.has(Number(node.objectVuid))
     )
     .sort((left, right) => Number(left.objectVuid) - Number(right.objectVuid))
@@ -133,14 +133,76 @@ function virtualMantletMountsForTurret(ir, nodesById, ringObjectVuid, turretPivo
     });
 }
 
+// Use a private scene for the multi-gun visual pass. Every consumer
+// (plates, weapons, attachment models and pivots) reads the same transforms.
+function withWeaponFrames(ir) {
+  if ((ir.weapons || []).length < 2 || ir.scene.weaponFrames) return ir;
+  const nodes = new Map(ir.scene.nodes.map(n => [n.objectVuid,n]));
+  const ancestors = new Set();
+  for (const weapon of ir.weapons) {
+    for (let n=nodes.get(weapon.objectVuid); n && !ancestors.has(n.objectVuid); n=nodes.get(n.parentVuid))
+      ancestors.add(n.objectVuid);
+  }
+  const prepared = ir.scene.nodes.map(n => {
+    if (!ancestors.has(n.objectVuid) || !n.transform) return n;
+    const transform = {...n.transform,unityEuler:true};
+    if (nodeHasTag(n,'mantlet')) transform.childScale = (transform.scale || [1,1,1]).map(s=>s<0?-1:1);
+    return {...n, transform};
+  });
+  return {...ir,scene:{...ir.scene,nodes:prepared,weaponFrames:true}};
+}
+
+function frameForward(node, nodes) {
+  const at = p => sprocketToGem(applyWorldTransform(p,node.objectVuid,nodes),1);
+  const delta = subtract(at([0,0,1]),at([0,0,0]));
+  const length = Math.hypot(...delta);
+  return length > 1e-8 ? delta.map(v => v/length) : [1,0,0];
+}
+
+function yawFrame(forward) {
+  const length = Math.hypot(forward[0],forward[1]);
+  const x = length > 1e-8 ? forward[0]/length : 1;
+  const y = length > 1e-8 ? forward[1]/length : 0;
+  return [[x,y,0],[-y,x,0],[0,0,1]];
+}
+
+function bindWeaponFrames(turret, nodes) {
+  const root = nodes.get(turret.ringObjectVuid) || nodes.get(turret.guns[0]?.trunnionsObjectVuid);
+  if (!root || !turret.pivotGem) return;
+  const frame = yawFrame(frameForward(root,nodes));
+  turret.localAxes = frame;
+  for (const gun of [...turret.guns,...turret.mounts]) {
+    const node = nodes.get(gun.weaponObjectVuid) || nodes.get(gun.trunnionsObjectVuid);
+    if (!node || !gun.pivotGem) continue;
+    const forward = frameForward(node,nodes);
+    const [horizontal,left] = yawFrame(forward);
+    const up = [-horizontal[0]*forward[2],-horizontal[1]*forward[2],Math.hypot(forward[0],forward[1])];
+    // GEM matrix34 rows are child axes expressed in the parent's basis.
+    gun.localAxes = [forward,up,left.map(v => -v)];
+    gun.axesInTurret = gun.localAxes.map(axis=>toBasis(axis,frame));
+    gun.pivotInTurretGem = toBasis(subtract(gun.pivotGem,turret.pivotGem), frame);
+  }
+}
+
 function resolveWeaponRigPlan(ir, gemScale = 1) {
+  if (ir) ir = withWeaponFrames(ir);
   const nodesById = new Map((ir && ir.scene && ir.scene.nodes || []).map((node) => [node.objectVuid, node]));
   const groups = new Map();
   const fixed = [];
+  const multiple = (ir.weapons || []).length > 1;
+  const hullPivots = new Map();
   for (const weapon of ir && ir.weapons || []) {
-    const ringVuid = weaponUsesIndependentTurretRing(weapon)
+    // A limited traverse ring is still a real pivot. Hull guns without
+    // a ring get their own azimuth axis at the trunnions.
+    let ringVuid = weaponUsesIndependentTurretRing(weapon) ||
+      (multiple && Number.isInteger(weapon.turretTraverseDeg?.ringObjectVuid))
       ? Number(weapon.turretTraverseDeg.ringObjectVuid)
       : null;
+    if (multiple && !Number.isInteger(ringVuid) && nodesById.has(weapon.objectVuid)) {
+      const pivot = ancestorWithTag(nodesById,weapon.objectVuid,'trunnions') || nodesById.get(weapon.objectVuid);
+      ringVuid = -1 - Number(pivot.objectVuid);
+      hullPivots.set(ringVuid,pivot);
+    }
     if (!Number.isInteger(ringVuid)) {
       fixed.push({ weaponObjectVuid: weapon.objectVuid, mountProfile: weapon.mountProfile });
       continue;
@@ -168,11 +230,13 @@ function resolveWeaponRigPlan(ir, gemScale = 1) {
     return globalGunIndex;
   };
   const turrets = [...groups.entries()].map(([ringObjectVuid, weapons], turretIndex) => {
-    const ring = nodesById.get(ringObjectVuid);
+    const hullMount = hullPivots.has(ringObjectVuid);
+    const ring = hullPivots.get(ringObjectVuid) || nodesById.get(ringObjectVuid);
     const pivotGem = ring
-      ? sprocketToGem(applyWorldTransform([0, 0, 0], ringObjectVuid, nodesById), gemScale)
+      ? sprocketToGem(applyWorldTransform([0, 0, 0], ring.objectVuid, nodesById), gemScale)
       : null;
-    const structureVuids = structuresDescendantOf(ir, nodesById, ringObjectVuid, 'turret');
+    const structureVuids = structuresDescendantOf(ir, nodesById, ringObjectVuid, 'turret')
+      .filter(id => !multiple || ancestorWithTag(nodesById, id, 'turretRing')?.objectVuid === ringObjectVuid);
     const usedTrunnions = new Set();
     const guns = weapons.map((weapon, gunIndex) => {
       const globalIndex = allocateGlobalGunIndex();
@@ -203,7 +267,7 @@ function resolveWeaponRigPlan(ir, gemScale = 1) {
         elevationDeg: weapon.layingDrive && weapon.layingDrive.elevationDeg || { min: -10, max: 20 }
       };
     });
-    const mounts = virtualMantletMountsForTurret(
+    const mounts = hullMount ? [] : virtualMantletMountsForTurret(
       ir,
       nodesById,
       ringObjectVuid,
@@ -218,7 +282,9 @@ function resolveWeaponRigPlan(ir, gemScale = 1) {
       bone: turretIndex === 0 ? 'turret' : `aux_turret${turretIndex}`,
       ringObjectVuid,
       pivotGem,
-      traverseDeg: firstWeapon && firstWeapon.turretTraverseDeg || { min: -180, max: 180 },
+      hullMount,
+      traverseDeg: hullMount ? (firstWeapon.layingDrive?.azimuthDeg || {min:-3,max:3})
+        : firstWeapon && firstWeapon.turretTraverseDeg || { min: -180, max: 180 },
       structureVuids,
       guns,
       mounts
@@ -226,7 +292,7 @@ function resolveWeaponRigPlan(ir, gemScale = 1) {
   });
   const auxiliaryTurretCount = turrets.filter((turret) => turret.guns.length === 0).length;
   const armedTurretCount = turrets.length - auxiliaryTurretCount;
-  const profile = armedTurretCount > 1
+  const profile = armedTurretCount > 1 || (multiple && !fixed.length)
     ? 'MULTI_TURRET'
     : auxiliaryTurretCount > 0 && fixed.length > 0
       ? 'HYBRID_FIXED_AUX_TURRET'
@@ -235,6 +301,7 @@ function resolveWeaponRigPlan(ir, gemScale = 1) {
         : auxiliaryTurretCount > 0
           ? 'AUXILIARY_TURRETS'
           : 'FIXED_GUNS';
+  if (profile === 'MULTI_TURRET') turrets.forEach(t=>bindWeaponFrames(t,nodesById));
   if (profile === 'HYBRID_FIXED_AUX_TURRET') {
     turrets.forEach((turret, index) => {
       turret.bone = `aux_turret${index + 1}`;
@@ -287,11 +354,11 @@ function splitMeshForWeaponRigPlan(mesh, plan) {
       fileName: `${turretId}.ply`,
       bone: turret.bone,
       turretIndex: turret.index,
-      mesh: extractStructures(mesh, structures, { originGem: turret.pivotGem, mirrorLocalY: true })
+      mesh: extractStructures(mesh, structures, { originGem: turret.pivotGem, axes:turret.localAxes, mirrorLocalY: !turret.localAxes })
     });
     for (const gun of turret.guns) {
       const ids = new Set((gun.gunMountStructureVuids || []).map(Number));
-      const gunStructures = mesh.structures.filter((structure) => ids.has(Number(structure.objectVuid)));
+      const gunStructures = mesh.structures.filter((structure) => ids.has(Number(structure.objectVuid)) && !assigned.has(Number(structure.objectVuid)));
       for (const structure of gunStructures) assigned.add(Number(structure.objectVuid));
       const gunId = `gun_mount_${gun.globalIndex}`;
       parts.push({
@@ -302,13 +369,14 @@ function splitMeshForWeaponRigPlan(mesh, plan) {
         gunIndex: gun.globalIndex,
         mesh: extractStructures(mesh, gunStructures, {
           originGem: gun.pivotGem,
-          axes: GUN_LOCAL_AXES
+          axes: gun.localAxes || GUN_LOCAL_AXES
         })
       });
     }
     for (const mount of turret.mounts || []) {
       const ids = new Set((mount.gunMountStructureVuids || []).map(Number));
-      const mountStructures = mesh.structures.filter((structure) => ids.has(Number(structure.objectVuid)));
+      const mountStructures = mesh.structures.filter((structure) => ids.has(Number(structure.objectVuid)) &&
+        !assigned.has(Number(structure.objectVuid)));
       for (const structure of mountStructures) assigned.add(Number(structure.objectVuid));
       const mountId = `gun_mount_${mount.globalIndex}`;
       parts.push({
@@ -320,7 +388,7 @@ function splitMeshForWeaponRigPlan(mesh, plan) {
         virtualMount: true,
         mesh: extractStructures(mesh, mountStructures, {
           originGem: mount.pivotGem,
-          axes: GUN_LOCAL_AXES
+          axes: mount.localAxes || GUN_LOCAL_AXES
         })
       });
     }
@@ -570,7 +638,7 @@ function bodyPointToGunLocal(point, rig) {
 }
 
 module.exports = {
-  GUN_LOCAL_AXES,
+  withWeaponFrames, GUN_LOCAL_AXES,
   resolvePrimaryTurretRig,
   resolveWeaponRigPlan,
   isDescendantOf,

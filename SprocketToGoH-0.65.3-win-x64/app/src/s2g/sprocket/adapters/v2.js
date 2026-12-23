@@ -617,7 +617,7 @@ const TORSION_BAR_WHEEL_MOUNT_GUIDS = new Set([
 ]);
 
 const LSS_WHEEL_MOUNT_GUIDS = new Set([
-  // Verified from 43M Zrínyi II: this mount is a leaf-spring suspension unit,
+  // Verified from 43M ZrÃƒÂ­nyi II: this mount is a leaf-spring suspension unit,
   // not a generic paired wheel mount. It needs LSS-specific array expansion.
   'a5d242f0-ab76-4f51-b8c0-5ffd795c9130'
 ]);
@@ -630,6 +630,7 @@ const WHEEL_MOUNT_ASSEMBLY_LENGTH_M = new Map([
 
 function wheelMountSuspensionKind(mount) {
   const mountId = String(mount && mount.mountID || '').toLowerCase();
+  if (mountId === '74fb4df5-590c-41e2-a26c-97ad6ffce845') return 'christie';
   if (VVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'vvss';
   if (HVSS_WHEEL_MOUNT_GUIDS.has(mountId)) return 'hvss';
   if (TORSION_BAR_WHEEL_MOUNT_GUIDS.has(mountId)) return 'torsion_bar';
@@ -742,6 +743,7 @@ function extractMobility(document) {
     .filter((object) => Object.prototype.hasOwnProperty.call(object, 'transmission'))
     .length);
   const suspension = dataOf(firstComponent(document, 'suspension'));
+  const coil = dataOf(firstComponent(document, 'coilSpring'));
   const torsionBar = dataOf(firstComponent(document, 'torsionBar'));
   const fuelTankBlueprints = new Map(componentEntries(document, 'fuelTank').map((entry) => [
     asInteger(entry.id),
@@ -761,6 +763,10 @@ function extractMobility(document) {
         shape: null
       };
     });
+  const runningGear = extractRunningGear(document);
+  // Sprocket wheelMount.forceRollers is set on HVSS, VVSS and leaf bogies.
+  const forcedRollers = ['hvss','vvss','lss'].includes(runningGear.roadwheels[0]?.suspensionKind)
+    && runningGear.rollers.some(w=>w.array?.count>0);
   const tracks = componentEntries(document, 'track').map((entry) => {
     const track = dataOf(entry);
     return {
@@ -770,7 +776,7 @@ function extractMobility(document) {
       finalDriveRatio: finiteNumber(track.finalDriveRatio),
       brake: finiteNumber(track.brake),
       frontalTransmission: Boolean(track.frontalTransmission),
-      rollersEnabled: Boolean(track.rollersEnabled)
+      rollersEnabled: Boolean(track.rollersEnabled || forcedRollers)
     };
   });
   const trackBelts = componentEntries(document, 'trackBelt').map((entry) => {
@@ -813,10 +819,15 @@ function extractMobility(document) {
       upTravelLimitRaw: finiteNumber(suspension.upTravelLimit),
       damperRaw: finiteNumber(suspension.damper),
       armLengthRaw: finiteNumber(suspension.armLength),
+      coil: Object.keys(coil).length ? {
+        lengthM: mmToM(coil.springLength), diameterM: mmToM(coil.springDiameter),
+        angleDeg: finiteNumber(coil.springAngle), offsetRaw: finiteNumber(coil.springOffset),
+        endMultiplier: finiteNumber(coil.endSpringLengthMultiplier)
+      } : null,
       torsionBarLengthM: mmToM(torsionBar.torsionBarLength),
       torsionBarDiameterM: mmToM(torsionBar.torsionBarDiameter)
     } : null,
-    runningGear: extractRunningGear(document)
+    runningGear
   };
 }
 
@@ -894,13 +905,13 @@ function convertV2(document, sourcePath) {
   if (ir.economy.sprocketCost !== null) {
     ir.diagnostics.push(info(
       'PRODUCTION_COMPLEXITY_UNCALIBRATED',
-      'Le coût Sprocket est conservé, mais la complexité de production attend une calibration.'
+      'Le coÃƒÂ»t Sprocket est conservÃƒÂ©, mais la complexitÃƒÂ© de production attend une calibration.'
     ));
   }
   if (ir.structures.some((structure) => structure.role === 'hull_attachment')) {
     ir.diagnostics.push(info(
       'SPROCKET_ATTACHMENTS_REQUIRE_MAPPING',
-      'Les structures auxiliaires sont conservées mais demanderont un mapping sémantique à l’export 3D.'
+      'Les structures auxiliaires sont conservÃƒÂ©es mais demanderont un mapping sÃƒÂ©mantique ÃƒÂ  lÃ¢â‚¬â„¢export 3D.'
     ));
   }
 

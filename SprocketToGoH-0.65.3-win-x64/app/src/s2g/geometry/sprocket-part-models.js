@@ -164,6 +164,11 @@ function transformPartModelMesh(source, model, options = {}) {
     }),
     indices: [...source.indices]
   };
+  // Use the authored object origin, not the centre of its bounding box.
+  // This includes the same parent transforms and reflections as the vertices.
+  const pivot = applyRearFacing(applyChain([0,0,0], model.transformChain), rearFacing, rearFacingAxis);
+  if (options.mirrorLateral) pivot[0] *= -1;
+  mesh.pivotGem = unityToGem(pivot).map((v,i) => v * partScale * gemScale + gemOffset[i]);
   ensureGemWinding(mesh);
   return mesh;
 }
