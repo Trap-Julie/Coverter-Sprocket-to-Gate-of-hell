@@ -12,9 +12,10 @@ crews of Gates of Hell.
 > The converter can produce playable vehicles, but the result will not always
 > be a perfect reproduction of the original vehicle.
 
-## Graphics build 0.65.4-graphics.4
+## Graphics build 0.65.4-graphics.5
 
-See Rapport-S2G.md at the portable root for measurements, scope and limitations.
+See Rapport-Structures.md for addon placement, tests and suspension analysis.
+Use original blueprints without manual hinge compensation. See Rapport-S2G.md at the portable root for measurements, scope and limitations.
 This build automatically bakes plate UVs, rivets and available PNG markings,
 exports GEM DDS textures with mipmaps and generates continuous skinned tracks.
 Use original Sprocket blueprints for the corrected running gear placement in graphics.4.

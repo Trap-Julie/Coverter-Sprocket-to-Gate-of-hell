@@ -1,4 +1,5 @@
 'use strict';
+require('./structure-transform');
 const fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
 const {parseEply}=require('../src/s2g/goh/eply');
 const {image,encodeDDS,toGemNormal}=require('../src/s2g/geometry/gem-dds');

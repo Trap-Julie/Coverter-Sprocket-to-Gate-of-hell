@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { encodeVolume } = require('../goh/volume');
-const { applyWorldTransform, applyWorldTransformWithNormalizedAxes } = require('./coordinate-system');
+const { createStructureTransform } = require('./structure-transform');
 const { sprocketToGem, polygonNormal } = require('./gem-mesh');
 const { mirrorTurretLocalPoint } = require('./sprocket-rig');
 
@@ -232,13 +232,8 @@ function buildSprocketArmorVolumes(ir, entityDirectory, options) {
 
   for (const structure of ir.structures || []) {
     const sourceVertices = structure.mesh && structure.mesh.vertices || [];
-    const normalizeDimensions = structure.role === 'gun_mount';
-    const bodyPoints = sourceVertices.map((point) => sprocketToGem(
-      normalizeDimensions
-        ? applyWorldTransformWithNormalizedAxes(point, structure.objectVuid, nodesById)
-        : applyWorldTransform(point, structure.objectVuid, nodesById),
-      gemScale
-    ));
+    const toWorld = createStructureTransform(structure, nodesById);
+    const bodyPoints = sourceVertices.map(point => sprocketToGem(toWorld(point), gemScale));
     const structureCenter = mean(bodyPoints);
     const role = armorRole(structure.role);
     for (const face of structure.mesh && structure.mesh.faces || []) {

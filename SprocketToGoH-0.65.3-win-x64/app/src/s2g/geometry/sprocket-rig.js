@@ -1,5 +1,6 @@
 'use strict';
 
+const { ADDON_GUID } = require('./structure-transform');
 const { calculateBounds } = require('../sprocket/geometry');
 const { applyWorldTransform } = require('./coordinate-system');
 const { sprocketToGem } = require('./gem-mesh');
@@ -460,6 +461,21 @@ function extractStructures(mesh, selectedStructures, options = {}) {
   };
 }
 
+// The single-turret exporter emits only one gun_rot. Its coaxial weapons
+// and mantlet armour already ride on that bone. Unclaimed virtual mounts
+// would otherwise be included in body.ply, leaving them behind in traverse.
+function bindSingleTurretAddons(rig, plan, structures) {
+  if (!rig || rig.casemate || !plan || plan.profile !== 'SINGLE_TURRET') return rig;
+  const turret = plan.turrets.find(t => t.ringObjectVuid === rig.ringObjectVuid);
+  if (!turret || turret.guns.length !== 1) return rig;
+  const addons = new Set(structures.filter(s => s.guid === ADDON_GUID && s.role === 'gun_mount')
+    .map(s => s.objectVuid));
+  const extra = (turret.mounts || []).filter(m => m.virtual)
+    .flatMap(m => m.gunMountStructureVuids || []).filter(id => addons.has(id));
+  if (!extra.length) return rig;
+  return { ...rig, gunMountStructureVuids: [...new Set([...rig.gunMountStructureVuids, ...extra])] };
+}
+
 function splitMeshForPrimaryRig(mesh, rig, auxiliaryRigPlan = null) {
   if (!rig) return null;
   const auxiliaryTurrets = auxiliaryRigPlan && Array.isArray(auxiliaryRigPlan.turrets)
@@ -559,6 +575,7 @@ module.exports = {
   resolveWeaponRigPlan,
   isDescendantOf,
   mirrorTurretLocalPoint,
+  bindSingleTurretAddons,
   splitMeshForPrimaryRig,
   splitMeshForWeaponRigPlan,
   bodyMeshToGunLocal,

@@ -1,5 +1,5 @@
 ﻿{
-    "converter":  "0.65.4-graphics.4",
+    "converter":  "0.65.4-graphics.5",
     "node":  "24.17.0",
     "dotnet":  "8.0.28",
     "architecture":  "win-x64",

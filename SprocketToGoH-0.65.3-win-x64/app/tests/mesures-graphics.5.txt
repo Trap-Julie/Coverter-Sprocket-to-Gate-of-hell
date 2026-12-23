@@ -1,0 +1,10 @@
+PASS structural hinges, nested transforms, Euler order, scales, mirror and GEM axes
+PASS single-turret coaxial addon binding and multi-turret isolation
+PASS GEM belt scroll direction and pitch
+PASS DDS, GEM normals, barycentric anchors, UV isolation, belt closure
+PASS hidden crew, optional visible seat, track tangency, suspension interpolation, OBJ V
+PASS track spacing, wheel spans, hull-relative and ground-relative heights
+{"name":"TP - 3A","links":61,"v":169232,"t":174140,"trackV":1968,"trackT":1952,"tex":78086264,"bytes":115526837,"materials":45,"trackSpacingM":1.991,"rigidLiftM":0.188,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":2715,"skip":0,"decals":4,"missing":[]}
+{"name":"TP - 1A","links":85,"v":157238,"t":140430,"trackV":2736,"trackT":2720,"tex":80343304,"bytes":117472088,"materials":42,"trackSpacingM":2.4000000960000003,"rigidLiftM":0.188,"transparent":[0.0857,0.0857,0.3292,0.3292],"rivets":1529,"skip":0,"decals":4,"missing":[]}
+{"name":"SAB - 5A","links":94,"v":165454,"t":149278,"trackV":3024,"trackT":3008,"tex":67890232,"bytes":104728547,"materials":39,"trackSpacingM":2.6000002,"rigidLiftM":0.342,"transparent":[0.2103,0.2103,0.3192,0.3192],"rivets":2061,"skip":0,"decals":0,"missing":[]}
+{"name":"SAB-9 A","links":55,"v":149442,"t":129936,"trackV":1776,"trackT":1760,"tex":92361392,"bytes":129192067,"materials":49,"trackSpacingM":1.654000116,"rigidLiftM":0.302,"transparent":[0.2474,0.2474,0.3179,0.3179],"rivets":1667,"skip":0,"decals":0,"missing":["7df1ce88-cc63-4e24-8cff-8ce830492b43"]}

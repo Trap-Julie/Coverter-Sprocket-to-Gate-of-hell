@@ -31,6 +31,7 @@ const { buildSprocketArmorVolumes } = require('../geometry/sprocket-armor-volume
 const {
   resolvePrimaryTurretRig,
   resolveWeaponRigPlan,
+  bindSingleTurretAddons,
   splitMeshForPrimaryRig,
   splitMeshForWeaponRigPlan
 } = require('../geometry/sprocket-rig');
@@ -2170,12 +2171,12 @@ function generateVehicleVisual(vehicleIr, modRoot, options = {}) {
   );
   if (includeProceduralParts) appendProceduralParts(mesh, vehicleIr);
   fs.mkdirSync(paths.entityDirectory, { recursive: true });
-  const primaryRig = includeProceduralParts
-    ? null
-    : resolvePrimaryTurretRig(vehicleIr, mesh.statistics.scale);
   const weaponRigPlan = includeProceduralParts
     ? null
     : resolveWeaponRigPlan(vehicleIr, mesh.statistics.scale);
+  const primaryRig = includeProceduralParts ? null : bindSingleTurretAddons(
+    resolvePrimaryTurretRig(vehicleIr, mesh.statistics.scale), weaponRigPlan, vehicleIr.structures
+  );
   const turretOnlyRigPlan = !primaryRig && weaponRigPlan && weaponRigPlan.profile === 'AUXILIARY_TURRETS'
     ? weaponRigPlan
     : null;
