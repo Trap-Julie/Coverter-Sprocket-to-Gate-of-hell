@@ -12,7 +12,7 @@ const {
   positionalValues
 } = require('./sdl-parser');
 
-const INDEX_SCHEMA_VERSION = '0.2.1';
+const INDEX_SCHEMA_VERSION = '0.2.0';
 
 function directGroups(node) {
   return groups(node);
@@ -81,7 +81,6 @@ function parseGunDefinition(entryName, raw) {
     caliberMm: caliberGroup ? Number(firstPosition(caliberGroup)) : null,
     barrelLengthInCalibers: inferBarrelLengthInCalibers(raw, id, filling),
     role: inferRole(id, raw),
-    magazineRounds: Math.max(1, Math.floor(Number(fillingGroup && positionalValues(fillingGroup)[1]) || 1)),
     filling: typeof filling === 'string' ? filling : null,
     reloadSeconds: reloadGroup ? Number(namedArguments(reloadGroup).seconds) : null,
     rangeProfile: rangeGroup ? groupName(rangeGroup) : null,

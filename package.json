@@ -1,6 +1,6 @@
 {
   "name": "sprocket-to-goh-converter",
-  "version": "0.59.10",
+  "version": "0.70.10",
   "private": true,
   "description": "Analyse Sprocket blueprints, export glTF geometry and generate a Gates of Hell proxy mod.",
   "type": "commonjs",
