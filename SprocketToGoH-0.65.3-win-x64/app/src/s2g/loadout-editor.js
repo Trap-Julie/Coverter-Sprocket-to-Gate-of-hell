@@ -106,6 +106,9 @@ function machineGunPositions(ir, sprocketInstall) {
 
 function ammunitionRows(profile) {
   const totals = new Map();
+  if (profile.fallbackMagazine && profile.totalRounds > 0) {
+    for (const entry of profile.loadout) totals.set(entry.ammoType, entry.rounds);
+  }
   if (profile.totalRounds > 0) {
     for (const rack of profile.racks || []) {
       if (!rack.ammoType || !(Number(rack.rounds) > 0)) continue;
@@ -154,15 +157,18 @@ function customShellDefaults(referenceIndex, match, ammunitionTypes, caliberMm) 
 
 function gunChoiceRow(ir, referenceIndex, match, weaponIndex, rank) {
   const gun = playableGunProfileFromMatch(match, referenceIndex, rank);
-  const ammunition = ammunitionRows(sprocketMainAmmunitionProfile(ir, gun, weaponIndex));
+  const profile = sprocketMainAmmunitionProfile(ir, gun, weaponIndex);
+  const ammunition = ammunitionRows(profile);
   const reference = match.reference || {};
   return {
-    rank,
+    rank, capacity:profile.totalRounds, fallbackMagazine:profile.fallbackMagazine,
     gunId: match.gunId,
     name: reference.id || match.gunId,
     caliberMm: reference.caliberMm,
     barrelLengthInCalibers: reference.barrelLengthInCalibers,
     role: reference.role || 'gun',
+    beltRounds: reference.machineGun?.beltRounds,
+    reserveRounds: reference.machineGun?.reserveRounds,
     score: match.score,
     scorePercent: Math.round(Number(match.score || 0) * 1000) / 10,
     caliberDeltaMm: match.caliberDeltaMm,
@@ -230,7 +236,7 @@ function buildLoadoutAnalysis(source, options = {}) {
     crew: crewVisibilityRows(ir),
     cannons: ir.weapons.map((weapon, index) => {
       const matches = matchReport.weapons[index] && matchReport.weapons[index].matches || [];
-      const choices = matches.slice(0, 5).map((match, choiceIndex) =>
+      const choices = matches.map((match, choiceIndex) =>
         gunChoiceRow(ir, reference.index, match, index, choiceIndex + 1)
       );
       const ammunitionTypes = ammunitionRows(ammunition[index]);

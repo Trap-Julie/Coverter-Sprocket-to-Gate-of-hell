@@ -368,6 +368,35 @@ function buildSprocketWeaponAssets(ir, entityDirectory, options = {}) {
   };
 }
 
+// A very short Sprocket tube can be a placeholder inside a custom barrel.
+// Accept only a narrow, circular forward rim on this gun's own moving mesh.
+function addonMuzzle(gun, weapon, geometry, scale) {
+  if (!geometry || !(weapon.caliberMm > 0) || !(weapon.barrelLengthMm <= weapon.caliberMm)) return null;
+  const mesh = geometry.parts.find(p => p.id === 'gun_mount_' + gun.globalIndex)?.mesh;
+  if (!mesh?.vertices.length) return null;
+  const x = mesh.statistics.bounds.max[0];
+  if (!(x > scale * weapon.caliberMm / 1000)) return null;
+  const tip = mesh.vertices.map(v=>v.position).filter(p=>x-p[0] < scale*0.0005);
+  if (tip.length < 8) return null;
+  const {min,max,size} = calculateBounds(tip);
+  const radius = Math.max(size[1],size[2])/2;
+  if (!(radius > scale*0.001 && radius <= scale*weapon.caliberMm/500) ||
+      Math.min(size[1],size[2]) < 1.8*radius) return null;
+  const y=(min[1]+max[1])/2, z=(min[2]+max[2])/2;
+  const angles = [];
+  for (const [,a,b] of tip) {
+    const r = Math.hypot(a-y,b-z)/radius;
+    // An octagon rotated half a sector has a circumradius 1/cos(pi/8)
+    // times its half-width. Reject square plates and incomplete rings.
+    if (r > 1.10) return null;
+    if (r >= 0.92) angles.push(Math.atan2(b-z,a-y));
+  }
+  if (angles.length < 8) return null;
+  angles.sort((a,b)=>a-b);
+  angles.push(angles[0]+2*Math.PI);
+  return angles.every((a,i)=>!i || a-angles[i-1] < Math.PI/3) ? [x,y,z] : null;
+}
+
 function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
   const plan = options.rigPlan;
   if (!plan || !Array.isArray(plan.turrets) || plan.profile !== 'MULTI_TURRET') return null;
@@ -392,16 +421,17 @@ function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
         ignoreHierarchyScale: true,
         ...exactMuzzleOptions(partContext, material)
       });
-      const rig = { gunPivotGem: gun.pivotGem, gunLocalAxes: GUN_LOCAL_AXES };
+      const rig = { gunPivotGem: gun.pivotGem, gunLocalAxes: gun.localAxes || GUN_LOCAL_AXES };
       bodyMeshToGunLocal(mesh, rig);
       statistics.correctedTriangleWinding = ensureGemClockwiseWinding(mesh);
       addMeshTangents(mesh);
       const fileName = `s2g_cannon_${gun.globalIndex}.ply`;
       fs.writeFileSync(path.join(entityDirectory, fileName), encodeEply(mesh));
       const muzzleSource = statistics.muzzles && statistics.muzzles[0];
-      const muzzlePositionGem = muzzleSource
+      const rim = addonMuzzle(gun,weapon,options.riggedGeometry,scale);
+      const muzzlePositionGem = rim || (muzzleSource
         ? bodyPointToGunLocal(muzzleSource.positionGem, rig)
-        : [Number(weapon.barrelLengthMm) / 1000 * scale, 0, 0];
+        : [Number(weapon.barrelLengthMm) / 1000 * scale, 0, 0]);
       const bounds = calculateBounds(mesh.vertices.map((vertex) => vertex.position));
       const profile = {
         index: gun.globalIndex,
@@ -439,7 +469,8 @@ function buildSprocketMultiWeaponAssets(ir, entityDirectory, options = {}) {
         foresightBone: gun.foresightBone,
         muzzleBone: `muzzle${gun.globalIndex}`,
         muzzleAliasBone: gun.globalIndex === 1 ? 'muzzle' : null,
-        positionGem: muzzlePositionGem
+        positionGem: muzzlePositionGem,
+        placement:rim ? 'custom_barrel_rim' : 'source_barrel'
       });
       references.push(fileName);
       vertexCount += mesh.vertices.length;

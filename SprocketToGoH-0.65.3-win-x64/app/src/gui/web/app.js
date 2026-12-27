@@ -142,7 +142,7 @@ const I18N = {
     linkedGroupPlaceholder: 'optional group',
     noCompatibleAmmo: 'No compatible shell type detected.',
     capacityExceeded: 'Quantity exceeds the Sprocket rack capacity.',
-    gohGunTop5: 'GoH gun (TOP 5)',
+    gohGunTop5: 'GoH gun or MG',
     disabled: 'Disabled',
     mgReserveTitle: 'MG reserve ammunition',
     leftDeg: 'Left °',
@@ -325,7 +325,7 @@ const I18N = {
     linkedGroupPlaceholder: 'groupe optionnel',
     noCompatibleAmmo: 'Aucun type d’obus compatible détecté.',
     capacityExceeded: 'La quantité dépasse la capacité du rack Sprocket.',
-    gohGunTop5: 'Canon GoH (TOP 5)',
+    gohGunTop5: 'Canon ou mitrailleuse GoH',
     disabled: 'Désactivée',
     mgReserveTitle: 'Munitions MG en réserve',
     leftDeg: 'Gauche °',
@@ -822,12 +822,12 @@ function selectedCannonChoice(cannon, gunId) {
 
 function cannonChoiceLabel(choice) {
   if (!choice) return t('auto');
-  const caliber = Number.isFinite(Number(choice.caliberMm)) ? `${Number(choice.caliberMm).toFixed(0)} mm` : t('unknownCaliber');
+  const caliber = Number.isFinite(Number(choice.caliberMm)) ? `${Number(choice.caliberMm).toLocaleString(locale())} mm` : t('unknownCaliber');
   const length = Number.isFinite(Number(choice.barrelLengthInCalibers))
     ? ` L/${Number(choice.barrelLengthInCalibers).toFixed(1)}`
     : '';
   const score = Number.isFinite(Number(choice.score)) ? ` - ${Math.round(Number(choice.score) * 100)} %` : '';
-  return `${choice.rank}. ${choice.name || choice.gunId} - ${caliber}${length}${score}`;
+  return `${choice.rank}. ${choice.role === 'machine_gun' ? 'MG ' : ''}${choice.name || choice.gunId} - ${caliber}${length}${score}`;
 }
 
 function renderCannonLoadoutFields(card, cannon, choice) {
@@ -840,15 +840,30 @@ function renderCannonLoadoutFields(card, cannon, choice) {
     ? Number(selected.score)
     : Number(cannon.matchScore);
   card.dataset.selectedGunId = selectedGunId || '';
-  meta.textContent = `${selectedGunId || t('autoGun')} · ${t('match')} ${Math.round((selectedScore || 0) * 100)} % · ${t('capacity')} ${cannon.capacity}`;
+  const shared = cannon.sharedPoolWeaponIndex !== undefined &&
+    selectedGunId === elements.cannonEditor.querySelectorAll('.cannon-card')[cannon.sharedPoolWeaponIndex]?.dataset.selectedGunId;
+  card.dataset.capacity = String(shared ? 0 : selected?.capacity ?? cannon.capacity);
+  card.dataset.mgReserve = String(selected?.reserveRounds || 0);
+  meta.textContent = `${selectedGunId || t('autoGun')} · ${t('match')} ${Math.round((selectedScore || 0) * 100)} % · ${t('capacity')} ${card.dataset.capacity}`;
   body.textContent = '';
   if (selected && Array.isArray(selected.differences) && selected.differences.length) {
     body.append(createElement('p', 'editor-help', selected.differences.join(' ')));
   }
-  if (cannon.sharedPoolWeaponIndex !== undefined) {
+  if (selected?.role === 'machine_gun') {
+    meta.textContent = `MG · ${selectedGunId} · ${t('capacity')} ${selected.reserveRounds}`;
+    body.append(createElement('p', 'editor-help',
+      locale().startsWith('fr')
+        ? `${selected.filling} · ${selected.beltRounds} cartouches chargées, ${selected.reserveRounds} en réserve`
+        : `${selected.filling} · ${selected.beltRounds} loaded, ${selected.reserveRounds} in reserve`));
+    return;
+  }
+  if (shared) {
     body.append(createElement('p', 'editor-help', t('sharedInventory', { index: cannon.sharedPoolWeaponIndex + 1 })));
     return;
   }
+  if (selected?.fallbackMagazine) body.append(createElement('p','editor-help',
+    locale().startsWith('fr') ? 'Sans râtelier compatible, un chargeur de réserve est prévu.' :
+      'No matching rack. One spare magazine is provided.'));
   const ammunition = selected && Array.isArray(selected.ammunition) && selected.ammunition.length
     ? selected.ammunition
     : cannon.ammunition || [];
@@ -865,7 +880,7 @@ function renderCannonLoadoutFields(card, cannon, choice) {
     const input = document.createElement('input');
     input.type = 'number';
     input.min = '0';
-    input.max = String(cannon.capacity);
+    input.max = card.dataset.capacity;
     input.step = '1';
     input.value = String(ammo.rounds);
     input.className = 'ammo-rounds';
@@ -946,6 +961,11 @@ function renderLoadout(analysis) {
       select.value = cannon.selectedGunId || cannon.choices[0].gunId;
       select.addEventListener('change', () => {
         renderCannonLoadoutFields(card, cannon, selectedCannonChoice(cannon, select.value));
+        for (const other of state.loadoutAnalysis.cannons) {
+          if (other.sharedPoolWeaponIndex !== cannon.weaponIndex) continue;
+          const companion = elements.cannonEditor.querySelectorAll('.cannon-card')[other.weaponIndex];
+          if (companion) renderCannonLoadoutFields(companion,other,selectedCannonChoice(other,companion.dataset.selectedGunId));
+        }
         refreshInventorySummary();
       });
       card.append(labeledField(t('gohGunTop5'), select, 'full'));
@@ -1059,7 +1079,8 @@ function refreshInventorySummary() {
     card.classList.toggle('custom-invalid', !customValid);
     if (!customValid) valid = false;
   }
-  let mgRounds = 0;
+  let mgRounds = [...elements.cannonEditor.querySelectorAll('.cannon-card')]
+    .reduce((sum, card) => sum + Number(card.dataset.mgReserve || 0), 0);
   for (const card of elements.mgEditor.querySelectorAll('.mg-card')) {
     if (card.querySelector('.mg-kind').value === 'disabled') continue;
     mgRounds += Math.max(0, Math.floor(Number(card.querySelector('.mg-reserve').value) || 0));

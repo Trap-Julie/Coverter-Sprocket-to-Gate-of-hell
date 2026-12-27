@@ -130,6 +130,24 @@ function scoreCandidate(weapon, gun) {
   };
 }
 
+// Reuse the native mounted weapon profiles (including their belt IDs).
+function machineGunMatches(weapon) {
+  const { SECONDARY_WEAPON_PARTS } = require('../geometry/sprocket-accessories');
+  const seen = new Set(), result = [];
+  for (const mg of Object.values(SECONDARY_WEAPON_PARTS)) {
+    if (!(mg.caliberMm > 0) || !mg.beltRounds || !mg.ammoInventoryItem || seen.has(mg.gohWeaponId)) continue;
+    seen.add(mg.gohWeaponId);
+    const delta = Math.abs(mg.caliberMm - Number(weapon.caliberMm));
+    result.push({
+      gunId: mg.gohWeaponId, score: Math.max(0, 1 - delta / mg.caliberMm),
+      caliberDeltaMm: delta, reasons: [], missingAmmunitionTypes: [],
+      reference: {id: mg.gohWeaponId, caliberMm: mg.caliberMm, role:'machine_gun',
+        machineGun:mg, ammunitionTypes:[], shellIds:[], filling:mg.ammoInventoryItem}
+    });
+  }
+  return result.sort((a,b) => a.caliberDeltaMm - b.caliberDeltaMm);
+}
+
 function matchGun(weapon, referenceIndex, limit = 5) {
   const matches = [];
   for (const gun of referenceIndex.guns || []) {
@@ -141,6 +159,10 @@ function matchGun(weapon, referenceIndex, limit = 5) {
     a.caliberDeltaMm - b.caliberDeltaMm ||
     a.gunId.localeCompare(b.gunId)
   );
+  const small = Number(weapon.caliberMm) > 0 && Number(weapon.caliberMm) <= 12.7;
+  const mg = small || limit > 1 ? machineGunMatches(weapon) : [];
+  const top = matches.slice(0, limit);
+  const choices = small ? mg.concat(top) : top.concat(mg);
   return {
     weapon: {
       name: weapon.name,
@@ -150,7 +172,7 @@ function matchGun(weapon, referenceIndex, limit = 5) {
       sourceAmmunitionTypes: sourceAmmoTypes(weapon),
       recommendedAmmunitionTypes: ammunitionRecommendation(weapon)
     },
-    matches: matches.slice(0, limit)
+    matches: limit <= 1 ? choices.slice(0,limit) : choices
   };
 }
 

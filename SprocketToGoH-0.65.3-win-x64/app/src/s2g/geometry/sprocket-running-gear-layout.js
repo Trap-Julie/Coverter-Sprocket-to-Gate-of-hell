@@ -271,16 +271,27 @@ function interleavedArrayPositions(definition, count, start, end) {
 
 function uniformRollerArrayPositions(definition, count, start, contactLengthM = null) {
   const array = definition && definition.array || {};
-  if (definition.kind !== 'roller' || Number(array.spacingMode) !== 0 || count <= 1) return null;
+  if (definition.kind !== 'roller' || Number(array.spacingMode) !== 0 || count < 1) return null;
   if (array.syncLengthEnabled === true) {
+    if (count === 1) return [start];
     const end = wheelArrayEndM(definition, contactLengthM);
     const step = (end - start) / (count - 1);
     return Array.from({ length: count }, (_unused, index) => start + index * step);
   }
-  const spacingM = positive(array.spacingM);
-  if (!spacingM) return null;
-  const direction = wheelArrayForwardSign(definition, contactLengthM);
-  return Array.from({ length: count }, (_unused, index) => start + direction * index * spacingM);
+  return uniformWheelCenters(definition, count, start, contactLengthM);
+}
+
+function uniformWheelCenters(definition, count, start, contactLengthM) {
+  // Manual Sprocket arrays start at the edge of the first wheel.
+  // spacing is the clear gap, measured along the inclined array.
+  const array = definition.array;
+  const diameter = positive(definition.diameterM) || 0;
+  if (count > 1 && !Number.isFinite(array.spacingM)) return null;
+  const pitch = diameter + Math.max(0, finiteOr(array.spacingM, 0));
+  if (!pitch) return null;
+  const angle = finiteOr(array.angleDeg, 0) * Math.PI / 180;
+  const projection = wheelArrayForwardSign(definition, contactLengthM) * Math.cos(angle);
+  return Array.from({length:count}, (_,i) => start + (diameter/2 + i*pitch)*projection);
 }
 
 function uniformVvssGroupPositions(definition, count, start, end) {
@@ -303,27 +314,41 @@ function uniformVvssGroupPositions(definition, count, start, end) {
   return Array.from({ length: count }, (_unused, group) => firstGroupCenter + direction * group * groupStepM);
 }
 
-function centeredHvssGroupPositions(definition, count, start, end) {
-  const array = definition && definition.array || {};
-  const perGroup = effectiveWheelArrayPerGroup(definition, 'roadwheel');
-  if (
-    definition.kind !== 'roadwheel' ||
-    String(definition.suspensionKind || '').toLowerCase() !== 'hvss' ||
-    Number(array.spacingMode) !== 0 ||
-    perGroup <= 1 ||
-    count <= 1
-  ) return null;
-  if (array.syncLengthEnabled === true) return synchronizedArrayCenters(definition, count, start, end, 'roadwheel');
-  const diameterM = Math.max(0, finiteOr(definition && definition.diameterM, 0));
-  const spacingM = Math.max(0, finiteOr(array.spacingM, 0));
-  const stepM = positive(diameterM + spacingM) || wheelArrayElementStepM(definition);
-  if (!stepM) return null;
-  const groupSpacingM = Math.max(0, finiteOr(array.groupSpacingM, 0));
-  const groupStepM = perGroup * stepM + groupSpacingM;
-  const direction = Math.sign(end - start) || wheelArrayForwardSign(definition);
-  const center = (start + end) / 2;
-  const firstGroupCenter = center - direction * ((count - 1) * groupStepM / 2);
-  return Array.from({ length: count }, (_unused, group) => firstGroupCenter + direction * group * groupStepM);
+// A uniform HVSS entry is one bogie. The two hubs belong to that
+// assembly, while spacing is the clear gap between consecutive bogies.
+function hvssGroupPositions(definition, count, start, end) {
+  const array = definition.array;
+  if (definition.kind !== 'roadwheel' || definition.suspensionKind !== 'hvss' ||
+      Number(array.spacingMode) !== 0) return null;
+  if (array.syncLengthEnabled) return synchronizedArrayCenters(definition, count, start, end, 'roadwheel');
+  const span = wheelArrayElementStepM(definition);
+  if (!span) return null;
+  const direction = wheelArrayForwardSign(definition);
+  const pitch = span + definition.diameterM + Math.max(0, finiteOr(array.spacingM, 0));
+  const first = start + direction * (definition.diameterM + span) / 2;
+  return Array.from({length: count}, (_, i) => first + direction * i * pitch);
+}
+
+// In a short wheelbase the nominal assembly length is an upper bound.
+// Project the end wheels onto the axle line and keep the requested gap.
+function fitHvssBogies(definition, gear, centers) {
+  const span = wheelArrayElementStepM(definition);
+  const radius = definition.diameterM / 2;
+  const ends = [gear.sprockets?.[0], gear.idlers?.[0]].filter(Boolean)
+    .sort((a,b) => wheelArrayStartM(a) - wheelArrayStartM(b));
+  if (ends.length !== 2 || !span || !centers.length) return null;
+  const [min,max] = ends.map((wheel,i) => {
+    const x = wheelArrayStartM(wheel);
+    const dy = wheelArrayHeightM(wheel) - wheelArrayHeightAtM(definition,x);
+    const distance = Math.sqrt(Math.max(0, (radius + wheel.diameterM/2)**2 - dy**2));
+    return x + (i ? -distance : distance);
+  });
+  const gap = 2*radius + Math.max(0, finiteOr(definition.array.spacingM,0));
+  const n = centers.length;
+  const step = Math.min(span, (max-min-(n-1)*gap)/n);
+  if (!(step >= 2*radius)) return null;
+  const start = Math.max(min, Math.min(centers[0]-span/2, max-n*step-(n-1)*gap));
+  return {step, centers: centers.map((_,i) => start + step/2 + i*(step+gap))};
 }
 
 function lssUnitCenters(definition, count, start, end, contactLengthM = null) {
@@ -368,6 +393,12 @@ function lssUnitCenters(definition, count, start, end, contactLengthM = null) {
 
 function torsionBarGroupPositions(definition, count, start, end, contactLengthM = null) {
   const array = definition && definition.array || {};
+  // Uniform single-arm stations ignore hidden grouping fields left
+  // by other array modes, even on a paired road wheel.
+  if (definition.kind === 'roadwheel' && definition.suspensionKind === 'torsion_bar' &&
+      Number(array.spacingMode) === 0 && !array.syncLengthEnabled) {
+    return uniformWheelCenters(definition, count, start, contactLengthM);
+  }
   if (
     definition.kind !== 'roadwheel' ||
     String(definition.suspensionKind || '').toLowerCase() !== 'torsion_bar' ||
@@ -375,7 +406,7 @@ function torsionBarGroupPositions(definition, count, start, end, contactLengthM 
     count <= 1
   ) return null;
   if (Number(array.spacingMode) === 2) {
-    const groups = torsionBarGroupedStationGroups(definition, count, start, contactLengthM);
+    const groups = singleArmGroupedStationGroups(definition, count, start, contactLengthM);
     if (groups) return groups.map((group) => group.centerM);
   }
   if (Number(array.spacingMode) === 0) {
@@ -384,28 +415,17 @@ function torsionBarGroupPositions(definition, count, start, end, contactLengthM 
     if (array.syncLengthEnabled === true) {
       return synchronizedArrayCenters(definition, count, start, end, 'roadwheel');
     }
-    const perGroup = roundedAtLeast(array.perGroup, 1);
-    const spacingM = Math.max(0, finiteOr(array.spacingM, 0));
-    const groupSpacingM = Math.max(0, finiteOr(array.groupSpacingM, 0));
-    const groupStepM = perGroup * spacingM + groupSpacingM;
-    if (perGroup > 1 && groupStepM > 0) {
-      const direction = wheelArrayForwardSign(definition, contactLengthM);
-      const firstGroupCenter = start + direction * ((perGroup - 1) * spacingM / 2);
-      return Array.from({ length: count }, (_unused, group) =>
-        firstGroupCenter + direction * group * groupStepM
-      );
-    }
   }
   const groupStep = (end - start) / (count - 1);
   return Array.from({ length: count }, (_unused, group) => start + group * groupStep);
 }
 
-function torsionBarGroupedStationGroups(definition, count = null, start = null, contactLengthM = null) {
+function singleArmGroupedStationGroups(definition, count = null, start = null, contactLengthM = null) {
   const array = definition && definition.array || {};
   if (
     !definition ||
     definition.kind !== 'roadwheel' ||
-    String(definition.suspensionKind || '').toLowerCase() !== 'torsion_bar' ||
+    !['torsion_bar', 'christie'].includes(String(definition.suspensionKind || '').toLowerCase()) ||
     Number(array.spacingMode) !== 2
   ) return null;
   const stationCount = roundedAtLeast(count === null ? array.count : count, 1);
@@ -547,7 +567,22 @@ function arrayStationCenters(definition, contactLengthM = null) {
   const count = roundedAtLeast(definition.array.count, 1);
   const { startM, endM } = wheelArraySpan(definition, contactLengthM);
   const kind = definition.kind || 'wheel';
-  return centeredHvssGroupPositions(definition, count, startM, endM) ||
+  // One Christie spring drives one axle. Grouping changes the gap
+  // between stations, never the number of axles per spring.
+  if (kind === 'roadwheel' && definition.suspensionKind === 'christie') {
+    const mode = Number(definition.array.spacingMode);
+    if (mode === 0 && !definition.array.syncLengthEnabled) {
+      const centers = uniformWheelCenters(definition, count, startM, contactLengthM);
+      if (centers) return centers;
+    }
+    if (mode === 2 && !definition.array.syncLengthEnabled) {
+      const groups = singleArmGroupedStationGroups(definition, count, startM, contactLengthM);
+      if (groups) return groups.flatMap(group => group.positionsM);
+    }
+    // Preserve the supplied span for synchronized and staggered rows.
+    return Array.from({length:count}, (_,i) => count === 1 ? startM : startM + i*(endM-startM)/(count-1));
+  }
+  return hvssGroupPositions(definition, count, startM, endM) ||
     uniformVvssGroupPositions(definition, count, startM, endM) ||
     lssUnitCenters(definition, count, startM, endM, contactLengthM) ||
     genericPairedRoadwheelGroupPositions(definition, count, startM, endM) ||
@@ -613,6 +648,10 @@ function sourceArrayCenters(kind, definition, track, gear) {
 function effectiveWheelArrayPerGroup(definition, kind) {
   const raw = Math.round(Number(definition && definition.array && definition.array.perGroup) || 0);
   if (kind === 'roller') return 1;
+  // The HVSS wheelMount declares two independent axleFileIDs even
+  // with perGroup=1. The latter counts array entries, not bearings.
+  if (kind==='roadwheel' && definition.suspensionKind==='hvss' &&
+      Number(definition.array?.spacingMode)===0) return 2;
   if (raw > 0) return raw;
   const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
   if (kind === 'roadwheel' && (suspensionKind === 'vvss' || suspensionKind === 'hvss')) {
@@ -625,7 +664,9 @@ function torsionInterleavedLateralLayerStepM(definition) {
   const suspensionKind = String(definition && definition.suspensionKind || '').toLowerCase();
   const spacingMode = Number(definition && definition.array && definition.array.spacingMode);
   const perGroup = effectiveWheelArrayPerGroup(definition, 'roadwheel');
-  if (suspensionKind !== 'torsion_bar' || spacingMode !== 1 || perGroup <= 1) return 0;
+  if (spacingMode !== 1 || perGroup <= 1) return 0;
+  if (suspensionKind === 'christie') return roadwheelLateralAxleStepM(definition) * (definition.perAxle || 1);
+  if (suspensionKind !== 'torsion_bar') return 0;
   return roadwheelLateralAxleStepM(definition);
 }
 
@@ -844,7 +885,11 @@ function sprocketRunningGearInstances(ir) {
         continue;
       }
 
-      const centers = sourceArrayCenters(kind, definition, track, gear);
+      let centers = sourceArrayCenters(kind, definition, track, gear);
+      const fit = kind === 'roadwheel' && suspensionKind === 'hvss' &&
+        Number(definition.array.spacingMode) === 0 && !definition.array.syncLengthEnabled
+        ? fitHvssBogies(definition, gear, centers) : null;
+      if (fit) centers = fit.centers;
       if (kind === 'roadwheel' && suspensionKind === 'lss') {
         centers.forEach((unitCenterM, unitIndex) => {
           const slots = lssAxleSlots(definition, unitCenterM);
@@ -907,11 +952,12 @@ function sprocketRunningGearInstances(ir) {
       const torsionBarRoadwheel = kind === 'roadwheel' && suspensionKind === 'torsion_bar';
       const torsionBarGroupedRoadwheel = torsionBarRoadwheel && Number(definition.array && definition.array.spacingMode) === 2;
       const torsionBarGroupedGroups = torsionBarGroupedRoadwheel
-        ? torsionBarGroupedStationGroups(definition, definition.array.count, wheelArrayStartM(definition), track.contactLengthM)
+        ? singleArmGroupedStationGroups(definition, definition.array.count, wheelArrayStartM(definition), track.contactLengthM)
         : null;
-      const generatedLongitudinalAxleCount = torsionBarRoadwheel ? 1 : perGroup;
+      const singleArm = torsionBarRoadwheel || (kind === 'roadwheel' && suspensionKind === 'christie');
+      const generatedLongitudinalAxleCount = singleArm ? 1 : perGroup;
       const pairedWheelStepM = kind === 'roadwheel'
-        ? wheelArrayElementStepM(definition) || 0
+        ? fit?.step || wheelArrayElementStepM(definition) || 0
         : rollerLongitudinalAxleStepM(definition);
       const interleavedLayerStepM = kind === 'roadwheel' ? torsionInterleavedLateralLayerStepM(definition) : 0;
       centers.forEach((centerM, groupIndex) => {
@@ -925,15 +971,15 @@ function sprocketRunningGearInstances(ir) {
             : null;
           const sourceArrayAxleIndex = groupedStationGroup
             ? axleIndex
-            : torsionBarRoadwheel && perGroup > 1
+            : singleArm && perGroup > 1
             ? groupIndex % perGroup
             : axleIndex;
           const groupOffset = groupedStationPositionM !== null
             ? groupedStationPositionM - centerM
-            : torsionBarRoadwheel
+            : singleArm
             ? 0
             : (axleIndex - (perGroup - 1) / 2) * pairedWheelStepM;
-          const interleavedLayerOffset = torsionBarRoadwheel && perGroup > 1
+          const interleavedLayerOffset = singleArm && perGroup > 1
             ? (sourceArrayAxleIndex - (perGroup - 1) / 2) * interleavedLayerStepM
             : (axleIndex - (perGroup - 1) / 2) * interleavedLayerStepM;
           for (let wheelIndex = 0; wheelIndex < perAxle; wheelIndex += 1) {

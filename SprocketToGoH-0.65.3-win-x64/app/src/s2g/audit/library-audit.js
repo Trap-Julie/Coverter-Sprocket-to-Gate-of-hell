@@ -50,8 +50,11 @@ function auditVehicle(filePath, referenceIndex = null) {
     if (!hasMainCannon) issues.push(issue('NO_CANNON', 'partial', 'Aucun canon principal.'));
     const cannonLayout = multiCannonLayout(ir);
     const rigPlan = resolveWeaponRigPlan(ir, 1);
-    if (cannonLayout === 'independent_mounts') {
-      const supportedMultiTurret = rigPlan.profile === 'MULTI_TURRET' && rigPlan.fixedGunCount === 0;
+    if (ir.weapons.length > 1) {
+      const supportedMultiTurret = rigPlan.profile === 'MULTI_TURRET' && rigPlan.fixedGunCount === 0 &&
+        rigPlan.turretGunCount === ir.weapons.length &&
+        rigPlan.turrets.every(t=>t.pivotGem && t.guns.every(g=>g.pivotGem)) &&
+        new Set(ir.weapons.map(w=>w.objectVuid)).size === ir.weapons.length;
       if (!supportedMultiTurret) {
         issues.push(issue(
           'MULTIPLE_CANNONS',
@@ -65,7 +68,7 @@ function auditVehicle(filePath, referenceIndex = null) {
     if (!gear || !Array.isArray(gear.trackSides) || gear.trackSides.length < 2) {
       issues.push(issue('INCOMPLETE_RUNNING_GEAR', 'blocked', 'Train de roulement gauche/droit incomplet.'));
     }
-    if (hasMainCannon && !(ir.ammunition && ir.ammunition.totalRoundCapacity > 0)) {
+    if (hasMainCannon && ir.weapons.length === 1 && !(ir.weapons[0].caliberMm <= 12.7) && !(ir.ammunition && ir.ammunition.totalRoundCapacity > 0)) {
       issues.push(issue('NO_MAIN_AMMUNITION', 'blocked', 'Aucun rack de munitions principal calculable.'));
     }
     if (!(ir.mobility && ir.mobility.fuelTanks && ir.mobility.fuelTanks.length)) {

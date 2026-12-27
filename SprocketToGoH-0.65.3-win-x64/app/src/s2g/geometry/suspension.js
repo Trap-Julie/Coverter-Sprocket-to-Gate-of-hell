@@ -40,13 +40,14 @@ function singleArm(ctx) {
   const end=hub.position;
   const offset=rotate([sign*length,0,0],angle);
   const pivot=sub(end,offset);
-  // Seat the torsion arm against the hull-facing tyre face, not at
+  // Seat the single arm against the hull-facing tyre face, not at
   // the midpoint of the tyres. Both offsets are station-local GEM units.
   const torsion=ctx.family==='torsionBarSuspension' && Number.isFinite(hub.innerFace);
+  const christie=ctx.family==='christieSuspension' && Number.isFinite(hub.innerFace);
   const outward=ctx.side==='left'?1:-1;
-  if (torsion) {
+  if (torsion || christie) {
     const lug=arm.detail.sourceAxleOffsetRaw*ctx.mountScale*scale/1000;
-    if (!(lug>0)) throw Error('missing torsion axle offset');
+    if (!(lug>0)) throw Error('missing suspension axle offset');
     pivot[1]=hub.innerFace-outward*lug;
   }
   const delta=sub(pivot,source);
@@ -69,10 +70,10 @@ function singleArm(ctx) {
       weights:v=>blend(1,hub.slot,hinge(v,pivot,end))};
     if (driver(part,'axleRod')) {
       const rod=axle(part,hub);
-      if (torsion) {
+      if (torsion || christie) {
         const {min,max}=part.detail.bounds;
         const span=max[1]-min[1];
-        if (!(span>0)) throw Error('empty torsion axle');
+        if (!(span>0)) throw Error('empty suspension axle');
         const ratio=(end[1]-hub.innerFace)*outward/span;
         rod.point=v=>{
           const p=add(v,rod.delta);
@@ -85,11 +86,10 @@ function singleArm(ctx) {
     }
     const spring=driver(part,'coilSpring');
     if (spring) {
-      // The spring lug is on the outer face of the arm at the axle end.
+      // Christie spring offsets are relative to the arm plane, inboard of the tyre.
       const {armVerticalOffset,armHorizontalOffset}=spring.info;
       const unit=ctx.mountScale*scale/1000;
-      const lateral=Math.sign(arm.detail.bounds.min[1]+arm.detail.bounds.max[1]);
-      const lug=add(end,rotate([0,lateral*Math.abs(armHorizontalOffset)*unit,
+      const lug=add([end[0],pivot[1],end[2]],rotate([0,outward*armHorizontalOffset*unit,
         armVerticalOffset*unit],angle));
       const coil=profile.coil;
       if (!(coil?.lengthM>0 && coil.diameterM>0 && Number.isFinite(coil.angleDeg)))

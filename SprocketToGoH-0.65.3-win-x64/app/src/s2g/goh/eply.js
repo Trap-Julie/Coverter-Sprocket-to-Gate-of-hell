@@ -9,6 +9,9 @@ const EPLY_VERTEX_STRIDE = 32;
 const EPLY_TANGENT_VERTEX_STRIDE = 48;
 const EPLY_SKINNED_MESH_FLAGS = 0x1118;
 const EPLY_SKINNED_MATERIAL_FLAGS = 0xf15;
+// Native suspl/suspr (Sherman and Churchill) use 0xf14, not the belt flag.
+const EPLY_SUSPENSION_FLAGS = 0xf14;
+const paletteMaterial = flags => flags === EPLY_SKINNED_MATERIAL_FLAGS || flags === EPLY_SUSPENSION_FLAGS;
 const EPLY_SKINNED_VERTEX_STRIDE = 56;
 const EPLY_VERTEX_FLAGS = 7;
 const EPLY_SKINNED_COLOR = [0xe6, 0xe6, 0xe6, 0x19];
@@ -160,7 +163,7 @@ function encodeEply(mesh) {
     uint32(skin ? EPLY_SKINNED_MESH_FLAGS : EPLY_MESH_FLAGS),
     uint32(0),
     uint32(mesh.indices.length / 3),
-    uint32(skin ? EPLY_SKINNED_MATERIAL_FLAGS : tangents ? EPLY_TANGENT_MATERIAL_FLAGS : EPLY_MATERIAL_FLAGS),
+    uint32(skin ? (mesh.skin.suspension ? EPLY_SUSPENSION_FLAGS : EPLY_SKINNED_MATERIAL_FLAGS) : tangents ? EPLY_TANGENT_MATERIAL_FLAGS : EPLY_MATERIAL_FLAGS),
     ...(skin || tangents ? [Buffer.from(EPLY_SKINNED_COLOR)] : []),
     Buffer.from([materialBytes.length]),
     materialBytes,
@@ -254,7 +257,7 @@ function parseEply(buffer) {
     const triangleCount = reader.uint32();
     const materialFlags = reader.uint32();
     let color = null;
-    if (materialFlags === 0x704 || materialFlags === EPLY_SKINNED_MATERIAL_FLAGS) {
+    if (materialFlags === 0x704 || paletteMaterial(materialFlags)) {
       reader.require(4);
       color = [...buffer.subarray(reader.offset, reader.offset + 4)];
       reader.offset += 4;
@@ -263,7 +266,7 @@ function parseEply(buffer) {
     }
     const name = reader.ascii(reader.uint8());
     let palette = null;
-    if (materialFlags === EPLY_SKINNED_MATERIAL_FLAGS) {
+    if (paletteMaterial(materialFlags)) {
       const paletteCount = reader.uint8();
       reader.require(paletteCount);
       palette = [...buffer.subarray(reader.offset, reader.offset + paletteCount)];

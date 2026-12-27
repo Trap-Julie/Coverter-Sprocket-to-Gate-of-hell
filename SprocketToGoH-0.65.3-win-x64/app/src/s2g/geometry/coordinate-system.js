@@ -77,6 +77,7 @@ function rotateVectorByQuaternion(vector, quaternion) {
 }
 
 function applyLocalTransform(point, transform) {
+  if (transform?.unityEuler) return applyLocalTransformUnityEuler(point, transform);
   const normalized = gltfTransform(transform);
   const scaled = point.map((value, axis) => value * normalized.scale[axis]);
   const rotated = rotateVectorByQuaternion(scaled, normalized.rotation);
@@ -94,6 +95,13 @@ function applyLocalTransformUnityEuler(point, transform) {
   return rotated.map((value, axis) => value + finiteOr(position[axis], 0));
 }
 
+// A mantlet's visual scale sizes its model, not the offsets of the
+// trunnions, breech and attached structures (which are already metres).
+function childTransform(node, leaf) {
+  const t = node.transform;
+  return t?.childScale && node.objectVuid !== leaf ? {...t, scale:t.childScale} : t;
+}
+
 function applyWorldTransform(point, objectVuid, nodesById) {
   let result = [...point];
   let node = nodesById.get(objectVuid);
@@ -101,7 +109,7 @@ function applyWorldTransform(point, objectVuid, nodesById) {
   while (node) {
     if (visited.has(node.objectVuid)) break;
     visited.add(node.objectVuid);
-    result = applyLocalTransform(result, node.transform);
+    result = applyLocalTransform(result, childTransform(node, objectVuid));
     if (node.parentVuid === null || node.parentVuid === -1) break;
     node = nodesById.get(node.parentVuid);
   }
@@ -115,7 +123,7 @@ function applyWorldTransformUnityEuler(point, objectVuid, nodesById) {
   while (node) {
     if (visited.has(node.objectVuid)) break;
     visited.add(node.objectVuid);
-    result = applyLocalTransformUnityEuler(result, node.transform);
+    result = applyLocalTransformUnityEuler(result, childTransform(node, objectVuid));
     if (node.parentVuid === null || node.parentVuid === -1) break;
     node = nodesById.get(node.parentVuid);
   }
